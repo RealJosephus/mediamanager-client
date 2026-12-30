@@ -116,6 +116,8 @@ export interface SourcePluginConnectContext {
 /** A pre-sign-in step. Omit both submitLabel and schema on a terminal page. */
 export interface SourceConnectionPage {
   readonly title: string;
+  /** Optional, nonessential information. Decisions must be clear without expanding this text. */
+  readonly details?: { readonly label: string; readonly text: string };
   /** Close a completed standalone flow and return to the existing sign-in form. */
   readonly returnToSignIn?: boolean;
   /** Present the single required select as direct actions, one per option. */

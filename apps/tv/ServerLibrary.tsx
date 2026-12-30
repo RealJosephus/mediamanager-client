@@ -1533,6 +1533,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           if (next) credentials.current.get(next.id)?.focus();
           else assistance.submit(useText ? { ...assistance.form?.values, [id]: text } : assistance.form?.values);
         }} />}
+      {assistancePage?.details && <Text selectable className="text-secondary text-lg">
+        {assistancePage.details.label + '\n' + assistancePage.details.text}
+      </Text>}
       {!!assistance.form.issue && <Text accessibilityLiveRegion="assertive" className="text-ink text-lg">{assistance.form.issue.message}</Text>}
       {!!assistance.form.error && <Text accessibilityLiveRegion="assertive" className="text-ink text-lg">{t(assistance.form.error)}</Text>}
       <View className="flex-row flex-wrap gap-2">

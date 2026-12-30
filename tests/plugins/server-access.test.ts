@@ -86,7 +86,7 @@ for (const [family, begin, version, minimal] of [
     }
     if (path === 'Environment/DirectoryContents') {
       if (foreign) assert.equal(JSON.parse(String(init?.body)).path, '/films');
-      else assert.equal(url.searchParams.get('path'), '/films');
+      else assert.ok(['/films', '/series', '/recent'].includes(url.searchParams.get('path')!));
       return Response.json([{ Type: 'File', Path: '/films/private' }]);
     }
     if (init?.method !== 'POST') {
@@ -105,7 +105,7 @@ for (const [family, begin, version, minimal] of [
       assert.equal(headers.get('if-match'), family === 'MediaManager' ? '"review"' : null);
     } else if (path === 'Library/VirtualFolders') {
       assert.equal(url.searchParams.get('refreshLibrary'), 'false');
-      paths.push(body.LibraryOptions.PathInfos[0].Path);
+      paths.push(...body.LibraryOptions.PathInfos.map((row: { Path: string }) => row.Path));
     } else if (path === 'Startup/RemoteAccess') {
       assert.deepEqual(body, { ...!foreign && { EnableRemoteAccess: true },
         ...(older || foreign) && { EnableAutomaticPortMapping: false } });
@@ -130,7 +130,15 @@ for (const [family, begin, version, minimal] of [
   await session.submit({ action: 'use' });
   await session.submit({ libraryName: 'Movies', scanAfterCreate: false });
   await session.submit({ action: 'manual' });
-  await session.submit({ libraryName: 'Shows', libraryPath: '/series', collection: 'tvshows', scanAfterCreate: false });
+  const duplicate = await session.submit({ libraryName: 'movies', libraryPath: '/series', collection: 'tvshows', scanAfterCreate: false });
+  assert.match(duplicate.description!, /already exists/);
+  assert.equal(session.inputs().libraryPath, '/series');
+  await session.submit({ libraryName: 'Shows' });
+  await session.submit({ action: 'edit' });
+  await session.submit({ action: '0' });
+  assert.equal(session.inputs().libraryName, 'Movies');
+  assert.match((await session.submit({ extra: '/films' })).description!, /already in this library/);
+  await session.submit({ extra: '/recent' });
   const review = await session.submit();
   assert.match(review.description!, /Movies.*\/films/);
   assert.match(review.description!, /Shows.*\/series/);
@@ -139,7 +147,7 @@ for (const [family, begin, version, minimal] of [
   assert.deepEqual(writes, []);
   const done = await session.submit({ username: 'Owner', password: 'a + b', confirm: 'a + b' });
   assert.equal(done.title, 'Server setup complete');
-  assert.deepEqual(paths, ['/films', '/series']);
+  assert.deepEqual(paths, ['/films', '/recent', '/series']);
   assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Library/VirtualFolders', 'Library/VirtualFolders',
     'Startup/RemoteAccess', 'Startup/Complete']);
   assert.deepEqual(await ctx.storage.listKeys(), []);

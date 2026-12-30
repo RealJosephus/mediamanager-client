@@ -37,6 +37,7 @@ const inputs = new Set(['text', 'secret', 'number', 'switch', 'select', 'multise
 function checkedPage(page: SourceConnectionPage, revision: number): ConnectionStep {
   const validText = (value: string, limit: number) => typeof value === 'string' && value.trim() && value.length <= limit;
   if (!page || !validText(page.title, 256)
+    || page.details !== undefined && (!page.details || !validText(page.details.label, 128) || !validText(page.details.text, 8192))
     || page.description !== undefined && !validText(page.description, 8192)
     || page.submitLabel !== undefined && !validText(page.submitLabel, 128)) throw Error('response');
   let schema: UiSchemaDocument | undefined;
@@ -84,6 +85,7 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
       throw Error('response');
   }
   return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
+    ...page.details && { details: { label: page.details.label, text: page.details.text } },
     ...page.choiceButtons && { choiceButtons: true }, ...page.returnToSignIn && { returnToSignIn: true },
     ...progress && { progress }, ...interval && { pollIntervalMs: interval } };
 }

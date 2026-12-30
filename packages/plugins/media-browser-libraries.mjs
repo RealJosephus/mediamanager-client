@@ -73,14 +73,23 @@ function libraryName(name) {
   return name;
 }
 
-/** @param {Readonly<Record<string, unknown>>} inputs */
-export function newLibrary(inputs) {
+/** @param {Readonly<Record<string, unknown>>} inputs @param {readonly string[]} [extra] */
+export function newLibrary(inputs, extra = []) {
   const name = libraryName(inputs.libraryName), collectionType = inputs.collection, path = inputs.libraryPath;
   if (typeof path !== 'string' || !path.trim() || /[\u0000-\u001f]/.test(path) || typeof collectionType !== 'string'
     || !types.some(type => type.value === collectionType)) throw new Error('invalid-setting');
-  const query = new URLSearchParams({ name, collectionType, refreshLibrary: String(inputs.scanAfterCreate === true) });
-  return { name, path, collectionType, url: endpoint + '?' + query,
-    body: JSON.stringify({ LibraryOptions: { PathInfos: [{ Path: path }] } }) };
+  const paths = [path, ...extra], scan = inputs.scanAfterCreate === true;
+  if (paths.some(folder => typeof folder !== 'string' || !folder.trim() || /[\u0000-\u001f]/.test(folder))
+    || new Set(paths).size !== paths.length) throw Error('invalid-setting');
+  const query = new URLSearchParams({ name, collectionType, refreshLibrary: String(scan) });
+  return { name, path, paths, scan, collectionType, url: endpoint + '?' + query,
+    body: JSON.stringify({ LibraryOptions: { PathInfos: paths.map(Path => ({ Path })) } }) };
+}
+
+/** @param {ReturnType<typeof newLibrary>} entry */
+export function libraryDraft(entry) {
+  return { libraryName: entry.name, collection: entry.collectionType, scanAfterCreate: entry.scan,
+    ...Object.fromEntries(entry.paths.map((path, i) => [i ? 'folder' + i : 'libraryPath', path])) };
 }
 
 /** @param {Folder} folder */

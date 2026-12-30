@@ -624,7 +624,8 @@ for (const engine of [chromium, webkit, firefox]) {
     await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
     assert.match(await active.innerText(), /Media libraries/);
     assert.match(await steps.innerText(), /No media folders are mounted.*Storage connections/);
-    await button('Continue').click();
+    assert.equal(await button('Enter a folder path').count(), 0);
+    await button('Set up libraries later').click();
     await steps.getByRole('heading', { name: 'Review server setup' }).waitFor();
     assert.match(await active.innerText(), /Set up administrator/);
     assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));

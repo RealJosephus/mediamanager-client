@@ -1714,7 +1714,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     window.scrollTo(0, 0);
   }
   const atStart = !standaloneSearch;
-  const connectionTitle = t(assistance.active ? 'library:connectionFlow' : pluginsPanelOpen ? 'library:installedPlugins'
+  const connectionTitle = t(assistance.active ? 'library:connect' : pluginsPanelOpen ? 'library:installedPlugins'
     : renewing ? 'home:reconnect' : 'library:addSource');
   function closeConnection() {
     if (guide) { leaveGuide(); return; }

@@ -1,7 +1,7 @@
 // @ts-check
 import { localeChoices } from './media-browser-locales.mjs';
 import { atLeast } from './presentation.mjs';
-import { libraryTypes, newLibrary } from './media-browser-libraries.mjs';
+import { libraryDraft, libraryTypes, newLibrary } from './media-browser-libraries.mjs';
 
 /** @typedef {import('./media-browser-access.mjs').Page} Page */
 /** @typedef {import('./media-browser-access.mjs').Field} Field */
@@ -96,7 +96,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       settings = values;
       if (emby && values.terms !== true) return preferences(tr('Review and accept the terms before continuing.'));
       existing = await list(signal);
-      if (own && !existing.length && !additions.length) {
+      if (own) {
         const roots = await read(drives, signal);
         if (!Array.isArray(roots)) throw Error('response');
         noMounts = roots.length === 0;
@@ -105,25 +105,26 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     });
   }
   const summary = () => [...existing, ...additions.map(entry => '+ ' + entry.name + ' · ' +
-    tr(libraryTypes.find(type => type.value === entry.collectionType)?.label ?? entry.collectionType) + ' · ' + entry.path)].join('\n');
+    tr(libraryTypes.find(type => type.value === entry.collectionType)?.label ?? entry.collectionType) + ' · ' +
+    entry.paths.join('\n  '))].join('\n');
   /** @param {string} [message] @returns {Page} */
   function libraryPage(message) {
     const description = noMounts && !additions.length
       ? [message, tr('No media folders are mounted. Finish setup and sign in as administrator. In Storage connections, add a connection and a mount, then create a media library.')]
       : [message, summary() || tr('No media folders'), tr('New libraries will be created when you finish setup.')];
-    return stage(1)(form(tr('Media libraries'), description.filter(Boolean).join('\n'), tr('Continue'), [
+    return stage(1)({ choiceButtons: true, ...form(tr('Media libraries'), description.filter(Boolean).join('\n'), tr('Continue'), [
       choice(tr('Action'), 'account', [
-        { value: 'account', label: tr('Set up administrator') },
-        ...noMounts ? [] : [{ value: 'browse', label: tr('Browse server folders') }],
-        { value: 'manual', label: tr('Enter a folder path') },
-        ...additions.length ? [{ value: 'undo', label: tr('Remove last addition') }] : [],
+        ...noMounts ? [] : [{ value: 'browse', label: tr('Browse server folders') },
+          { value: 'manual', label: tr('Enter a folder path') }],
+        ...additions.length ? [{ value: 'edit', label: tr('Edit or remove a library') }] : [],
+        { value: 'account', label: tr(additions.length || existing.length ? 'Set up administrator' : 'Set up libraries later') },
         { value: 'settings', label: tr('Server settings') },
       ]),
-    ]), async ({ action }, signal) => {
+    ]) }, async ({ action }, signal) => {
       if (action === 'settings') return preferences();
-      if (action === 'manual') return addFolder();
-      if (action === 'browse') return browse([], signal);
-      if (action === 'undo') { additions.pop(); return libraryPage(); }
+      if (action === 'manual' && !noMounts) return addFolder();
+      if (action === 'browse' && !noMounts) return browse([], signal);
+      if (action === 'edit' && additions.length) return manage();
       if (action !== 'account') throw Error('invalid-setting');
       await verify(signal);
       const user = await read(preview, signal);
@@ -131,8 +132,20 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       return review(user.Name);
     });
   }
-  /** @param {string[]} stack @param {AbortSignal} signal @returns {Promise<Page>} */
-  async function browse(stack, signal) {
+  /** @returns {Page} */
+  function manage() {
+    return stage(1)(form(tr('Edit or remove a library'), summary(), tr('Continue'), [
+      choice(tr('Library name'), '0', [...additions.map(({ name }, i) => ({ value: String(i), label: name })),
+        { value: 'cancel', label: tr('Back to libraries') }]),
+    ]), async ({ action }) => {
+      if (action === 'cancel') return libraryPage();
+      const index = Number(action), item = additions[index];
+      if (!item || String(index) !== action) throw Error('invalid-setting');
+      return addFolder(libraryDraft(item), index, item.paths.length);
+    });
+  }
+  /** @param {string[]} stack @param {AbortSignal} signal @param {number} [append] @returns {Promise<Page>} */
+  async function browse(stack, signal, append) {
     const path = stack[stack.length - 1];
     const raw = !path ? await read(drives, signal) : emby
       ? await (await request('Environment/DirectoryContents', { method: 'POST', signal,
@@ -150,32 +163,75 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       ]),
     ]), async ({ action }, next) => {
       if (action === 'cancel') return libraryPage();
-      if (action === 'use' && path) return addFolder(path);
-      if (action === 'parent' && path) return browse(stack.slice(0, -1), next);
+      if (action === 'use' && path) {
+        const item = append === undefined ? undefined : additions[append];
+        if (!item) return addFolder({ libraryPath: path });
+        return addFolder({ ...libraryDraft(item), ['folder' + item.paths.length]: path }, append, item.paths.length + 1);
+      }
+      if (action === 'parent' && path) return browse(stack.slice(0, -1), next, append);
       const selected = folders[Number(action)];
       if (!selected || String(Number(action)) !== action) throw Error('invalid-setting');
-      return browse([...stack, selected.Path], next);
+      return browse([...stack, selected.Path], next, append);
     });
   }
-  /** @param {string} [path] @returns {Page} */
-  function addFolder(path) {
+  /** @param {Values} [values] @param {number} [index] @param {number} [count] @param {string} [problem] @returns {Page} */
+  function addFolder(values = {}, index, count = 1, problem) {
+    const item = index === undefined ? undefined : additions[index];
     const when = { fieldId: 'action', equals: 'add' };
-    return stage(1)(form(tr('Add a library'), path || target, tr('Continue'), [
-      choice(tr('Action'), 'add', [{ value: 'add', label: tr('Add library') }, { value: 'cancel', label: tr('Back to libraries') }]),
+    const ids = Array.from({ length: count }, (_, i) => i ? 'folder' + i : 'libraryPath');
+    /** @type {Field[]} */
+    const fields = [
+      choice(tr('Action'), 'add', [{ value: 'add', label: tr(item ? 'Save changes' : 'Add library') },
+        ...item && !noMounts ? [{ value: 'browse', label: tr('Browse server folders') + ' · ' + tr('Add folder') }] : [],
+        ...item ? [{ value: 'remove', label: tr('Remove library') }] : [],
+        { value: 'cancel', label: tr('Back to libraries') }]),
       { id: 'libraryName', kind: 'text', label: tr('Library name'), required: true, visibleWhen: when },
       { id: 'collection', kind: 'select', label: tr('Content type'), required: true, defaultValue: 'movies', visibleWhen: when,
         options: libraryTypes.map(({ value, label }) => ({ value, label: tr(label) })) },
-      ...path ? [] : [/** @type {Field} */ ({ id: 'libraryPath', kind: 'text', label: tr('Media folder'), required: true, visibleWhen: when })],
+      ...ids.map((id, i) => /** @type {Field} */ ({ id, kind: 'text', label: tr('Media folder') + (i ? ' ' + (i + 1) : ''),
+        required: i === 0, visibleWhen: when })),
+      { id: 'extra', kind: 'text', label: tr('Add folder'), visibleWhen: when },
       { id: 'scanAfterCreate', kind: 'switch', label: tr('Scan after adding'), defaultValue: true, visibleWhen: when },
-    ]), async values => {
-      if (values.action === 'cancel') return libraryPage();
-      const entry = newLibrary({ ...values, libraryPath: path || values.libraryPath });
-      if ([...existing, ...additions.map(item => item.name)].some(name => name.toLowerCase() === entry.name.toLowerCase())) {
-        return libraryPage(tr('A library with that name already exists.'));
+    ];
+    return stage(1)(form(tr(item ? 'Edit or remove a library' : 'Add a library'), problem || item?.name || target, tr('Continue'),
+      fields.map(field => ({ ...field, defaultValue: field.id === 'action' ? 'add' : values[field.id] ?? field.defaultValue }))),
+    async (input, signal) => {
+      if (input.action === 'cancel') return libraryPage();
+      if (input.action === 'browse' && item && !noMounts) return browse([], signal, index);
+      if (input.action === 'remove' && index !== undefined && item) {
+        additions.splice(index, 1);
+        return libraryPage();
       }
-      additions.push(entry);
+      if (input.action !== 'add') throw Error('invalid-setting');
+      const paths = [...ids, 'extra'].flatMap(id => typeof input[id] === 'string' && input[id] ? [input[id]] : []);
+      if (new Set(paths).size !== paths.length) return addFolder(input, index, count, tr('This folder is already in this library.'));
+      let entry;
+      try {
+        entry = newLibrary(input, paths.slice(1));
+        if (own && /["<>|:*?]|[. ]$/u.test(entry.name)) throw Error('invalid-setting');
+      } catch { return addFolder(input, index, count, tr('Check the library name and folder paths.')); }
+      const names = [...existing, ...additions.filter(other => other !== item).map(other => other.name)];
+      if (names.some(name => name.toLowerCase() === entry.name.toLowerCase()))
+        return addFolder(input, index, count, tr('A library with that name already exists.'));
+      const failed = await checkPaths(entry.paths, signal);
+      if (failed) return addFolder(input, index, count, failed);
+      additions[index ?? additions.length] = entry;
       return libraryPage();
     });
+  }
+
+  /** @param {string[]} paths @param {AbortSignal} signal */
+  async function checkPaths(paths, signal) {
+    if (!own) return;
+    for (const path of paths) {
+      try {
+        const query = new URLSearchParams({ path, includeFiles: 'false', includeDirectories: 'false', purpose: 'library' });
+        if (!Array.isArray(await read('Environment/DirectoryContents?' + query, signal))) throw Error('response');
+      } catch (error) {
+        if (signal.aborted || status(error) === 401) throw error;
+        return tr('The server cannot read this folder. Check the mount and permissions.') + '\n' + path;
+      }
+    }
   }
 
   /** @param {string} originalName @param {string} [message] @param {boolean} [configured] @returns {Page} */
@@ -210,6 +266,10 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       const [current, user, rows] = await Promise.all([configuration(signal), read(preview, signal), list(signal)]);
       if (current.tag !== before.tag || JSON.stringify(current.data) !== JSON.stringify(original) || user?.Name !== originalName
         || additions.some(item => rows.some(name => name.toLowerCase() === item.name.toLowerCase()))) throw Error('configuration-changed');
+      for (const [index, item] of additions.entries()) {
+        const failed = await checkPaths(item.paths, signal);
+        if (failed) return addFolder(libraryDraft(item), index, item.paths.length, failed);
+      }
       if (!configured) {
         if (typeof values.username !== 'string' || !values.username.trim()) throw Error('invalid-setting');
         try {

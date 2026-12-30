@@ -59,7 +59,8 @@ export async function checkEmptySetup(browser, base) {
     await button('Continue').click();
     await heading('Media libraries');
     await setupScreen(page, 'no-media-mounts');
-    await button('Continue').click();
+    assert.equal(await button('Enter a folder path').count(), 0);
+    await button('Set up libraries later').click();
     await heading('Review server setup');
     await form.getByLabel(tr('Username'), { exact: true }).waitFor();
     await setupScreen(page, 'empty-server-review');

@@ -271,7 +271,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         { value: 'stay', label: tr('Keep the current server') },
       ] }] : [change, ...target.remote ? [network] : []];
     if (firstRun && target.remote) lines.unshift(tr('The imported server allows remote connections.'));
-    const decision = show(4, heading, [problem, playback, ...details, ...lines], choices,
+    const summary = firstRun ? [problem, playback, clean(target.serverName), details[1] ?? '',
+      target.remote ? tr('The imported server allows remote connections.') : '', actions, signIn(result.restoredServerId)]
+      : [problem, playback, ...details, ...lines];
+    const decision = show(4, heading, summary, choices,
       'Continue', async (values, signal) => {
         if (firstRun && values.decision !== 'switch' && values.decision !== 'stay') throw Error('invalid-setting');
         if (firstRun ? values.decision === 'stay' : values.switchServer !== true) {
@@ -294,7 +297,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         switching = { expected: target.serverId, page: next, attempts: 0 };
         return reconnect(next);
       });
-    return firstRun && decision.schema ? { ...decision, choiceButtons: true } : decision;
+    if (!firstRun || !decision.schema) return decision;
+    const text = [...details, ...lines].filter(line => line && !summary.includes(line)).join('\n\n');
+    if (text.length > 8192) return show(4, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
+    return { ...decision, choiceButtons: true, details: { label: tr('Server details'), text } };
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem]
    * @param {string[]} [draft] @returns {Page} */

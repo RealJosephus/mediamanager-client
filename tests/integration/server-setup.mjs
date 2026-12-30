@@ -690,9 +690,7 @@ test('production setup from the client survives a stopped database export and a 
         await field('Server name').fill('Studio');
         await button('Continue').click();
         const steps = page.locator('.connection-steps');
-        await steps.getByRole('button', { name: /Action.*Set up administrator/ }).click();
-        await page.getByRole('option', { name: 'Browse server folders' }).click();
-        await button('Continue').click();
+        await button('Browse server folders').click();
         await steps.getByText(movies, { exact: true }).waitFor();
         await button('Continue').click();
         await steps.getByText('Use this folder', { exact: true }).waitFor();
@@ -703,7 +701,17 @@ test('production setup from the client survives a stopped database export and a 
         await button('Continue').click();
         await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
         await setupScreen(page, 'library-added');
+        await button('Edit or remove a library').click();
         await button('Continue').click();
+        assert.equal(await field('Library name').inputValue(), 'Archive');
+        await field('Add folder').fill(join(movies, 'missing'));
+        await button('Continue').click();
+        await steps.getByText(/The server cannot read this folder/).waitFor();
+        assert.equal(await field('Library name').inputValue(), 'Archive');
+        await setupScreen(page, 'library-inaccessible');
+        await field('Add folder').fill('');
+        await button('Continue').click();
+        await button('Set up administrator').click();
         await steps.getByRole('heading', { name: 'Review server setup' }).waitFor();
         await setupScreen(page, 'administrator-review');
         assert.ok((await steps.innerText()).includes(movies));
@@ -882,7 +890,14 @@ test('production setup from the client survives a stopped database export and a 
         try { assert.deepEqual(await empty.rows('Users', { columns: ['Id'] }), []); }
         finally { await empty.close(); }
         assert.equal(await button('Keep the current server').count(), 1);
+        assert.ok(await button('Switch and sign in').evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return box.top >= 0 && box.bottom <= innerHeight && !!node.closest('.connection-body') && box.bottom <= node.closest('.connection-body').getBoundingClientRect().bottom;
+        }));
         await setupScreen(page, 'jellyfin-switch');
+        await steps.locator('details summary').click();
+        assert.ok((await steps.innerText()).includes('Previous server settings'));
+        await steps.locator('details summary').click();
         await button('Switch and sign in').click();
         await steps.getByRole('heading', { name: 'Switch requested' }).waitFor();
         for (let retry = 0; retry < 100 && (await selected()).postgresSchema === seedSchema; retry++)

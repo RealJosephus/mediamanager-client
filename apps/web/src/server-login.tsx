@@ -365,6 +365,10 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
         </button>)}
       </div> : page.schema && <PluginFields schema={page.schema} locale={locale} scope={'connection-' + page.revision}
         values={values} busy={busy} change={flow.change} validation={{ issue }} />}
+      {page.details && <details key={page.revision} className="connection-details">
+        <summary dir="auto">{page.details.label}</summary>
+        <p dir="auto" className="connection-instructions">{page.details.text}</p>
+      </details>}
     </>}
     {error && <p role="alert" className="login-error">{t(error)}</p>}
     <div className="login-actions">
