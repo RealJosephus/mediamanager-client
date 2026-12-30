@@ -5281,6 +5281,23 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
+function pendingItemPage() {
+  const started = Promise.withResolvers(), closed = Promise.withResolvers();
+  return {
+    started: started.promise,
+    respond(res) {
+      res.once('close', () => closed.resolve(res.writableFinished));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"Items":[');
+      started.resolve();
+    },
+    async verifyCancelled() {
+      assert.equal(await Promise.race([closed.promise, new Promise((_, reject) =>
+        AbortSignal.timeout(10000).addEventListener('abort', () => reject(Error('Item page did not disconnect'))))]), false);
+    },
+  };
+}
+
 async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibraries = false, emby = false, editor, dynamic, guide } = {}) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
@@ -5409,14 +5426,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
     if (editor?.shelf && path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Book') {
       const offset = Number(url.searchParams.get('StartIndex'));
       editor.shelf.push([url.searchParams.get('SearchTerm'), offset]);
-      if (editor.pendingShelf && url.searchParams.get('SearchTerm') === 'Unfinished') {
-        const { started, closed } = editor.pendingShelf;
-        res.once('close', () => closed.resolve(res.writableFinished));
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.write('{"Items":[');
-        started.resolve();
-        return;
-      }
+      if (editor.pendingShelf && url.searchParams.get('SearchTerm') === 'Unfinished') return editor.pendingShelf.respond(res);
       if (!url.searchParams.get('SearchTerm')) return json({ Items: [{ Id: person.Id, Name: 'Atlas', Type: 'Book' }], TotalRecordCount: 1 });
       const first = [{ Id: series, Name: 'Harbor Guide', Type: 'Book' }];
       if (version > 1) first.push({ Id: episode, Name: 'Harbor Maps', Type: 'Book' });
@@ -5426,6 +5436,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       const offset = Number(url.searchParams.get('StartIndex'));
       const parent = url.searchParams.get('ParentId');
       editor.gallery.push([parent, offset]);
+      if (parent === library && offset && editor.pendingGallery) return editor.pendingGallery.respond(res);
       if (!parent) return json({ Items: [{ Id: library, Name: 'Coast', Type: 'PhotoAlbum' }, film], TotalRecordCount: 2 });
       if (parent !== library) return res.writeHead(404).end();
       const first = [{ Id: series, Name: 'Lighthouse', Type: 'Photo' }];
@@ -5687,7 +5698,7 @@ async function checkAdminWidth(panel) {
 }
 
 test('clearing a pending book search cancels its body and replaces the previous filtered shelf', { timeout: 60000 }, async t => {
-  const pendingShelf = { started: Promise.withResolvers(), closed: Promise.withResolvers() };
+  const pendingShelf = pendingItemPage();
   const editor = { allowed: true, attempts: [], shelf: [], pendingShelf };
   const { page, button } = await openSearchCatalog(t, { editor });
   await page.setViewportSize({ width: 900, height: 700 });
@@ -5701,10 +5712,9 @@ test('clearing a pending book search cancels its body and replaces the previous 
   await button('Harbor Guide').waitFor();
   await search.fill('Unfinished');
   await search.press('Enter');
-  await pendingShelf.started.promise;
+  await pendingShelf.started;
   await page.locator('form').filter({ has: search }).locator('.search-clear').click();
-  assert.equal(await Promise.race([pendingShelf.closed.promise, new Promise((_, reject) =>
-    AbortSignal.timeout(10000).addEventListener('abort', () => reject(Error('Book search did not disconnect'))))]), false);
+  await pendingShelf.verifyCancelled();
   await button('Atlas').waitFor();
   assert.equal(await button('Harbor Guide').count(), 0);
   assert.ok(await search.evaluate(node => node.matches(':focus') && !node.value));
@@ -5741,6 +5751,24 @@ test('editing a book from a paged shelf keeps the search and leaves reading stat
   for (const key of ['UserData', 'RunTimeTicks', 'Path']) assert.ok(!Object.hasOwn(body, key));
   assert.equal(film.RunTimeTicks, 20000);
   assert.deepEqual(film.UserData, { PlaybackPositionTicks: 10000, IsFavorite: true });
+});
+
+test('leaving a paged album interrupts its pending response and restores the original thumbnail', { timeout: 60000 }, async t => {
+  const pendingGallery = pendingItemPage();
+  const editor = { allowed: true, attempts: [], gallery: [], pendingGallery };
+  const { page, button } = await openSearchCatalog(t, { editor });
+  await page.setViewportSize({ width: 900, height: 700 });
+  await button('Library').click();
+  await button('Photos').click();
+  const album = button('Coast Album');
+  await album.click();
+  await button('Load more').click();
+  await pendingGallery.started;
+  await button('Back to albums').click();
+  await album.and(page.locator(':focus')).waitFor();
+  await pendingGallery.verifyCancelled();
+  assert.deepEqual(editor.gallery.map(([, offset]) => offset), [0, 0, 1]);
+  assert.equal(await page.locator('.photo-library [role=alert]').count(), 0);
 });
 
 test('photo edits revalidate the paged album and its recursive parent without losing focus', { timeout: 90000 }, async t => {

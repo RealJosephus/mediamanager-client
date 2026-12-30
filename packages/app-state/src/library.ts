@@ -3156,50 +3156,50 @@ export function createLibraryHub(
       });
     },
 
-    async browsePhotos(search: string, offset: number, slotId: string, albumId?: string): Promise<SourcePhotoPage> {
+    async browsePhotos(search: string, offset: number, slotId: string, albumId?: string, owner?: AbortSignal): Promise<SourcePhotoPage> {
       const { session, slot } = requirePlayable(slotId);
       if (!isPersonalMediaSlot(slot) || !slot.capabilities.includes('photos') || typeof session.browsePhotos !== 'function')
         throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.browsePhotos!(search, offset, albumId));
+      return readLibraryPage(slotId, 'online', owner, signal => session.browsePhotos!(search, offset, albumId, signal));
     },
 
-    async browseArtists(search: string, offset: number, slotId: string) {
+    async browseArtists(search: string, offset: number, slotId: string, owner?: AbortSignal) {
       const session = musicSession(slotId);
       if (!session.browseArtists) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.browseArtists!(search, offset));
+      return readLibraryPage(slotId, 'online', owner, signal => session.browseArtists!(search, offset, signal));
     },
 
-    async browseMusicGenres(search: string, offset: number, slotId: string) {
+    async browseMusicGenres(search: string, offset: number, slotId: string, owner?: AbortSignal) {
       const session = musicSession(slotId);
       if (!runtimes.get(slotId)?.slot.capabilities.includes('musicGenres') || !session.browseMusicGenres) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.browseMusicGenres!(search, offset));
+      return readLibraryPage(slotId, 'online', owner, signal => session.browseMusicGenres!(search, offset, signal));
     },
-    async browseGenreTracks(genreId: string, search: string, offset: number, slotId: string) {
+    async browseGenreTracks(genreId: string, search: string, offset: number, slotId: string, owner?: AbortSignal) {
       const session = musicSession(slotId);
       if (!runtimes.get(slotId)?.slot.capabilities.includes('musicGenres') || !session.browseGenreTracks) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.browseGenreTracks!(genreId, search, offset));
+      return readLibraryPage(slotId, 'online', owner, signal => session.browseGenreTracks!(genreId, search, offset, signal));
     },
-    async browseAlbums(search: string, offset: number, slotId: string, artistId?: string) {
+    async browseAlbums(search: string, offset: number, slotId: string, artistId?: string, owner?: AbortSignal) {
       const session = musicSession(slotId);
       if (!session.browseAlbums) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.browseAlbums!(search, offset, artistId));
+      return readLibraryPage(slotId, 'online', owner, signal => session.browseAlbums!(search, offset, artistId, signal));
     },
 
-    async browseAudiobooks(search: string, offset: number, slotId: string) {
+    async browseAudiobooks(search: string, offset: number, slotId: string, owner?: AbortSignal) {
       const session = musicSession(slotId);
       if (!runtimes.get(slotId)?.slot.capabilities.includes('audiobooks') || !session.browseAudiobooks) throw Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.browseAudiobooks!(search, offset));
+      return readLibraryPage(slotId, 'online', owner, signal => session.browseAudiobooks!(search, offset, signal));
     },
-    async browseTracks(search: string, offset: number, slotId: string, artistId?: string) {
+    async browseTracks(search: string, offset: number, slotId: string, artistId?: string, owner?: AbortSignal) {
       const session = musicSession(slotId);
       if (!session.browseTracks) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.browseTracks!(search, offset, artistId));
+      return readLibraryPage(slotId, 'online', owner, signal => session.browseTracks!(search, offset, artistId, signal));
     },
 
-    async albumTracks(albumId: string, slotId: string) {
+    async albumTracks(albumId: string, slotId: string, owner?: AbortSignal) {
       const session = musicSession(slotId);
       if (!session.albumTracks) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.albumTracks!(albumId));
+      return readLibraryPage(slotId, 'online', owner, signal => session.albumTracks!(albumId, signal));
     },
 
     async instantMix(seedId: string, slotId: string): Promise<readonly SourceTrackEntry[]> {

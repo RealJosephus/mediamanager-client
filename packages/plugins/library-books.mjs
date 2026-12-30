@@ -1,4 +1,5 @@
 // @ts-check
+import { readLibraryJson } from './library-read.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceBookManifest} Manifest */
 /** @typedef {import('../plugin-sdk/src/index.ts').ScopedStorage} Storage */
@@ -93,8 +94,7 @@ export function libraryBooks(options) {
         EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
         EnableTotalRecordCount: 'true', SortBy: 'SortName', StartIndex: String(offset), Limit: String(options.pageSize) });
       if (search.trim()) query.set('SearchTerm', search.trim());
-      const page = await (await request(items + '?' + query,
-        { signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })).json();
+      const page = await readLibraryJson(request, items + '?' + query, signal);
       authorize(signal);
       if (!Array.isArray(page?.Items) || !Number.isSafeInteger(page.TotalRecordCount) || page.TotalRecordCount < 0) throw Error('response');
       const entries = [];
@@ -107,8 +107,7 @@ export function libraryBooks(options) {
         authorize(signal);
         const id = identifier(itemId);
         opened.delete(id);
-        const item = await (await request(items + '/' + encodeURIComponent(id) + '?Fields=Path,MediaSources',
-          { signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })).json();
+        const item = await readLibraryJson(request, items + '/' + encodeURIComponent(id) + '?Fields=Path,MediaSources', signal);
         authorize(signal);
         const book = card(item);
         if (identifier(book.id) !== id) throw Error('response');

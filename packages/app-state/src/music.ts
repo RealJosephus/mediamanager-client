@@ -129,30 +129,30 @@ export function useMusicCasting(library: ReturnType<typeof useMusicLibrary>, slo
     },
   };
 }
-async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute, offset: number): Promise<SourceMusicPage<MusicItem>> {
+async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute, offset: number, signal: AbortSignal): Promise<SourceMusicPage<MusicItem>> {
   if (route.album) {
     const album = route.album;
-    const tracks = albumOrder(await api.albumTracks(album.id, slotId));
+    const tracks = albumOrder(await api.albumTracks(album.id, slotId, signal));
     return { entries: tracks.map(track => ({
       ...track, kind: 'track', artist: track.artist || album.artist,
       albumTitle: track.albumTitle || album.title, posterUrl: track.posterUrl || album.posterUrl,
     })), next: null };
   }
   if (route.shelf === 'genres') {
-    const page = await api.browseMusicGenres(route.search, offset, slotId);
+    const page = await api.browseMusicGenres(route.search, offset, slotId, signal);
     return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'genre' })) };
   }
   if (route.shelf === 'artists') {
-    const page = await api.browseArtists(route.search, offset, slotId);
+    const page = await api.browseArtists(route.search, offset, slotId, signal);
     return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'artist' })) };
   }
   if (route.shelf === 'albums') {
-    const page = await api.browseAlbums(route.search, offset, slotId, route.artist?.id);
+    const page = await api.browseAlbums(route.search, offset, slotId, route.artist?.id, signal);
     return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'album' })) };
   }
-  const page = route.shelf === 'audiobooks' ? await api.browseAudiobooks(route.search, offset, slotId)
-    : route.genre ? await api.browseGenreTracks(route.genre.id, route.search, offset, slotId)
-    : await api.browseTracks(route.search, offset, slotId, route.artist?.id);
+  const page = route.shelf === 'audiobooks' ? await api.browseAudiobooks(route.search, offset, slotId, signal)
+    : route.genre ? await api.browseGenreTracks(route.genre.id, route.search, offset, slotId, signal)
+    : await api.browseTracks(route.search, offset, slotId, route.artist?.id, signal);
   return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'track' })) };
 }
 
@@ -183,7 +183,8 @@ export function useMusicTarget(library: ReturnType<typeof useMusicLibrary>, slot
 export function useMusicLibrary(api: MusicLibraryApi, slots: readonly ConnectionSlot[], currentSlot?: string, expanded = true, editing = false) {
   const [chosen, setChosen] = useState<string>();
   const slot = slots.find(entry => entry.slotId === (chosen ?? currentSlot)) ?? slots[0]!;
-  const load = useCallback((route: MusicRoute, offset: number) => loadMusic(api, slot.slotId, route, offset), [api, slot.slotId]);
+  const load = useCallback((route: MusicRoute, offset: number, signal: AbortSignal) =>
+    loadMusic(api, slot.slotId, route, offset, signal), [api, slot.slotId]);
   const { browse, page, push, replace, reset } = useLibraryPath(slot.slotId, musicRoot, load, expanded, route => route.shelf === 'queue', editing);
   const { route } = browse;
   const [discChoice, setDiscChoice] = useState<{ route: MusicRoute; number?: number }>();

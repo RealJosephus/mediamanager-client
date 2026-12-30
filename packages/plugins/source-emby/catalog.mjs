@@ -23,6 +23,7 @@ import { videoDelivery } from '../media-browser-transcoding.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
+import { readLibraryJson } from '../library-read.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview, catalogScope, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
 import { accountHistory, embyAdmin, embyAdminFeeds } from './admin.mjs';
@@ -459,9 +460,9 @@ export async function connectEmby({ address, username, password, deviceId, versi
   }
 
   /** @typedef {import('../library-music.mjs').MusicItem} MusicItem */
-  /** @typedef {{ artistId?: string, albumId?: string, genreId?: string }} MusicFilter */
+  /** @typedef {{ artistId?: string, albumId?: string, genreId?: string, signal?: AbortSignal }} MusicFilter */
   /** @param {'MusicArtist' | 'MusicAlbum' | 'Audio' | 'AudioBook'} type @param {string} search @param {number} offset @param {MusicFilter} [filter] */
-  async function musicPage(type, search, offset, { artistId, albumId, genreId } = {}) {
+  async function musicPage(type, search, offset, { artistId, albumId, genreId, signal } = {}) {
     if (!token) throw new Error('unauthorized');
     if (!Number.isSafeInteger(offset) || offset < 0 || [artistId, albumId, genreId].some(id => id !== undefined && !isSafePathSegment(id))) throw new Error('response');
     const artists = type === 'MusicArtist', audio = type === 'Audio' || type === 'AudioBook';
@@ -477,7 +478,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     if (type === 'AudioBook') {
       // Emby represents a spoken book as Audio under an audiobooks view.
       // Scope every page, including searches, to the signed-in user's views.
-      const views = await (await request('Users/' + encodeURIComponent(userId) + '/Views')).json();
+      const views = await readLibraryJson(request, 'Users/' + encodeURIComponent(userId) + '/Views', signal);
       if (!Array.isArray(views?.Items)) throw new Error('response');
       const libraries = /** @type {Array<{ Id: string; CollectionType?: string }>} */ (views.Items)
         .filter(view => view?.CollectionType === 'audiobooks' && isSafePathSegment(view.Id));
@@ -488,7 +489,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         query.set('ParentId', libraries[index]?.Id ?? '');
         query.set('StartIndex', String(skip));
         query.set('Limit', String(pageSize - rows.length));
-        const result = await (await request(itemsPath + '?' + query)).json();
+        const result = await readLibraryJson(request, itemsPath + '?' + query, signal);
         if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0)
           throw new Error('response');
         if (skip >= result.TotalRecordCount) { skip -= result.TotalRecordCount; continue; }
@@ -502,7 +503,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       }
       return { rows, next: null };
     }
-    const result = await (await request((artists ? 'Artists' : itemsPath) + '?' + query)).json();
+    const result = await readLibraryJson(request, (artists ? 'Artists' : itemsPath) + '?' + query, signal);
     if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
     const itemsOnPage = /** @type {MusicItem[]} */ (result.Items);
     const rows = itemsOnPage.filter(item => item?.Type === type && typeof item.Name === 'string'
@@ -675,44 +676,44 @@ export async function connectEmby({ address, username, password, deviceId, versi
         });
       },
     },
-    /** @param {string} search @param {number} offset */
-    async browseArtists(search, offset) {
-      const { rows, next } = await musicPage('MusicArtist', search, offset);
+    /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+    async browseArtists(search, offset, signal) {
+      const { rows, next } = await musicPage('MusicArtist', search, offset, { signal });
       return { next, entries: rows.map(musicCard) };
     },
-    /** @param {string} search @param {number} offset */
-    async browseMusicGenres(search, offset) {
+    /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+    async browseMusicGenres(search, offset, signal) {
       if (!token) throw new Error('unauthorized');
-      const { rows, next } = await musicGenres(request, userId, isSafePathSegment, search, offset, pageSize);
+      const { rows, next } = await musicGenres(request, userId, isSafePathSegment, search, offset, pageSize, signal);
       return { next, entries: rows.map(row => ({ ...musicCard(row), canMix: row.Type === 'MusicGenre' })) };
     },
-    /** @param {string} genreId @param {string} search @param {number} offset */
-    async browseGenreTracks(genreId, search, offset) {
+    /** @param {string} genreId @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+    async browseGenreTracks(genreId, search, offset, signal) {
       if (typeof genreId !== 'string' || !genreId || genreId.includes(',')) throw new Error('response');
-      return trackPage(search, offset, { genreId });
+      return trackPage(search, offset, { genreId, signal });
     },
-    /** @param {string} search @param {number} offset @param {string} [artistId] */
-    async browseAlbums(search, offset, artistId) {
-      const { rows, next } = await musicPage('MusicAlbum', search, offset, { artistId });
+    /** @param {string} search @param {number} offset @param {string} [artistId] @param {AbortSignal} [signal] */
+    async browseAlbums(search, offset, artistId, signal) {
+      const { rows, next } = await musicPage('MusicAlbum', search, offset, { artistId, signal });
       return { next, entries: rows.map(item => ({ ...musicCard(item), artist: item.AlbumArtist, year: item.ProductionYear })) };
     },
-    /** @param {string} search @param {number} offset @param {string} [artistId] */
-    browseTracks: (search, offset, artistId) => trackPage(search, offset, { artistId }),
+    /** @param {string} search @param {number} offset @param {string} [artistId] @param {AbortSignal} [signal] */
+    browseTracks: (search, offset, artistId, signal) => trackPage(search, offset, { artistId, signal }),
     /** @param {string} seed */
     async instantMix(seed) {
       if (!token) throw new Error('unauthorized');
       return readInstantMix(request, userId, isSafePathSegment, seed);
     },
-    /** @param {string} search @param {number} offset */
-    browseAudiobooks: (search, offset) => trackPage(search, offset, {}, true),
-    /** @param {string} albumId */
-    async albumTracks(albumId) {
+    /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+    browseAudiobooks: (search, offset, signal) => trackPage(search, offset, { signal }, true),
+    /** @param {string} albumId @param {AbortSignal} [signal] */
+    async albumTracks(albumId, signal) {
       if (!isSafePathSegment(albumId)) throw new Error('response');
       /** @type {Map<string, import('../../plugin-sdk/src/index.ts').SourceTrackEntry>} */
       const tracks = new Map();
       let offset = 0;
       for (;;) {
-        const page = await trackPage('', offset, { albumId });
+        const page = await trackPage('', offset, { albumId, signal });
         for (const track of page.entries) {
           if (tracks.has(track.id) || track.albumId !== albumId) throw new Error('response');
           tracks.set(track.id, track);
@@ -725,7 +726,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       if (entries.length && entries.every(track => track.isAudiobook)) {
         const query = new URLSearchParams({ UserId: userId, AlbumId: albumId, Limit: '1',
           EnableUserData: 'true', EnableTotalRecordCount: 'false' });
-        const result = await (await request('AudioBooks/NextUp?' + query)).json();
+        const result = await readLibraryJson(request, 'AudioBooks/NextUp?' + query, signal);
         if (!Array.isArray(result?.Items) || result.Items.length > 1) throw new Error('response');
         if (result.Items.length) {
           const item = result.Items[0], start = tracks.get(item?.Id);

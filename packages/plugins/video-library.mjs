@@ -2,6 +2,7 @@
 import { cardPage, checkedId, episodeOrder, image, isGrowingRecording, key, mediaCard, record, validId } from './presentation-cards.mjs';
 import { photoLibrary } from './photos.mjs';
 import { musicTrack } from './library-music.mjs';
+import { readLibraryJson } from './library-read.mjs';
 import { playbackSettings, readActions } from './segment-preferences.mjs';
 import { atLeast, presentationMethods } from './presentation.mjs';
 import { itemEditor } from './metadata-page.mjs';
@@ -135,9 +136,7 @@ export function videoLibrary(options) {
   /** @param {string} path @param {AbortSignal} [signal] */
   async function get(path, signal) {
     const session = model;
-    if (signal?.aborted) throw Error('forbidden');
-    const value = await (await request(path, signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) } : undefined)).json();
-    if (signal?.aborted) throw Error('forbidden');
+    const value = await readLibraryJson(request, path, signal);
     if (model !== session) throw new Error('configuration-changed');
     return value;
   }

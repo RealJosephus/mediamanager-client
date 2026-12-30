@@ -70,6 +70,49 @@ test('Emby audiobook search pages across authorized views without including ordi
 });
 
 for (const { name, connect } of sources) {
+  test(name + ' cancels music and gallery reads before following any more pages', { timeout: 10000 }, async () => {
+    const id = (n: number) => name === 'Emby' ? String(n) : String(n).repeat(32);
+    const calls: string[] = [];
+    let owner = new AbortController();
+    const session = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
+      locale: 'en-US', deviceId: 'player', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'pending'),
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'secret',
+          User: { Id: id(1), Name: 'Listener' }, ServerId: 'server' });
+        const signal = init?.signal;
+        assert.ok(signal && !signal.aborted);
+        calls.push(url.pathname);
+        if (url.pathname.endsWith('/Views')) return Response.json({ Items: [
+          { Id: id(2), CollectionType: 'audiobooks' }, { Id: id(3), CollectionType: 'audiobooks' },
+        ] });
+        // Simulate a transport that can still deliver a complete page after cancellation.
+        owner.abort();
+        assert.ok(signal.aborted);
+        return Response.json({ Items: [{ Id: id(4), AlbumId: id(5), Type: 'Audio', Name: 'Echo' }], TotalRecordCount: 2 });
+      },
+    });
+    const operations: ((signal: AbortSignal) => Promise<unknown>)[] = [
+      signal => session.browseArtists!('Echo', 0, signal),
+      signal => session.browseMusicGenres!('Echo', 0, signal),
+      signal => session.browseGenreTracks!(id(2), 'Echo', 0, signal),
+      signal => session.browseAlbums!('Echo', 0, id(2), signal),
+      signal => session.browseTracks!('Echo', 0, id(2), signal),
+      signal => session.albumTracks!(id(5), signal),
+      signal => session.browsePhotos!('Echo', 0, id(3), signal),
+      signal => session.browseAudiobooks!('Echo', 0, signal),
+    ];
+    for (const read of operations) {
+      owner = new AbortController();
+      await assert.rejects(read(owner.signal), /forbidden/);
+      assert.equal(owner.signal.aborted, true);
+      const count = calls.length;
+      await assert.rejects(read(owner.signal), /forbidden/);
+      assert.equal(calls.length, count);
+    }
+    assert.equal(calls.length, operations.length + Number(name === 'Emby'));
+  });
+
   test(name + ' scopes music genres, searches and track pages to the signed-in user', async () => {
     const id = (n: number) => name === 'Emby' ? String(n) : String(n).repeat(32);
     const user = id(1), genre = id(2);

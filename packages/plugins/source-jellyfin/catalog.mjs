@@ -28,6 +28,7 @@ import { videoDelivery } from '../media-browser-transcoding.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
+import { readLibraryJson } from '../library-read.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview, catalogScope, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
 
@@ -336,9 +337,9 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   }
 
   /** @typedef {import('../library-music.mjs').MusicItem} MusicItem */
-  /** @typedef {{ artistId?: string, albumId?: string, genreId?: string }} MusicFilter */
+  /** @typedef {{ artistId?: string, albumId?: string, genreId?: string, signal?: AbortSignal }} MusicFilter */
   /** @param {'MusicArtist' | 'MusicAlbum' | 'Audio' | 'AudioBook'} type @param {string} search @param {number} offset @param {MusicFilter} [filter] */
-  async function musicPage(type, search, offset, { artistId, albumId, genreId } = {}) {
+  async function musicPage(type, search, offset, { artistId, albumId, genreId, signal } = {}) {
     if (!token) throw new Error('unauthorized');
     if (!Number.isSafeInteger(offset) || offset < 0 || [artistId, albumId, genreId].some(id => id !== undefined && !guid.test(id))) throw new Error('response');
     const artists = type === 'MusicArtist', audio = type === 'Audio' || type === 'AudioBook';
@@ -351,7 +352,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     if (genreId) query.set('GenreIds', genreId);
     if (albumId) query.set('ParentId', albumId);
     if (search.trim()) query.set('SearchTerm', search.trim());
-    const result = await (await request((artists ? 'Artists' : 'Items') + '?' + query)).json();
+    const result = await readLibraryJson(request, (artists ? 'Artists' : 'Items') + '?' + query, signal);
     if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
     const itemsOnPage = /** @type {MusicItem[]} */ (result.Items);
     const rows = itemsOnPage.filter(item => item?.Type === type && typeof item.Name === 'string'
@@ -517,44 +518,44 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         });
       },
     },
-    /** @param {string} search @param {number} offset */
-    async browseArtists(search, offset) {
-      const { rows, next } = await musicPage('MusicArtist', search, offset);
+    /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+    async browseArtists(search, offset, signal) {
+      const { rows, next } = await musicPage('MusicArtist', search, offset, { signal });
       return { next, entries: rows.map(musicCard) };
     },
-    /** @param {string} search @param {number} offset */
-    async browseMusicGenres(search, offset) {
+    /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+    async browseMusicGenres(search, offset, signal) {
       if (!token) throw new Error('unauthorized');
-      const { rows, next } = await musicGenres(request, userId, id => guid.test(id), search, offset, pageSize);
+      const { rows, next } = await musicGenres(request, userId, id => guid.test(id), search, offset, pageSize, signal);
       return { next, entries: rows.map(row => ({ ...musicCard(row), canMix: row.Type === 'MusicGenre' })) };
     },
-    /** @param {string} genreId @param {string} search @param {number} offset */
-    async browseGenreTracks(genreId, search, offset) {
+    /** @param {string} genreId @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+    async browseGenreTracks(genreId, search, offset, signal) {
       if (typeof genreId !== 'string' || !genreId || genreId.includes(',')) throw new Error('response');
-      return trackPage(search, offset, { genreId });
+      return trackPage(search, offset, { genreId, signal });
     },
-    /** @param {string} search @param {number} offset @param {string} [artistId] */
-    async browseAlbums(search, offset, artistId) {
-      const { rows, next } = await musicPage('MusicAlbum', search, offset, { artistId });
+    /** @param {string} search @param {number} offset @param {string} [artistId] @param {AbortSignal} [signal] */
+    async browseAlbums(search, offset, artistId, signal) {
+      const { rows, next } = await musicPage('MusicAlbum', search, offset, { artistId, signal });
       return { next, entries: rows.map(item => ({ ...musicCard(item), artist: item.AlbumArtist, year: item.ProductionYear })) };
     },
-    /** @param {string} search @param {number} offset @param {string} [artistId] */
-    browseTracks: (search, offset, artistId) => trackPage(search, offset, { artistId }),
+    /** @param {string} search @param {number} offset @param {string} [artistId] @param {AbortSignal} [signal] */
+    browseTracks: (search, offset, artistId, signal) => trackPage(search, offset, { artistId, signal }),
     /** @param {string} seed */
     async instantMix(seed) {
       if (!token) throw new Error('unauthorized');
       return readInstantMix(request, userId, id => guid.test(id), seed);
     },
-    /** @param {string} search @param {number} offset */
-    browseAudiobooks: (search, offset) => trackPage(search, offset, {}, true),
-    /** @param {string} albumId */
-    async albumTracks(albumId) {
+    /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+    browseAudiobooks: (search, offset, signal) => trackPage(search, offset, { signal }, true),
+    /** @param {string} albumId @param {AbortSignal} [signal] */
+    async albumTracks(albumId, signal) {
       if (!guid.test(albumId)) throw new Error('response');
       /** @type {Map<string, import('../../plugin-sdk/src/index.ts').SourceTrackEntry>} */
       const tracks = new Map();
       let offset = 0;
       for (;;) {
-        const page = await trackPage('', offset, { albumId });
+        const page = await trackPage('', offset, { albumId, signal });
         for (const track of page.entries) tracks.set(track.id, track);
         if (page.next === null) return [...tracks.values()];
         offset = page.next;

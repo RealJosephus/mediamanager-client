@@ -1,4 +1,5 @@
 // @ts-check
+import { readLibraryJson } from './library-read.mjs';
 
 /** @typedef {{ Id: string, Name: string, Type: string, MediaType?: string, ImageTags?: { Primary?: string },
  * AlbumArtist?: string, AlbumId?: string, Album?: string, Artists?: string[], ProductionYear?: number,
@@ -27,15 +28,16 @@ export function musicTrack(item, albumId) {
   };
 }
 
-/** @param {(path: string) => Promise<Response>} request @param {string} userId
- * @param {(id: string) => boolean} validId @param {string} search @param {number} offset @param {number} limit */
-export async function musicGenres(request, userId, validId, search, offset, limit) {
+/** @param {Parameters<typeof readLibraryJson>[0]} request @param {string} userId
+ * @param {(id: string) => boolean} validId @param {string} search @param {number} offset @param {number} limit
+ * @param {AbortSignal} [signal] */
+export async function musicGenres(request, userId, validId, search, offset, limit, signal) {
   if (!Number.isSafeInteger(offset) || offset < 0 || typeof search !== 'string') throw new Error('response');
   const query = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(limit),
     IncludeItemTypes: 'Audio', Recursive: 'true', SortBy: 'SortName', SortOrder: 'Ascending',
     EnableTotalRecordCount: 'true', EnableUserData: 'false', EnableImages: 'true' });
   if (search.trim()) query.set('SearchTerm', search.trim());
-  const result = await (await request('MusicGenres?' + query)).json();
+  const result = await readLibraryJson(request, 'MusicGenres?' + query, signal);
   if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0 ||
     result.Items.length > limit || result.StartIndex != null && result.StartIndex !== offset) throw new Error('response');
   const rows = /** @type {MusicItem[]} */ (result.Items);

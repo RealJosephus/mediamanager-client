@@ -17,7 +17,7 @@ function numeric(value) { return typeof value === 'number' && Number.isFinite(va
 function positive(value) { return (numeric(value) ?? 0) > 0 ? Number(value) : undefined; }
 
 /**
- * @param {{ items: string; get(path: string): Promise<any>; variant?: boolean; root: string | URL;
+ * @param {{ items: string; get(path: string, signal?: AbortSignal): Promise<any>; variant?: boolean; root: string | URL;
  * token(): string; isId(id: string): boolean; editor(row: Row): import('../plugin-sdk/src/index.ts').SourceItemEditor }} config
  */
 export function photoLibrary({ items, get, variant, root, token, isId, editor }) {
@@ -50,14 +50,14 @@ export function photoLibrary({ items, get, variant, root, token, isId, editor })
     return entry;
   }
   /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['browsePhotos']>} */
-  async function browsePhotos(search, offset, albumId) {
+  async function browsePhotos(search, offset, albumId, signal) {
     if (albumId && !isId(albumId) || !Number.isSafeInteger(offset) || offset < 0) throw new Error('request');
     const query = new URLSearchParams({ IncludeItemTypes: 'Photo,PhotoAlbum', Recursive: String(!albumId),
       Fields: variant ? 'DateCreated' : 'DateCreated,Width,Height', EnableUserData: 'false', EnableImages: 'true', EnableImageTypes: 'Primary',
       EnableTotalRecordCount: 'true', SortBy: 'SortName', StartIndex: String(offset), Limit: '40' });
     if (albumId) query.set('ParentId', albumId);
     if (search.trim()) query.set('SearchTerm', search.trim());
-    const data = await get(items + '?' + query);
+    const data = await get(items + '?' + query, signal);
     if (!Array.isArray(data.Items) || !Number.isSafeInteger(data.TotalRecordCount) || data.TotalRecordCount < 0) throw new Error('response');
     const entries = [];
     for (const row of data.Items) {

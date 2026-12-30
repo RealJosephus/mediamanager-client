@@ -7,7 +7,7 @@ import { cardKey, type CatalogCard, type HomeClient, type LibraryHome } from './
 import type { useCatalogPages } from './catalog.ts';
 
 export type PhotoSource = Pick<HomeClient, 'photo'> & {
-  browsePhotos(search: string, offset: number, slotId: string, albumId?: string): Promise<SourcePhotoPage>;
+  browsePhotos(search: string, offset: number, slotId: string, albumId?: string, signal?: AbortSignal): Promise<SourcePhotoPage>;
 };
 type PhotoRoute = { album?: SourcePhotoAlbumEntry; search: string };
 const photoRoot = (): PhotoRoute => ({ search: '' });
@@ -51,8 +51,8 @@ export function memberSlides(slotId: string, members: readonly SourceListMember[
 }
 
 export function usePhotoLibrary(client: PhotoSource, slotId: string, editing = false) {
-  const read = useCallback((route: PhotoRoute, offset: number) =>
-    client.browsePhotos(route.search, offset, slotId, route.album?.id), [client, slotId]);
+  const read = useCallback((route: PhotoRoute, offset: number, signal: AbortSignal) =>
+    client.browsePhotos(route.search, offset, slotId, route.album?.id, signal), [client, slotId]);
   const { browse, page, push, update } = useLibraryPath(slotId, photoRoot, read, true, undefined, editing);
   const [selection, select] = useState<string>();
   const feed: PhotoFeed = {

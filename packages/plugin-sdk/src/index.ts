@@ -1442,13 +1442,13 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Bind a verified file group to a stable account-local ID understood by
    * details, prepare, refreshStream and, when supported, readDanmakuSidecar. */
   selectVfsVideo?(selection: SourceVfsVideo, signal?: AbortSignal): Promise<string>;
-  browseArtists?(search: string, offset: number): Promise<SourceMusicPage<SourceArtistEntry>>;
-  browseMusicGenres?(search: string, offset: number): Promise<SourceMusicPage<SourceMusicGenreEntry>>;
-  browseGenreTracks?(genreId: string, search: string, offset: number): Promise<SourceMusicPage<SourceTrackEntry>>;
-  browseAlbums?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceAlbumEntry>>;
-  browseAudiobooks?(search: string, offset: number): Promise<SourceMusicPage<SourceTrackEntry>>;
-  browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
-  albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
+  browseArtists?(search: string, offset: number, signal?: AbortSignal): Promise<SourceMusicPage<SourceArtistEntry>>;
+  browseMusicGenres?(search: string, offset: number, signal?: AbortSignal): Promise<SourceMusicPage<SourceMusicGenreEntry>>;
+  browseGenreTracks?(genreId: string, search: string, offset: number, signal?: AbortSignal): Promise<SourceMusicPage<SourceTrackEntry>>;
+  browseAlbums?(search: string, offset: number, artistId?: string, signal?: AbortSignal): Promise<SourceMusicPage<SourceAlbumEntry>>;
+  browseAudiobooks?(search: string, offset: number, signal?: AbortSignal): Promise<SourceMusicPage<SourceTrackEntry>>;
+  browseTracks?(search: string, offset: number, artistId?: string, signal?: AbortSignal): Promise<SourceMusicPage<SourceTrackEntry>>;
+  albumTracks?(albumId: string, signal?: AbortSignal): Promise<readonly SourceTrackEntry[]>;
   /** One source-ordered mix for a track, album, artist, eligible genre or playlist in this account.
    * Return up to 200 tracks, including any seed in its intended position.
    * An empty result leaves the current queue intact. No playback is started here. */
@@ -1472,7 +1472,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Resolve a photo card by ID, independently of album browsing. Optional for refreshing a photo from a page. */
   photo?(id: string): Promise<SourcePhotoEntry>;
   /** Declare photos to expose the gallery. Include a usable imageUrl for every photo on the page. */
-  browsePhotos?(search: string, offset: number, albumId?: string): Promise<SourcePhotoPage>;
+  browsePhotos?(search: string, offset: number, albumId?: string, signal?: AbortSignal): Promise<SourcePhotoPage>;
   readonly seriesTimeBasis?: 'utc' | 'server';
   listChannels?(offset?: number, limit?: number, settings?: SourceChannelQuery): Promise<readonly SourceChannelEntry[]>;
   /** Offer only if both channel lists support tag filtering. Search is applied before paging. */
