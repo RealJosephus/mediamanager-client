@@ -12,15 +12,16 @@ import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, plugi
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { beginConnectionFlow } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { migrationServer } from './migration-server.mjs';
-import { setupScreen } from './setup-screens.mjs';
+import { resumeMovie, setupScreen } from './setup-screens.mjs';
 
 const image = 'emby/embyserver:latest';
 function docker(...args) {
   return execFileSync('docker', args, { timeout: 120000, encoding: 'utf8' }).trim();
 }
-async function withEmby(folder, run) {
+async function withEmby(folder, run, movies) {
   const name = 'exchange-' + randomUUID();
   docker('run', '-d', '--rm', '--name', name, '-p', '127.0.0.1::8096', '--mount', 'type=bind,source=' + folder + ',target=/config',
+    ...movies ? ['--mount', 'type=bind,source=' + movies + ',target=' + movies + ',readonly'] : [],
     '--env', 'UID=' + process.getuid(), '--env', 'GID=' + process.getgid(), image);
   try {
     const root = 'http://' + docker('port', name, '8096/tcp') + '/emby/';
@@ -29,9 +30,10 @@ async function withEmby(folder, run) {
     async function request(route, body) {
       const headers = { 'X-Emby-Authorization': client + (token ? ', Token="' + token + '"' : '') };
       if (token) headers['X-Emby-Token'] = token;
-      if (body) headers['Content-Type'] = 'application/json';
+      const upload = Buffer.isBuffer(body);
+      if (body) headers['Content-Type'] = upload ? 'image/png' : 'application/json';
       const response = await fetch(root + route, { headers, signal: AbortSignal.timeout(10000),
-        method: body === undefined ? 'GET' : 'POST', body: JSON.stringify(body) });
+        method: body === undefined ? 'GET' : 'POST', body: upload ? body.toString('base64') : JSON.stringify(body) });
       assert.ok(response.ok, route + ' returned ' + response.status);
       if (route === 'Users/AuthenticateByName') {
         const result = await response.json();
@@ -50,9 +52,66 @@ async function withEmby(folder, run) {
   } finally { docker('stop', '--time', '60', name); }
 }
 
-test('the selected server imports stopped Emby data and returns it to a new official container', {
-  timeout: 300000,
-}, async t => {
+test('the selected server imports stopped Emby data and returns it to a new official container',
+  { timeout: 300000 }, t => roundTrip(t, false));
+test('an Emby movie keeps its NFO, poster and playback position through the wizard, playback and return to Emby',
+  { timeout: 300000 }, t => roundTrip(t, true));
+
+const filmTitle = 'Crête & Soleil';
+const plot = 'A winter walk above the lake.';
+const startingTicks = 120 * 10_000_000;
+async function createFilm(movies) {
+  const folder = join(movies, 'Winter (2026)');
+  await mkdir(folder, { recursive: true });
+  const film = join(folder, 'Winter (2026).webm'), nfo = join(folder, 'movie.nfo');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=6',
+    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '360', '-c:v', 'libvpx', '-deadline', 'realtime',
+    '-cpu-used', '5', '-b:v', '128k', '-g', '12', '-c:a', 'libopus', film]);
+  await writeFile(nfo, '\ufeff<?xml version="1.0" encoding="UTF-8"?>\r\n<movie><title>Crête &amp; Soleil</title>' +
+    '<year>2026</year><plot>' + plot + '</plot><lockdata>true</lockdata><extra keep="true">private</extra></movie>\r\n');
+  return [film, nfo];
+}
+async function movieItem(request, user) {
+  for (let attempt = 0; attempt < 75; attempt++) {
+    const response = await request('Items?' + new URLSearchParams({ UserId: user.Id, Recursive: 'true',
+      IncludeItemTypes: 'Movie', Fields: 'Overview,Path,MediaSources', EnableUserData: 'true' }));
+    const { Items } = await response.json();
+    const film = Items.find(item => item.Name === filmTitle && item.MediaSources?.some(source => source.RunTimeTicks > startingTicks));
+    if (film) {
+      assert.equal(film.Overview, plot);
+      return film;
+    }
+    if (attempt === 74) assert.fail('Movie scan returned ' + JSON.stringify(Items.map(({ Name, Path }) => ({ Name, Path }))));
+    await sleep(400);
+  }
+}
+async function posterPixels(request, film) {
+  const response = await request('Items/' + film.Id + '/Images/Primary?format=Png');
+  const pixels = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1', '-pix_fmt', 'rgb24',
+    '-f', 'rawvideo', 'pipe:1'], { input: Buffer.from(await response.arrayBuffer()) });
+  assert.equal(pixels.length, 240 * 360 * 3);
+  return pixels;
+}
+async function seedLibrary(request, user, movies) {
+  await request('Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', {
+    LibraryOptions: { PathInfos: [{ Path: movies }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
+      TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] },
+  });
+  await request('Library/Refresh', {});
+  const item = await movieItem(request, user);
+  const poster = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=240x360',
+    '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1']);
+  await request('Items/' + item.Id + '/Images/Primary', poster);
+  const play = { ItemId: item.Id, MediaSourceId: item.MediaSources[0].Id, PlaySessionId: randomUUID(),
+    PlayMethod: 'DirectPlay', CanSeek: true, IsPaused: false };
+  await request('Sessions/Playing', { ...play, PositionTicks: 0 });
+  await request('Sessions/Playing/Progress', { ...play, PositionTicks: startingTicks });
+  await request('Sessions/Playing/Stopped', { ...play, PositionTicks: startingTicks });
+  assert.equal((await movieItem(request, user)).UserData.PlaybackPositionTicks, startingTicks);
+  return { id: item.Id, poster: await posterPixels(request, item) };
+}
+
+async function roundTrip(t, populated) {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const read = file => import(pathToFileURL(resolve(cwd, file)).href);
@@ -65,6 +124,10 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'mm-emby-')));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
+  const movies = populated ? join(workspace, 'movies') : undefined;
+  const resources = populated ? await createFilm(movies) : [];
+  const prefix = populated ? 'emby-movie' : 'emby';
+  let sourceMovie, played;
   await mkdir(original);
   const name = 'Owner', oldPassword = randomUUID(), readerPassword = randomUUID();
   const serverSettings = { ServerName: 'Cinema & TV', UICulture: 'de-DE',
@@ -93,6 +156,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     const config = await (await request('System/Configuration')).json();
     await request('System/Configuration', { ...config, ...serverSettings });
     checkServerSettings(await (await request('System/Configuration')).json());
+    if (populated) sourceMovie = await seedLibrary(request, account, movies);
     const reader = await (await request('Users/New', { Name: 'Reader' })).json();
     readerId = reader.Id;
     await request('Users/' + reader.Id + '/Password', { NewPw: readerPassword });
@@ -101,8 +165,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     assert.equal(signedIn.Policy.IsAdministrator, false);
     await request('Users/' + readerId + '/Configuration', { ...signedIn.Configuration, ...choices });
     checkPlayback(await (await request('Users/' + readerId)).json());
-  });
-  const sourceHashes = () => Promise.all(['library.db', 'users.db'].map(db => fileHash(join(original, 'data', db))));
+  }, movies);
+  const sourceHashes = () => Promise.all([join(original, 'data/library.db'), join(original, 'data/users.db'), ...resources].map(file => fileHash(file)));
   const initial = await sourceHashes();
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
     MEDIAMANAGER_INSTANCE: media };
@@ -125,18 +189,24 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       await button('Continue').click();
       await steps.getByLabel('New folder', { exact: true }).fill('Browser import');
       await steps.getByRole('switch', { name: 'The other server is stopped' }).click();
-      await setupScreen(page, 'emby-source');
+      await setupScreen(page, prefix + '-source');
       await button('Review').click();
       await steps.getByRole('heading', { name: /^(Media folders|Review migration)$/ }).waitFor();
       if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) await button('Review').click();
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       assert.match(await steps.innerText(), /original Emby account/);
       assert.equal(await steps.locator('input[type=password]').count(), 0);
-      await setupScreen(page, 'emby-review');
+      await setupScreen(page, prefix + '-review');
       await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
       await button('Start migration').click();
-      await button('Switch and sign in').waitFor({ timeout: 60000 });
-      await setupScreen(page, 'emby-switch');
+      try { await button('Switch and sign in').waitFor({ timeout: 60000 }); }
+      catch (error) {
+        await setupScreen(page, prefix + '-interrupted');
+        const report = await readFile(join(workspace, 'Browser import/.mediamanager-exchange/report.json'), 'utf8').catch(() => undefined);
+        if (report) t.diagnostic(JSON.stringify(JSON.parse(report).issues.map(({ status, field, reason }) => ({ status, field, reason }))));
+        throw error;
+      }
+      await setupScreen(page, prefix + '-switch');
       assert.ok((await steps.innerText()).includes(new URL(base).port));
       await button('Switch and sign in').click();
       const login = page.getByRole('button', { name: 'Sign in', exact: true });
@@ -159,6 +229,21 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       assert.equal(result.User.Name, name);
       assert.equal(result.User.Policy.IsAdministrator, true);
       assert.equal(result.ServerId, (await (await fetch(base + '/System/Info/Public')).json()).Id);
+      if (populated) {
+        const request = async route => {
+          const response = await fetch(base + '/' + route, { headers: { Authorization: 'MediaBrowser Token="' + result.AccessToken + '"' } });
+          assert.ok(response.ok, route + ' returned ' + response.status);
+          return response;
+        };
+        const item = await movieItem(request, result.User);
+        assert.equal(item.Path, resources[0]);
+        assert.ok((await posterPixels(request, item)).equals(sourceMovie.poster), 'The imported poster changed');
+        environment.MEDIAMANAGER_INSTANCE = target.instancePath;
+        environment.MEDIAMANAGER_POSTGRES_SCHEMA = target.postgresSchema;
+        environment.MEDIAMANAGER_STORAGE = target.storageConfigurationPath;
+        await page.close();
+        played = await resumeMovie(browser, base, oldPassword, result.User, item, startingTicks, prefix);
+      }
       assert.deepEqual(await sourceHashes(), initial);
     } finally { await browser.close(); }
   }
@@ -185,6 +270,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     }
     let flow, ticket;
     try {
+      if (inbound && populated) return await importInBrowser(server.base);
       const login = !inbound && await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: oldPassword })).json();
       const storage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', randomUUID());
       if (login) await storage.set('session', JSON.stringify({ address: server.base, login }));
@@ -282,7 +368,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       t.diagnostic(JSON.stringify({ direction, categories, records: report.sourceRecords, changes: report.changes,
         issueCounts: report.issueCounts, loginReviews: report.loginReviews }));
       if (!inbound) {
-        assert.equal(report.issues.length, 0, 'An empty media library must return without manual steps.');
+        assert.equal(report.issues.length, 0, 'A managed library must return without manual steps.');
         assert.equal(page.title, 'Verification complete', page.description);
         assert.match(page.description, /keep their Emby passwords and access rules/);
       }
@@ -294,7 +380,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   await perform('from-emby', 'media');
   const schema = environment.MEDIAMANAGER_POSTGRES_SCHEMA;
   assert.match(schema, /^media_[a-f0-9]{32}$/);
-  t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES, schema })));
+  if (!populated) t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES, schema })));
   async function startIsolated(selected) {
     const network = join(selected.MEDIAMANAGER_INSTANCE, 'config/network.xml');
     let xml = (await readFile(network, 'utf8')).replace(/<InternalHttpPort>\d+<\/InternalHttpPort>/, '<InternalHttpPort>0</InternalHttpPort>');
@@ -339,12 +425,23 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     checkServerSettings(await (await request('System/Configuration')).json());
     assert.equal(user.Id, account.Id);
     assert.equal(user.Policy.IsAdministrator, true);
+    if (populated) {
+      const item = await movieItem(request, user);
+      assert.equal(item.Id, sourceMovie.id);
+      assert.equal(item.Path, resources[0]);
+      assert.ok((await posterPixels(request, item)).equals(sourceMovie.poster), 'The returned poster changed');
+      assert.ok(played > startingTicks && Math.abs(played - item.UserData.PlaybackPositionTicks) < 10_000_000);
+    }
     assert.ok((await (await request('Users')).json()).some(row => row.Name === 'Reader' && !row.Policy.IsAdministrator));
     const reader = await request('Users/AuthenticateByName', { Username: 'Reader', Pw: readerPassword });
     assert.equal(reader.Id, readerId);
     assert.equal(reader.Policy.IsAdministrator, false);
     checkPlayback(reader);
-  });
+  }, movies);
+  if (populated) {
+    assert.deepEqual(await sourceHashes(), initial);
+    return;
+  }
   // First import can use Emby's original local login. A later return to
   // MediaManager uses the previous MediaManager password and server ID.
   for (const [source, folder, credential] of [[original, 'direct', oldPassword], [returned, 'again', oldPassword]]) {
@@ -372,4 +469,4 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     } finally { await fromCli.close(); }
   }
   assert.deepEqual(await sourceHashes(), initial);
-});
+}

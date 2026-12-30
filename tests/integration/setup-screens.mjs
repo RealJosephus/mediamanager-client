@@ -1,3 +1,5 @@
+import { libraryCard, librarySettings } from '../browser/library-controls.mjs';
+import { videoBack } from '../browser/playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -82,4 +84,57 @@ export async function checkEmptySetup(browser, base) {
   } finally {
     await page.close();
   }
+}
+
+// A fresh browser must recover the position from the server. No local
+// session, previous page state or cached player can supply the answer.
+export async function resumeMovie(browser, url, password, user, movie, ticks, step, play = true) {
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(20000);
+  const control = name => page.getByRole('button', { name, exact: true });
+  const result = path => page.waitForResponse(response => new URL(response.url()).pathname === path
+    && response.request().method() === 'POST');
+  try {
+    await page.goto(url);
+    await page.getByLabel('Username', { exact: true }).fill(user.Name);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    const [signin] = await Promise.all([result('/Users/AuthenticateByName'), control('Sign in').click()]);
+    assert.equal(signin.status(), 200);
+    const login = await signin.json();
+    assert.equal(login.User.Id, user.Id);
+    const headers = { Authorization: 'MediaBrowser Token="' + login.AccessToken + '"' };
+    const position = async () => {
+      const response = await fetch(url + '/UserItems/' + movie.Id + '/UserData', { headers });
+      assert.equal(response.status, 200);
+      return (await response.json()).PlaybackPositionTicks;
+    };
+    assert.equal(await position(), ticks);
+    await librarySettings(page, 1).waitFor();
+    await control('Library').click();
+    await control('All movies').click();
+    await libraryCard(page, movie.Name).click();
+    const resume = control('Resume playback');
+    const seconds = ticks / 10_000_000;
+    const label = Math.floor(seconds / 60) + ':' + String(Math.floor(seconds) % 60).padStart(2, '0');
+    assert.equal(await resume.innerText(), 'Resume at ' + label);
+    await setupScreen(page, step + '-progress', 'Resume restored media', '.detail-sheet[open] .detail-start');
+    if (!play) return ticks;
+    await resume.click();
+    await page.waitForFunction(start => {
+      const video = document.querySelector('.surface video');
+      return video && !video.seeking && !video.paused && video.videoWidth > 0 && video.readyState >= 2 &&
+        video.currentTime > start + 1 && video.currentTime < start + 10;
+    }, seconds, { timeout: 30000 });
+    await control('Pause').press('Enter');
+    await control('Play').waitFor();
+    const at = await page.locator('.surface video').evaluate(video => video.currentTime);
+    await setupScreen(page, step + '-playback', 'Play restored media', '.surface video');
+    const [receipt] = await Promise.all([result('/Sessions/Playing/Stopped'), videoBack(page).click()]);
+    assert.ok(receipt.ok());
+    const report = receipt.request().postDataJSON();
+    assert.equal(report.ItemId, movie.Id);
+    assert.ok(report.PositionTicks > ticks && Math.abs(report.PositionTicks / 10_000_000 - at) < 1);
+    assert.equal(await position(), report.PositionTicks);
+    return report.PositionTicks;
+  } finally { await page.close(); }
 }
