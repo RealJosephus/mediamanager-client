@@ -77,15 +77,21 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
   if (page.returnToSignIn !== undefined && typeof page.returnToSignIn !== 'boolean') throw Error('response');
   if (page.returnToSignIn && (schema || externalUrl || page.submitLabel || interval)) throw Error('response');
   if (page.choiceButtons !== undefined && typeof page.choiceButtons !== 'boolean') throw Error('response');
-  if (page.choiceButtons) {
+  if (page.formButtons !== undefined && typeof page.formButtons !== 'boolean') throw Error('response');
+  if (page.choiceButtons || page.formButtons) {
     const section = schema?.sections[0], field = section?.fields[0];
-    if (schema?.sections.length !== 1 || section?.fields.length !== 1 || field?.kind !== 'select' ||
+    if (schema?.sections.length !== 1 || !section || field?.kind !== 'select' ||
+      page.choiceButtons && (page.formButtons || section.fields.length !== 1) ||
       !field.required || field.visibleWhen || field.conditions || !field.options || field.options.length < 2 ||
       field.options.length > 6 || field.options.some(option => option.disabled || !validText(option.label, 128)))
+      throw Error('response');
+    if (page.formButtons && (field.options.length !== 2 || field.defaultValue !== field.options[0]?.value ||
+      section.fields.slice(1).some(input => input.visibleWhen?.fieldId !== field.id || input.visibleWhen.equals !== field.defaultValue)))
       throw Error('response');
   }
   return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
     ...page.details && { details: { label: page.details.label, text: page.details.text } },
+    ...page.formButtons && { formButtons: true },
     ...page.choiceButtons && { choiceButtons: true }, ...page.returnToSignIn && { returnToSignIn: true },
     ...progress && { progress }, ...interval && { pollIntervalMs: interval } };
 }

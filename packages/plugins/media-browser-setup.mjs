@@ -205,8 +205,9 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       { id: 'extra', kind: 'text', label: tr('Add folder'), visibleWhen: when },
       { id: 'scanAfterCreate', kind: 'switch', label: tr('Scan after adding'), defaultValue: true, visibleWhen: when },
     ];
-    return stage(authenticated ? 2 : 1)(form(tr(item ? 'Edit or remove a library' : 'Add a library'), problem || item?.name || target, tr('Continue'),
-      fields.map(field => ({ ...field, defaultValue: field.id === 'action' ? 'add' : values[field.id] ?? field.defaultValue }))),
+    return stage(authenticated ? 2 : 1)({ formButtons: !item, ...form(tr(item ? 'Edit or remove a library' : 'Add a library'),
+      problem || item?.name || info.ServerName || target, tr(item ? 'Continue' : 'Add library'),
+      fields.map(field => ({ ...field, defaultValue: field.id === 'action' ? 'add' : values[field.id] ?? field.defaultValue }))) },
     async (input, signal) => {
       if (input.action === 'cancel') return libraryPage();
       if (input.action === 'browse' && item && !noMounts) return browse([], signal, index);
@@ -254,13 +255,16 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         (typeof value === 'boolean' ? tr(value ? 'Enabled' : 'Disabled') : value));
     });
     const when = { fieldId: 'action', equals: 'finish' };
-    const description = [message, target, ...details,
-      summary(), configured && originalName,
-      tr('Some changes may already be saved if setup is interrupted.')].filter(Boolean).join('\n');
-    return stage(2)(form(tr('Review server setup'), description, tr('Continue'), [
+    const description = [message, settings.ServerName || target, summary(), configured && originalName,
+      settings.network && tr('Change network settings'), settings.remote && tr('Allow remote access'),
+      settings.mapping && tr('Enable automatic port mapping')].filter(Boolean).join('\n');
+    const finish = configured ? tr('Keep the existing administrator and finish')
+      : tr(connect ? 'Create administrator and connect a folder' : 'Create administrator and finish');
+    return stage(2)({ formButtons: true, details: { label: tr('Server details'),
+      text: [target, ...details, tr('Some changes may already be saved if setup is interrupted.')].join('\n') },
+      ...form(tr('Review server setup'), description, finish, [
       choice(tr('Action'), 'finish', [
-        { value: 'finish', label: configured ? tr('Keep the existing administrator and finish')
-          : tr(connect ? 'Create administrator and connect a folder' : 'Create administrator and finish') },
+        { value: 'finish', label: finish },
         { value: 'back', label: tr('Back to libraries') },
       ]),
       ...configured ? [] : /** @type {Field[]} */ ([
@@ -268,7 +272,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         { id: 'password', kind: 'secret', label: tr('New password'), required: true, visibleWhen: when },
         { id: 'confirm', kind: 'secret', label: tr('Repeat new password'), required: true, visibleWhen: when },
       ]),
-    ]), async (values, signal) => {
+    ]) }, async (values, signal) => {
       if (values.action === 'back') return libraryPage();
       if (values.action !== 'finish') throw Error('invalid-setting');
       if (!configured && typeof values.username === 'string') draftName = values.username;

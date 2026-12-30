@@ -644,7 +644,7 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   await field('Username').fill('Owner');
   await field('New password').fill(password);
   await field('Repeat new password').fill(password);
-  await button('Continue').click();
+  await button('Create administrator and connect a folder').click();
   await steps.getByRole('heading', { name: 'Connect a folder' }).waitFor();
   assert.ok(writes.indexOf('/Users/AuthenticateByName') > writes.indexOf('/Startup/Complete'));
   await setupScreen(page, 'connect-folder');
@@ -662,7 +662,7 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   await setupScreen(page, 'empty-folder');
   await button('Continue').click();
   await field('Library name').fill('Films');
-  await button('Continue').click();
+  await button('Add library').click();
   await button('Save changes').click();
   await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
   await setupScreen(page, 'first-library-saved');
@@ -848,7 +848,7 @@ test('production setup from the client survives a stopped database export and a 
         await button('Continue').click();
         await field('Library name').fill('Archive');
         await setupScreen(page, 'library-details');
-        await button('Continue').click();
+        await button('Add library').click();
         await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
         await setupScreen(page, 'library-added');
         await button('Edit or remove a library').click();
@@ -869,7 +869,7 @@ test('production setup from the client survives a stopped database export and a 
         await field('Username').fill(owner);
         await field('New password').fill(password);
         await field('Repeat new password').fill(password);
-        await button('Continue').click();
+        await button('Create administrator and finish').click();
         await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
         await setupScreen(page, 'setup-complete');
         await button('Done').click();

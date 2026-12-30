@@ -633,7 +633,7 @@ for (const engine of [chromium, webkit, firefox]) {
     await steps.getByLabel('Username', { exact: true }).fill('Owner');
     await steps.getByLabel('New password', { exact: true }).fill('first-secret');
     await steps.getByLabel('Repeat new password', { exact: true }).fill('first-secret');
-    await button('Continue').click();
+    await button('Create administrator and finish').click();
     await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
     assert.deepEqual(posts.map(row => row[0]), ['/Startup/User', '/Startup/Configuration', '/Startup/Complete']);
     assert.deepEqual(posts[0][1], { Name: 'Owner', Password: 'first-secret' });

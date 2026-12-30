@@ -584,12 +584,21 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .connection-progress li[aria-current] > span { background: var(--mm-ink); color: var(--mm-surface-3); }
 .connection-progress li[data-complete] { border-color: currentColor; }
 @media (max-width: 480px) {
-  .connection-progress li { flex-direction: column; text-align: center; }
+  .connection-progress li { justify-content: center; }
+  .connection-progress li[aria-current] { flex-grow: 4; }
+  .connection-progress li:not([aria-current]) bdi { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
-.mm-connect-wizard:not([data-short]) .connection-steps .login-actions:has(.primary) {
-  position: sticky; bottom: 0; z-index: 1; background: var(--mm-surface-1); padding-block: 8px;
+.connection-step-content {
+  display: grid; align-content: start; gap: var(--mm-space-md); grid-template-columns: minmax(0, 1fr);
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 10px; padding: 3px;
 }
-.mm-connect-wizard:not([data-short]) .connection-body:has(.connection-steps) { scroll-padding-bottom: 76px; }
+.mm-connect-wizard:not([data-short]) .connection-steps {
+  max-height: calc(var(--visible-height, 100dvh) - var(--wizard-top) - var(--wizard-edge-bottom) - var(--modal-heading-height, 68px) - max(var(--connect-padding), var(--host-bottom, 0px), env(safe-area-inset-bottom)) - 10px);
+  grid-template-rows: minmax(0, 1fr) auto; gap: 12px;
+}
+.mm-connect-wizard[data-short] .connection-step-content { overflow: visible; }
+.connection-details summary::after { content: ' ＋'; }
+.connection-details[open] summary::after { content: ' −'; }
 .connection-steps:has(.connection-choices) .login-actions { justify-content: center; }
 .connection-steps:has(.connection-choices) .login-actions .secondary { flex: 0 1 auto; background: transparent; }
 .connection-steps .connection-instructions {

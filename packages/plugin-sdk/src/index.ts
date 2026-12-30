@@ -122,6 +122,9 @@ export interface SourceConnectionPage {
   readonly returnToSignIn?: boolean;
   /** Present the single required select as direct actions, one per option. */
   readonly choiceButtons?: boolean;
+  /** Show the first select's default as submit and its alternative as back.
+   * Other fields must be conditional on the default action. */
+  readonly formButtons?: boolean;
   /** Fieldless status page. Refresh only through the flow's poll method. */
   readonly pollIntervalMs?: number;
   /** Optional ordered milestones, with a zero-based current index. */

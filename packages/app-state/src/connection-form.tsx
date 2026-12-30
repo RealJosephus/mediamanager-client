@@ -84,8 +84,15 @@ export function useConnectionForm() {
 
   const selection = form?.page?.choiceButtons ? form.page.schema?.sections[0]?.fields[0] : undefined;
   const choices = selection?.options?.map(option => ({ label: option.label, values: { [selection.id]: option.value } }));
+  const schema = form?.page?.schema;
+  const action = form?.page?.formButtons ? schema?.sections[0]?.fields[0] : undefined;
+  const secondary = action?.options?.[1];
+  const back = action && secondary ? { label: secondary.label, values: { [action.id]: secondary.value } } : undefined;
+  const inputs = action && schema ? { ...schema, sections: schema.sections.map(section => ({
+    ...section, fields: section.fields.slice(1).map(field => ({ ...field, visibleWhen: undefined })),
+  })) } : schema;
   return {
-    choices, active: !!form, form, cancel, clearSecrets,
+    choices, inputs, back, active: !!form, form, cancel, clearSecrets,
     begin(host: ConnectionFlowHost, input: ConnectionFlowRequest) {
       if (operation.current) return;
       const owner = operation.current = { host, id: input.id, busy: true };

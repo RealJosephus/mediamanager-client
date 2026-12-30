@@ -195,7 +195,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         await sleep(250);
         await submit({});
       }
-      assert.ok(page.description.includes(join(workspace, folder)), page.description);
+      const location = inbound ? page.details?.text : page.description;
+      assert.ok(location?.includes(join(workspace, folder)), page.description);
       const report = JSON.parse(await readFile(join(workspace, folder, '.mediamanager-exchange/report.json'), 'utf8'));
       for (const [status, count] of Object.entries(report.issueCounts))
         assert.equal(count, report.issues.filter(row => row.status === status).length);

@@ -48,8 +48,6 @@ export function setupStorage(request, locale, setToken) {
     async function open(type) {
       const local = type === 'local';
       const form = await instanceEditor(data, { kind: 'instance', type }, tr, locale);
-      const create = form.commands.get('saveInstance');
-      if (!create) throw Error('response');
       let n = 1;
       while (data.instances.some(row => row.id === 'media' + n)) n++;
       const name = 'media' + n;
@@ -64,6 +62,8 @@ export function setupStorage(request, locale, setToken) {
       });
       /** @param {Values} values @param {AbortSignal} signal */
       async function save(values, signal) {
+        const create = form.commands.get('saveInstance');
+        if (!create) throw Error('response');
         const change = create({ ...values, name, rights: [], ...local && { 'setting.writable': false, 'setting.createRoot': false } });
         const root = local ? values['setting.root'] : '/media/' + name;
         if (typeof root !== 'string' || !root.trim()) throw Error('invalid-setting');

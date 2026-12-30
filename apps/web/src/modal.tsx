@@ -78,7 +78,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
 
 /** Keep a connection error with its input when the keyboard leaves only part of the form visible. */
 export function revealFormControl(field: Element) {
-  const body = field.closest<HTMLElement>('.connection-body');
+  const body = field.closest<HTMLElement>('.connection-step-content, .connection-body');
   const hint = field.getAttribute('aria-describedby');
   const error = body && hint && field.ownerDocument.getElementById(hint);
   if (!body || !error || !body.contains(error) || !field.matches('[aria-invalid=true]')) {

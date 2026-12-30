@@ -223,6 +223,33 @@ test('direct choices submit one explicit option and cannot conceal other inputs'
   }
 });
 
+test('a form can go back without providing or forwarding a password', async () => {
+  const action = { id: 'decision', kind: 'select' as const, label: 'Action', required: true, defaultValue: 'submit',
+    options: [{ label: 'Submit', value: 'submit' }, { label: 'Back', value: 'back' }] };
+  const secret = { id: 'password', kind: 'secret' as const, label: 'Password', required: true };
+  for (const gated of [false, true]) {
+    const fields = [action, { ...secret, ...gated && { visibleWhen: { fieldId: 'decision', equals: 'submit' } } }];
+    const hub = createLibraryHub([provider(async () => ({
+      page: { title: 'Account', submitLabel: 'Submit', formButtons: true, details: { label: 'Details', text: 'Example' },
+        schema: { version: 1, sections: [{ id: 'account', title: 'Account', fields }] } },
+      async submit(values) {
+        assert.deepEqual(values, { decision: 'back' });
+        return { title: 'Previous' };
+      },
+    }))], '1');
+    try {
+      if (!gated) await assert.rejects(hub.beginConnectionFlow(request), /response/);
+      else {
+        const step = await hub.beginConnectionFlow(request);
+        assert.equal(step.formButtons, true);
+        assert.equal(step.details?.text, 'Example');
+        const result = await hub.submitConnectionFlow(request.id, step.revision, { decision: 'back' });
+        assert.equal(result.title, 'Previous');
+      }
+    } finally { await hub.close(); }
+  }
+});
+
 test('a source cannot dismiss an initial screen or an interactive page as a sign-in handoff', async () => {
   for (const invalid of [{ title: 'Initial', returnToSignIn: true }, { ...page, returnToSignIn: true }]) {
     const hub = createLibraryHub([provider(async () => ({ page: invalid, async submit() { throw Error('unexpected'); } }))], '1');

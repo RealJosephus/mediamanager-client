@@ -326,6 +326,7 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
     watching.current = !!page?.pollIntervalMs;
     if (refreshing) return;
     if (!owner || busy) return;
+    owner.querySelector('.connection-step-content')?.scrollTo(0, 0);
     owner.closest('.connection-body')?.scrollTo(0, 0);
     owner.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
   }, [page, busy]);
@@ -336,6 +337,7 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
   }, [flow.clearSecrets]);
   return <form ref={form} className="server-login connection-form connection-steps" noValidate autoComplete="off"
     aria-busy={busy} onSubmit={event => { event.preventDefault(); if (!flow.choices) flow.submit(); }}>
+    <div className="connection-step-content">
     {busy && <p role="status">{t('library:loading')}</p>}
     {page && <>
       <h3 dir="auto" tabIndex={-1}>{page.title}</h3>
@@ -363,7 +365,7 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
           onClick={() => flow.submit(choice.values)}>
           <bdi>{choice.label}</bdi><Icon name="chevron-right" size={18} />
         </button>)}
-      </div> : page.schema && <PluginFields schema={page.schema} locale={locale} scope={'connection-' + page.revision}
+      </div> : flow.inputs && <PluginFields schema={flow.inputs} locale={locale} scope={'connection-' + page.revision}
         values={values} busy={busy} change={flow.change} validation={{ issue }} />}
       {page.details && <details key={page.revision} className="connection-details">
         <summary dir="auto">{page.details.label}</summary>
@@ -371,11 +373,14 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
       </details>}
     </>}
     {error && <p role="alert" className="login-error">{t(error)}</p>}
+    </div>
     <div className="login-actions">
       {page?.submitLabel && !flow.choices && <button className="primary" type="submit" disabled={busy}>{page.submitLabel}</button>}
+      {flow.back ? <button className="secondary" type="button" disabled={busy}
+        onClick={() => flow.submit(flow.back?.values)}>{flow.back.label}</button> :
       <button className="secondary" type="button" onClick={flow.cancel}>
         {t(page?.pollIntervalMs ? 'common:close' : busy || page?.submitLabel ? 'common:cancel' : 'common:done')}
-      </button>
+      </button>}
     </div>
   </form>;
 }

@@ -1521,8 +1521,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {assistancePage?.externalUrl && <ConnectionPortal url={assistancePage.externalUrl} image={assistance.form.externalImage} />}
       {assistance.choices ? assistance.choices.map((choice, index) =>
         <Action key={index} preferred={index === 0} label={choice.label} disabled={!!assistance.form?.busy}
-          press={() => assistance.submit(choice.values)} />) : assistancePage?.schema && <PluginFields scope={'connection-' + assistancePage.revision}
-        schema={assistancePage.schema} locale={locales.uiLocale} busy={assistance.form.busy}
+          press={() => assistance.submit(choice.values)} />) : assistancePage && assistance.inputs && <PluginFields scope={'connection-' + assistancePage.revision}
+        schema={assistance.inputs} locale={locales.uiLocale} busy={assistance.form.busy}
         values={assistance.form.values} change={assistance.change} validation={{ issue: assistance.form.issue }}
         inputRef={(id, input) => { if (input) credentials.current.set(id, input); else credentials.current.delete(id); }}
         nativeCredentials lastInput={inputFields.at(-1)?.id} submit={(id, text) => {
@@ -1541,6 +1541,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       <View className="flex-row flex-wrap gap-2">
         {!assistance.choices && assistancePage?.submitLabel && <Action primary label={assistancePage.submitLabel}
           disabled={assistance.form.busy} press={() => assistance.submit()} />}
+        {assistance.back && <Action label={assistance.back.label} disabled={assistance.form.busy}
+          press={() => assistance.submit(assistance.back?.values)} />}
         <Action label={t(assistancePage?.pollIntervalMs ? 'common:close' : assistance.form.busy || assistancePage?.submitLabel ? 'common:cancel' : 'common:done')}
           preferred={!assistancePage?.submitLabel} press={assistance.cancel} />
       </View>
