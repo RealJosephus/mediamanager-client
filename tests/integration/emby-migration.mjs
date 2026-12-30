@@ -223,7 +223,11 @@ async function roundTrip(t, populated) {
       const details = await steps.innerText();
       assert.ok(details.includes(again ? join(returned, 'metadata') : artwork ?? join(original, 'metadata')));
       assert.ok(details.includes(join(workspace, destination, 'data/metadata')));
-      if (populated) assert.match(details, /Metadata files · [1-9]\d*/);
+      if (populated) {
+        assert.match(details, /Metadata files · [1-9]\d*/);
+        assert.match(details, /(?:PNG|JPE?G|WEBP) × [1-9]\d*/);
+        assert.match(details, /PostgreSQL needs additional space/);
+      }
       await setupScreen(page, prefix + '-folders');
       await steps.locator('details summary').click();
       await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();

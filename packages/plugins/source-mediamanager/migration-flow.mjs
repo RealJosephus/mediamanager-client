@@ -12,7 +12,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
- * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,databaseMode?:string,
+ * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
  * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
@@ -430,8 +430,15 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       tr(reused ? 'Reuse the original metadata folder'
         : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy'),
     ].join('\n') : '';
-    const artworkDetails = [artwork, plan.metadataFiles !== undefined && tr('Metadata files') + ' · ' + plan.metadataFiles,
-      clean(plan.metadata), !reused && plan.metadataOutput && '→ ' + clean(plan.metadataOutput)].filter(Boolean).join('\n');
+    const formats = Object.entries(plan.metadataFormats ?? {});
+    if (plan.metadataFormats !== undefined && (formats.length > 32 ||
+      formats.some(([key, count]) => !/^(?:[A-Z]{2,12}|other)$/u.test(key) || !Number.isSafeInteger(count) || count < 1) ||
+      formats.reduce((total, [, count]) => total + count, 0) !== plan.metadataFiles)) throw Error('response');
+    const byFormat = formats.sort(([, a], [, b]) => b - a)
+      .map(([key, count]) => (key === 'other' ? tr('Other files') : key) + ' × ' + count);
+    const artworkDetails = [artwork, clean(plan.metadata), !reused && plan.metadataOutput && '→ ' + clean(plan.metadataOutput),
+      plan.metadataFiles !== undefined && tr('Metadata files') + ' · ' + plan.metadataFiles,
+      byFormat.length && tr('File extensions') + '\n' + byFormat.join(' · ')].filter(Boolean).join('\n');
     const details = [
       problem, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
       plan.template ? 'Emby\n' + clean(plan.template) : '',
@@ -439,6 +446,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       remote ? tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.') : '',
       (remote ? 'SSH · ' + clean(remote) : tr('New folder')) + '\n' + clean(plan.output),
       [tr('Available space') + ' · ' + capacity(plan.availableBytes), database, artworkDetails].filter(Boolean).join('\n'),
+      route.inbound ? tr('PostgreSQL needs additional space for the imported data, indexes and logs.') : '',
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
       signIn(plan.restoredServerId),
       onlyAdmin && !current && !original.length ? tr('Administrator') + ' · ' + clean(onlyAdmin.name) : '',
