@@ -84,7 +84,8 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
   const { openBookZip } = await import('../../../apps/web/src/book-reader-io.ts');
   const book = { id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'epub', durationKnown: true } as const;
   const requests: string[] = [];
-  const invalidRanges = ['ignored', 'missing-header', 'wrong-end', 'wrong-size', 'wrong-length', 'multipart', 'login', 'encoded'] as const;
+  const invalidRanges = ['ignored', 'missing-header', 'wrong-end', 'wrong-size', 'wrong-length', 'multipart', 'login', 'encoded',
+    'joined-tags', 'joined-dates', 'malformed-tag', 'malformed-date', 'joined-types'] as const;
   let mode: 'range' | typeof invalidRanges[number] = 'range';
   let version: string | undefined, modified: string | undefined, total = bytes.length;
   let lastBody: ReadableStream | null;
@@ -105,6 +106,11 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
     if (mode === 'encoded') headers.set('Content-Encoding', 'gzip');
     if (mode === 'multipart') headers.set('Content-Type', 'multipart/byteranges; boundary=test');
     if (mode === 'login') headers.set('Content-Type', 'application/epub+zip, text/html');
+    if (mode === 'joined-types') headers.set('Content-Type', 'application/epub+zip, application/octet-stream');
+    if (mode === 'joined-tags') headers.set('ETag', '"one", "two"');
+    if (mode === 'joined-dates') headers.set('Last-Modified', 'Mon, 01 Jan 2024 12:00:00 GMT, Mon, 01 Jan 2024 12:00:00 GMT');
+    if (mode === 'malformed-tag') headers.set('ETag', 'unquoted');
+    if (mode === 'malformed-date') headers.set('Last-Modified', '2024-01-01');
     const response = new Response(bytes.slice(start, end + 1), { status: mode === 'ignored' ? 200 : 206, headers });
     lastBody = response.body;
     return response;
@@ -154,6 +160,17 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
       assert.equal(new TextDecoder().decode(data), text);
     } finally { await reopened.close(); }
   }
+  version = '"edition,one"';
+  const pinned = await openBookZip(book, signal);
+  try {
+    mode = 'joined-tags';
+    const read = (name: string) => pinned.entries.get(name)!.getData(new zip.Uint8ArrayWriter(), { signal, checkSignature: true });
+    await assert.rejects(read('chapter.xhtml'), /Invalid book range/);
+    const before = requests.length;
+    await assert.rejects(read('last.xhtml'), /Invalid book range/);
+    assert.equal(requests.length, before);
+    assert.equal(signal.aborted, false);
+  } finally { await pinned.close(); }
   for (const invalid of invalidRanges) {
     mode = invalid;
     requests.length = 0;

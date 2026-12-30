@@ -29,6 +29,9 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
           if (rangeFault === 'length') this.setHeader('Content-Length', '7');
           if (rangeFault === 'multipart') this.setHeader('Content-Type', 'multipart/byteranges; boundary=broken');
           if (rangeFault === 'login') this.setHeader('Content-Type', 'text/html; charset=utf-8');
+          if (rangeFault === 'multiple-types') this.setHeader('Content-Type', 'application/epub+zip, application/octet-stream');
+          if (rangeFault === 'multiple-tags') this.setHeader('ETag', '"first", "second"');
+          if (rangeFault === 'invalid-date') this.setHeader('Last-Modified', '2024-01-01');
           if (rangeFault === 'unexpected') this.setHeader('Content-Range', 'bytes 0-225/400');
           if (rangeFault === 'partial') this.setHeader('Status', '206');
           if (rangeFault === 'version' && range !== 'bytes=0-0') this.setHeader('ETag', '"new-edition"');
@@ -143,7 +146,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     assert.ok(reads.length && reads.every(r => r.range && r.end - r.start + 1 < r.size));
   }
   id = '10'.repeat(16);
-  for (rangeFault of ['missing', 'length', 'version', 'multipart', 'login']) {
+  for (rangeFault of ['missing', 'length', 'version', 'multipart', 'login', 'multiple-types', 'multiple-tags', 'invalid-date']) {
     const before = records.length;
     await page.goto('http://127.0.0.1:' + server.address().port + '/index.html');
     await page.evaluate(() => window.tvBook.start('epub', 0, JSON.stringify({ paper: 'light', paired: false })));

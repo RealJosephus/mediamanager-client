@@ -89,6 +89,34 @@ async fn open(
     Err(INVALID.into())
 }
 
+fn asset_headers(
+    source: &reqwest::header::HeaderMap,
+) -> Result<Vec<(&'static str, String)>, String> {
+    let mut headers = Vec::new();
+    for name in [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+        "last-modified",
+        "etag",
+        "content-encoding",
+    ] {
+        // HeaderMap::get would discard a second validator. Preserve the
+        // original header octets in the Fetch ByteString passed over IPC.
+        for (index, field) in source.get_all(name).iter().enumerate() {
+            if name != "accept-ranges" && index > 0 {
+                return Err(INVALID.into());
+            }
+            headers.push((
+                name,
+                field.as_bytes().iter().copied().map(char::from).collect(),
+            ));
+        }
+    }
+    Ok(headers)
+}
+
 // Bound pending IPC to one block at a time, even if a large PDF endpoint
 // ignores Range. Cancelling an initial length probe drops the HTTP body.
 async fn serve(
@@ -97,23 +125,13 @@ async fn serve(
     mut response: reqwest::Response,
     ready: oneshot::Sender<Result<Metadata, String>>,
 ) -> Result<(), String> {
-    let headers = [
-        "content-type",
-        "content-length",
-        "content-range",
-        "accept-ranges",
-        "last-modified",
-        "etag",
-        "content-encoding",
-    ]
-    .into_iter()
-    .filter_map(|name| {
-        Some((
-            name,
-            response.headers().get(name)?.to_str().ok()?.to_owned(),
-        ))
-    })
-    .collect();
+    let headers = match asset_headers(response.headers()) {
+        Ok(headers) => headers,
+        Err(error) => {
+            let _ = ready.send(Err(error.clone()));
+            return Err(error);
+        }
+    };
     let (sender, mut reader) = mpsc::channel::<Pull>(1);
     http.assets
         .0
@@ -251,6 +269,31 @@ mod tests {
             assert_eq!(image.bytes().await.unwrap().as_ref(), b"png");
             server.await.unwrap();
         }).await.unwrap();
+    }
+
+    #[test]
+    fn asset_metadata_cannot_silently_drop_a_second_validator_or_extent() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        for name in [
+            "content-type",
+            "content-length",
+            "content-range",
+            "last-modified",
+            "etag",
+            "content-encoding",
+        ] {
+            let mut fields = HeaderMap::new();
+            fields.append(name, HeaderValue::from_static("first"));
+            fields.append(name, HeaderValue::from_static("second"));
+            assert!(asset_headers(&fields).is_err(), "{name}");
+        }
+        let mut fields = HeaderMap::new();
+        fields.insert("etag", HeaderValue::from_bytes(b"\"a,\xf1\"").unwrap());
+        fields.append("accept-ranges", HeaderValue::from_static("bytes"));
+        fields.append("accept-ranges", HeaderValue::from_static("other"));
+        let headers = asset_headers(&fields).unwrap();
+        assert_eq!(headers.len(), 3);
+        assert!(headers.contains(&("etag", "\"a,\u{f1}\"".to_owned())));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import type { BookState, ReadingPhase } from '@mediamanager/app-state/reading';
 import { Reader, HttpReader, Uint8ArrayReader, ZipReader, type CreateReadableOptions, type FileEntry, type HttpOptions } from '@zip.js/zip.js/external';
-import { singleMediaBody, singleMediaContentType, type SourceBookManifest } from '@mediamanager/plugin-sdk';
+import { originalMediaBytes } from '@mediamanager/host-core/media-range';
+import { singleMediaContentType, type SourceBookManifest } from '@mediamanager/plugin-sdk';
 import { readLibraryAsset, routesLibraryAsset } from './library-asset.ts';
 
 export const maxPageBytes = 64 * 1024 * 1024;
@@ -159,7 +160,7 @@ function bookLength(response: Response) {
 }
 
 function bookRangeSize(response: Response, range: string, sizeOnly: boolean) {
-  if (!singleMediaBody(response.headers)) throw new Error('Invalid book range');
+  if (!originalMediaBytes(response.headers)) throw new Error('Invalid book range');
   const length = bookLength(response);
   if (sizeOnly) {
     if (length === undefined) throw new Error('Missing book length');
@@ -269,9 +270,7 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
         const date = response.headers.get('Last-Modified');
         if ((version && tag !== version) || (modified && date !== modified) ||
           (total !== undefined && size !== undefined && size !== total)) {
-          const error = new Error('Book changed during range read');
-          changed.abort(error);
-          throw error;
+          throw new Error('Book changed during range read');
         }
         version ??= tag;
         modified ??= date;
@@ -281,6 +280,9 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
         const init = { status: 206, headers: response.headers };
         return book.rangeResponse?.(body, init) ?? new Response(body, init);
       } catch (error) {
+        // A malformed interval can belong to a replacement. Retire this
+        // reader's cached archive tail as well as the offending request.
+        changed.abort(error);
         if (!probe) void response.body?.cancel().catch(() => undefined);
         throw error;
       }
