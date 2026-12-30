@@ -407,6 +407,24 @@ test('Emby account choices use confirmed roles and identities, never the first a
   assert.equal(defaultValuesForSchema(duplicate.schema).user1, owner.id);
 });
 
+test('mount repair pinpoints only affected folders and never displays an unapproved path', async () => {
+  const signal = new AbortController().signal;
+  const id = randomUUID(), direction = 'from-jellyfin';
+  const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+    if (body.action === 'status') return { id, direction, state: 'done',
+      receipt: { ready: false, output: '/instance', mediaReview: ['/films', '/series', '/archive'],
+        mediaIssues: [{ index: 1, status: 'missing' }] } };
+    assert.equal(body.action, 'recheck');
+    return { problem: 'mounts', mediaIssues: [{ index: 2, status: 'changed', root: '/unreviewed' }] };
+  });
+  const initial = await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
+  assert.match(initial.description, /\/series\nMissing/);
+  assert.doesNotMatch(initial.description, /\/films|\/archive/);
+  const changed = await flow.submit({}, signal);
+  assert.match(changed.description, /\/archive\nFolder changed/);
+  assert.doesNotMatch(changed.description, /\/films|\/series|\/unreviewed/);
+});
+
 test('a late mount can be rechecked without a new import or an automatic switch', async () => {
   const signal = new AbortController().signal;
   for (const direction of ['from-jellyfin', 'from-emby']) {
@@ -1691,6 +1709,8 @@ test('production setup from the client survives a stopped database export and a 
           await check.waitFor({ timeout: 60000 });
           assert.match(await steps.innerText(), /setup-resume\.json/);
           assert.ok((await steps.innerText()).includes(series));
+          assert.ok(!(await steps.innerText()).includes(films) && !(await steps.innerText()).includes(extras));
+          assert.match(await steps.innerText(), /Series\s+Missing/);
           assert.equal(await button('Switch and sign in').count(), 0);
           await setupScreen(page, 'jellyfin-offline');
           const selected = JSON.parse(await readFile(join(work, 'current.json'), 'utf8'));
@@ -1722,6 +1742,8 @@ test('production setup from the client survives a stopped database export and a 
           assert.ok(!(await steps.innerText()).includes(saved.code));
           await check.click();
           await steps.getByText(/folders are still empty or unavailable/).waitFor();
+          assert.match(await steps.innerText(), /Series\s+Missing/);
+          assert.ok(!(await steps.innerText()).includes(films) && !(await steps.innerText()).includes(extras));
           await setupScreen(page, 'jellyfin-mount-retry');
           await rename(series + '-offline', series);
           // Lose the response after the storage definition commits. The

@@ -278,9 +278,19 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       const folders = result.mediaReview;
       if (!direction?.startsWith('from-') || target || result.ready !== false ||
         !Array.isArray(folders) || !folders.length || folders.some(root => typeof root !== 'string' || !root.trim())) throw Error('response');
+      const issues = result.mediaIssues;
+      if (issues !== undefined && (!Array.isArray(issues) || issues.length > folders.length ||
+        issues.some(row => !Number.isSafeInteger(row?.index) || row.index < 0 || row.index >= folders.length ||
+          !['missing', 'empty', 'denied', 'other-platform', 'linked', 'network-review', 'unavailable', 'changed'].includes(row.status)) ||
+        new Set(issues.map(row => row.index)).size !== issues.length)) throw Error('response');
+      const details = Array.isArray(issues) && issues.length ? issues.map(({ index, status }) =>
+        '• ' + clean(folders[index]) + '\n' + tr(status === 'changed' ? 'Folder changed. Reconnect the original mount.' : status))
+        : folders.map(root => '• ' + clean(root));
       return show(4, 'Media folders', [
-        problem || tr('The database is imported. Restore the mounts at these paths and check the folders again.'),
-        folders.map(root => '• ' + clean(root)).join('\n'), actions,
+        problem || (Array.isArray(issues) && !issues.length
+          ? tr('The folders are available. Check them again to finish connecting them.')
+          : tr('The database is imported. Restore the mounts at these paths and check the folders again.')),
+        details.join('\n'), actions,
         resumeHint,
         tr('New folder') + '\n' + clean(result.output),
         result.report ? tr('Exchange report') + '\n' + clean(result.report) : '',
@@ -296,8 +306,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
           if (checked.receipt?.ready === false && checked.receipt.output === result.output &&
             checked.receipt.schema === result.schema) return outcome(checked);
         }
-        if (checked.problem === 'mounts')
-          return outcome(data, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
+        if (checked.problem === 'mounts') {
+          const next = checked.mediaIssues === undefined ? data : { ...data, receipt: { ...result, mediaIssues: checked.mediaIssues } };
+          return outcome(next, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
+        }
         if (checked.problem) return show(4, 'Review on the server', [reason(checked.problem), clean(result.output)]);
         if (checked.id !== running || checked.direction !== direction || checked.state !== 'done' ||
           checked.receipt?.ready !== true || checked.receipt.output !== result.output ||
