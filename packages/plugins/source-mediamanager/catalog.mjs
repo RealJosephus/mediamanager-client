@@ -47,6 +47,14 @@ const accountHistory = async () => ({ tracks: true, search: true });
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request @param {string} serverId */
 function adminCapabilities(request, serverId) {
   return /** @type {const} */ ({
+    /** @param {import('../media-browser-admin.mjs').Translate} tr */
+    backupHelp(tr) {
+      return { title: tr('Reinstalling or changing machines?'), text: [
+        tr('Include the database. Copy the ZIP off this server from the active instance folder.'),
+        'data/data/backups/',
+        tr('Save your media and any storage credential key separately. On the new server, choose Restore from a backup before creating an account.'),
+      ].join('\n') };
+    },
     /** @param {Response} response */
     async restoreResult(response) {
       const expected = response.headers.get('X-MediaManager-Restore');

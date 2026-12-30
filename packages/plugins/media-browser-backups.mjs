@@ -28,8 +28,9 @@ function manifest(entry) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{backups?: 'required' | 'optional' | 'none', restoreResult?:(response:Response)=>Promise<boolean>}} options */
-export function backupAdmin(tr, request, { backups = 'optional', restoreResult }) {
+ * @param {{backups?: 'required' | 'optional' | 'none', restoreResult?:(response:Response)=>Promise<boolean>,
+ *   backupHelp?:(translate: typeof tr)=>{title:string, text:string}}} options */
+export function backupAdmin(tr, request, { backups = 'optional', restoreResult, backupHelp }) {
   /** @type {Archive | undefined} */
   let created;
   async function load() {
@@ -48,9 +49,13 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreResult }
     if (new Set(archives.map(row => row.name)).size !== archives.length) throw new Error('response');
     /** @type {Record<string, unknown>} */
     const values = { Database: true, Metadata: false, Subtitles: false, Trickplay: false };
+    const help = backupHelp?.(tr);
+    if (help) values.backupHelp = help.text;
     /** @type {Section[]} */
     const sections = [{ id: 'create', title: 'Create a backup', titleKey: 'server:createBackup', fields: [
-      ...contents, { id: 'createBackup', kind: 'danger-action', label: 'Create backup', labelKey: 'server:create',
+      ...contents,
+      ...help ? [{ id: 'backupHelp', kind: /** @type {const} */ ('status-card'), label: help.title }] : [],
+      { id: 'createBackup', kind: 'danger-action', label: 'Create backup', labelKey: 'server:create',
         confirmMessage: 'Create a backup with the selected contents?', confirmMessageKey: 'server:confirmCreate' },
     ] }];
     if (archives[0]) {

@@ -803,6 +803,8 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   await page.getByRole('option', { name: 'Create a backup' }).click();
   await page.setViewportSize({ width: 1280, height: 800 });
   await control('Create backup').waitFor();
+  await page.getByText(/Include the database. Copy the ZIP/).waitFor();
+  assert.match(await page.locator('.admin-panel').innerText(), /data\/data\/backups\//);
   await setupScreen(page, 'create-backup', 'Create a backup');
   await control('Create backup').click();
   const confirm = name => page.getByRole('alertdialog').getByRole('button', { name, exact: true });
