@@ -26,7 +26,7 @@ import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { originalDownloads } from '../media-browser-downloads.mjs';
-import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
+import { needsTrackSelection, negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
 import { recordingLibrary, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
@@ -819,6 +819,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           // bitrates and external audio still use their negotiated delivery route.
           const remux = !useDirectPlay && allowDirectStream && (allowDirectPlay || stage === 'remux')
             && source.SupportsDirectStream === true && !!container && canDirectPlayLocally && !audio?.IsExternal;
+          if (!pinned && !useDirectPlay && !remux && needsTrackSelection(source, requestedAudio, requestedSubtitle)) {
+            return String(source.Id);
+          }
           const transcode = useDirectPlay || remux ? undefined : transcodedVideo(source, resolveMedia,
             options.qualityId === 'original', useDecoder, supported.includes(hlsMime) ? hlsMime : undefined);
           const subtitles = subtitleDelivery(streams, resolveMedia, { item: itemId, edition: String(source.Id),

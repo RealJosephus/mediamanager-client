@@ -202,14 +202,15 @@ test('negotiates controlled HLS DirectStream and Transcode under a base path and
     if (url.pathname === `/sub/Items/${itemId}/PlaybackInfo`) {
       const sessionId = String(++sessionCount).padStart(32, 'a');
       const allowDirect = body?.EnableDirectPlay !== false;
+      const selectedAudio = body?.MediaSourceId === itemId && body.AudioStreamIndex === 2 ? 2 : 1;
       const reasons = transcodeMode === 'directstream' ? 'ContainerNotSupported,AudioCodecNotSupported' : 'ContainerBitrateExceedsLimit';
       const transcodeUrl = transcodeMode === 'cross-origin'
         ? 'https://untrusted.example/videos/' + itemId + '/master.m3u8?PlaySessionId=' + sessionId
-        : `/videos/${itemId}/master.m3u8?MediaSourceId=${itemId}&PlaySessionId=${sessionId}&TranscodeReasons=${reasons}&ApiKey=${token}`;
+        : `/videos/${itemId}/master.m3u8?MediaSourceId=${itemId}&PlaySessionId=${sessionId}&AudioStreamIndex=${selectedAudio}&TranscodeReasons=${reasons}&ApiKey=${token}`;
       json(200, {
         PlaySessionId: sessionId,
         MediaSources: [{
-          Id: itemId, Container: 'mkv', Bitrate: 12000000,
+          Id: itemId, Container: 'mkv', Bitrate: 12000000, DefaultAudioStreamIndex: selectedAudio,
           SupportsDirectPlay: allowDirect && transcodeMode !== 'directstream',
           SupportsTranscoding: true, TranscodingSubProtocol: 'hls', TranscodingContainer: 'mp4',
           TranscodingUrl: transcodeUrl,
@@ -273,7 +274,13 @@ test('negotiates controlled HLS DirectStream and Transcode under a base path and
     assert.equal(capped.qualities[1]?.auto, true);
     assert.equal(capped.qualities[3]?.tierHint, 'medium');
     assert.equal(capped.qualities[3]?.deliveryKind, 'transcode');
-    const cappedPlan = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo'))[1]?.body;
+    const offers = requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).slice(1);
+    assert.deepEqual(offers.map(row => row.body?.MediaSourceId), [undefined, itemId]);
+    const cappedPlan = offers[1]?.body;
+    const rendition = new URL(capped.url);
+    assert.equal(rendition.searchParams.get('AudioStreamIndex'), '2');
+    assert.equal(rendition.searchParams.get('PlaySessionId'), capped.id);
+    assert.equal(capped.id, String(sessionCount).padStart(32, 'a'));
     assert.equal(cappedPlan?.EnableDirectPlay, false);
     assert.equal(cappedPlan?.MaxStreamingBitrate, 4000000);
     assert.equal(cappedPlan?.AudioStreamIndex, 2);

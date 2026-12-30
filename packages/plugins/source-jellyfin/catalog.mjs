@@ -18,7 +18,7 @@ import { atLeast } from '../presentation.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { originalDownloads } from '../media-browser-downloads.mjs';
-import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
+import { needsTrackSelection, negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
 import { collectionWrites } from './collections.mjs';
 import { playlistRules } from './playlist-moves.mjs';
 import { recordingLibrary, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
@@ -711,6 +711,9 @@ export async function connectJellyfin({ address, username, password, deviceId, v
           // The container endpoint is a remux request. Static=true would
           // instead return the original file and bypass the negotiated remux.
           const remux = !direct && allowDirectStream && (allowDirectPlay || stage === 'remux') && source.SupportsDirectStream === true && !!container && canDirectPlayLocally;
+          if (!pinned && !direct && !remux && needsTrackSelection(source, requestedAudio, requestedSubtitle)) {
+            return String(source.Id);
+          }
           const transcode = direct || remux ? undefined : transcodedVideo(source, resolveMedia,
             options.qualityId === 'original', useDecoder, supported.includes(hlsMime) ? hlsMime : undefined);
           const subtitles = subtitleDelivery(streams, (path, stream) => {

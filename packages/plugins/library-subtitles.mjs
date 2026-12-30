@@ -159,13 +159,35 @@ function hasPair(indices, primary) {
   return indices.length >= 2 && (primary === undefined || primary < 0 || indices.includes(primary));
 }
 
+/** A server-generated rendition cannot switch tracks locally. Jellyfin
+ * ignores stream indexes until a particular media source has been selected.
+ * @param {{ DefaultAudioStreamIndex?: number, DefaultSubtitleStreamIndex?: number | null }} source
+ * @param {number | undefined} audio @param {number | undefined} subtitle */
+export function needsTrackSelection(source, audio, subtitle) {
+  return audio !== undefined && audio !== source.DefaultAudioStreamIndex ||
+    subtitle !== undefined && subtitle !== (source.DefaultSubtitleStreamIndex ?? -1);
+}
+
 /** Negotiate a second, edition-pinned plan only when the first loses a possible
  * pair. The server sees a single -1 to disable burning. The original primary
  * stays selected locally and is reported normally when playback starts.
  * @template {{ source: { Id?: string, DefaultSubtitleStreamIndex?: number | null }, subtitles: ReturnType<typeof subtitleDelivery> }} T
  * @param {string | undefined} edition @param {number | undefined} requested @param {boolean | undefined} prefer
- * @param {(edition: string | undefined, separate: boolean) => Promise<T>} offer */
-export async function negotiateSubtitles(edition, requested, prefer, offer) {
+ * @param {(edition: string | undefined, separate: boolean) => Promise<T | string>} request
+ * A string result identifies the edition to pin before negotiating tracks. */
+export async function negotiateSubtitles(edition, requested, prefer, request) {
+  /** @param {string | undefined} id @param {boolean} separate */
+  async function offer(id, separate) {
+    const plan = await request(id, separate);
+    if (typeof plan !== 'string') return plan;
+    if (id !== undefined || !plan || separate) throw new Error('unsupported');
+    // Discovery did not start a player. Only the edition-specific response
+    // can supply the session, signed URLs and streams used for playback.
+    edition = plan;
+    const selected = await request(edition, false);
+    if (typeof selected === 'string' || key(selected.source.Id) !== key(edition)) throw new Error('unsupported');
+    return selected;
+  }
   let first;
   try {
     first = await offer(edition, false);

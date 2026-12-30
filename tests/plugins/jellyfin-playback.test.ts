@@ -17,7 +17,7 @@ function segmentLength(body: Record<string, unknown>) {
   return profile.TranscodingProfiles[0]?.SegmentLength;
 }
 
-async function fixture(sources: object[], listed: object[] = sources, alternate?: object) {
+async function fixture(sources: object[], listed: object[] = sources, alternate?: object, pinned?: object) {
   const calls: { url: URL; method: string; body: Record<string, unknown> }[] = [];
   const client = await connectJellyfin({
     address, username: 'viewer', password: '', deviceId: 'player', version: '1.0.0',
@@ -35,6 +35,7 @@ async function fixture(sources: object[], listed: object[] = sources, alternate?
       if (url.pathname.endsWith('/Items/' + edition)) return Response.json({ Id: edition, Name: 'Alternate' });
       if (url.pathname.endsWith('/PlaybackInfo')) {
         if (alternate && body.AlwaysBurnInSubtitleWhenTranscoding === false) return Response.json(alternate);
+        if (pinned && body.MediaSourceId === edition) return Response.json(pinned);
         return Response.json({ PlaySessionId: session, MediaSources: sources });
       }
       return new Response(null, { status: 204 });
@@ -167,6 +168,22 @@ const burned = { ...remux, ...hls, Id: edition, SupportsDirectStream: false, Def
   MediaStreams: [...file.MediaStreams, ...tracks] };
 const secondSession = 'e'.repeat(32);
 const unburned = { ...burned, DefaultSubtitleStreamIndex: -1, TranscodingUrl: hls.TranscodingUrl };
+
+test('Jellyfin resolves an unknown edition before accepting a server-side subtitle override', async () => {
+  const pinned = { PlaySessionId: secondSession, MediaSources: [unburned] };
+  const { client, calls } = await fixture([burned], [], undefined, pinned);
+  const stream = await client.prepare(movie, 3.5, [], true, { subtitleStreamIndex: -1 });
+  assert.deepEqual(calls.map(({ body }) => [body.MediaSourceId, body.SubtitleStreamIndex, body.StartTimeTicks]),
+    [[undefined, -1, 35000000], [edition, -1, 35000000]]);
+  assert.equal(stream.id, secondSession);
+  assert.equal(stream.mediaSourceId, edition);
+  assert.equal(stream.url, address + unburned.TranscodingUrl);
+  await client.update(stream.id, 'start', 3.5, false, { subtitle: -1 });
+  assert.equal(calls.at(-1)?.body.PlaySessionId, secondSession);
+  const changed = await fixture([burned], [], undefined, { ...pinned, MediaSources: [file] });
+  await assert.rejects(changed.client.prepare(movie, 3.5, [], true, { subtitleStreamIndex: -1 }), /unsupported/);
+  assert.equal(changed.calls.length, 2);
+});
 
 test('Jellyfin can recover an explicitly paired edition when no burner is available for the first profile', async () => {
   const second = { PlaySessionId: secondSession, MediaSources: [unburned] };
