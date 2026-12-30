@@ -71,6 +71,7 @@ test('refuse transformed, oversized, short and unordered probe responses without
   const bytes = movie();
   for (const fields of [{ 'Content-Range': 'bytes 1-107/109' }, { 'Content-Encoding': 'gzip' },
     { 'Content-Type': 'application/problem+json' }, { 'Content-Type': 'application/xhtml+xml' },
+    { 'Content-Type': 'Application/Storage.Error+JSON' }, { 'Content-Type': 'text/json' },
     { 'Content-Length': '107' }, { 'X-Stream-Stripped-Tracks': '2' }, { 'X-Stream-Stripped-Bytes': '4' }]) {
     await assert.rejects(fileRuntime(async (_, init) => {
       const response = range(bytes, init);

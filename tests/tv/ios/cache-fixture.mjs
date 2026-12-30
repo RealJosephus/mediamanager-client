@@ -57,6 +57,7 @@ const server = createServer({
       return;
     case '/stable.pdf':
     case '/error.pdf':
+    case '/vendor.pdf':
     case '/mixed.pdf':
     case '/changed.pdf':
     case '/lost.pdf':
@@ -72,6 +73,7 @@ const server = createServer({
         'Content-Length': end + 1 - start,
         'Content-Type': path === '/multipart.pdf' ? 'multipart/byteranges; boundary=test'
           : path === '/error.pdf' && !probe ? 'Application/Problem+JSON; charset=UTF-8'
+          : path === '/vendor.pdf' ? 'application/vnd.api+json; charset=UTF-8'
           : path === '/mixed.pdf' ? 'application/pdf, text/html' : 'application/pdf',
         'Last-Modified': modified,
         ...(probe || path !== '/lost.pdf' ? { ETag: !probe && path === '/changed.pdf' ? 'W/"rev2"' : 'W/"rev1"' } : {}),

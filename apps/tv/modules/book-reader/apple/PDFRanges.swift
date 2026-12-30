@@ -80,9 +80,9 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         // without range support. An expired link must not start a full retry.
         let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? ""
         let mime = contentType.components(separatedBy: ";")[0].trimmingCharacters(in: .whitespaces).lowercased()
-        guard !contentType.contains(","), !mime.hasPrefix("multipart/"),
-              !["text/html", "text/xml", "application/json", "application/xml", "application/xhtml+xml",
-                "application/problem+json", "application/problem+xml"].contains(mime)
+        guard !contentType.contains(","), !mime.hasPrefix("multipart/"), !mime.hasSuffix("+json"),
+              !["text/html", "text/xml", "text/json", "application/json", "application/xml",
+                "application/xhtml+xml", "application/problem+xml"].contains(mime)
         else { completionHandler(.cancel); return }
         let extent = http.value(forHTTPHeaderField: "Content-Range")
         if size == 0 && http.statusCode == 200 && extent == nil { unsupported = true }

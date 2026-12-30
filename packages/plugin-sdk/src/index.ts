@@ -532,8 +532,9 @@ export function mediaStorageOrigin(headers: Headers, fields?: Readonly<SourceMed
 export function singleMediaContentType(value: string | null, { allowXml = false } = {}) {
   const type = value ?? '';
   return !/(?:^|,)\s*multipart\//iu.test(type)
-    && !/(?:^|,)\s*(?:text\/html|application\/(?:json|xhtml\+xml|problem\+(?:json|xml)))(?=\s*[,;]|$)/iu.test(type)
-    && (allowXml || !/(?:^|,)\s*(?:text|application)\/xml(?=\s*[,;]|$)/iu.test(type));
+    && !/(?:^|,)\s*(?:application|text)\/(?:[^\s,;/]+\+)?json(?=\s*(?:[,;]|$))/iu.test(type)
+    && !/(?:^|,)\s*(?:text\/html|application\/(?:xhtml|problem)\+xml)(?=\s*(?:[,;]|$))/iu.test(type)
+    && (allowXml || !/(?:^|,)\s*(?:text|application)\/xml(?=\s*(?:[,;]|$))/iu.test(type));
 }
 
 export function singleMediaBody(headers: Headers) {

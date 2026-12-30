@@ -126,7 +126,7 @@ final class MediaDownloadTests: XCTestCase {
         let resource = try XCTUnwrap(Bundle(for: MediaDownloadTests.self).url(forResource: "tv-cache-port", withExtension: "txt"))
         let port = try String(contentsOf: resource, encoding: .utf8)
         for path in ["stable.pdf", "changed.pdf", "lost.pdf", "multipart.pdf", "login.pdf", "error.pdf",
-                     "mixed.pdf", "range", "complete"] {
+                     "vendor.pdf", "mixed.pdf", "range", "complete"] {
             let url = try XCTUnwrap(URL(string: "https://127.0.0.1:\(port)/\(path)"))
             let source = try PDFRanges(url)
             defer { source.cancel() }

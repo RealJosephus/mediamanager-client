@@ -126,7 +126,8 @@ test('whole subtitle bodies are bounded while streaming and respect HTTP content
 
 test('a successful storage error response cannot enter the subtitle decoder or trigger a full retry', async () => {
   for (const [format, type] of [['sup', 'video/mp4, text/html'], ['srt', 'application/xml'],
-    ['ass', 'application/problem+json'], ['ttml', 'application/problem+xml']] as const) {
+    ['ass', 'application/problem+json'], ['ttml', 'application/problem+xml'],
+    ['ttml', 'application/vnd.api+json'], ['sup', 'video/mp4, text/json']] as const) {
     let cancelled = false, calls = 0, bytes = 0;
     await assert.rejects(readRemoteSubtitle(address, format, live(), rangeHeaders, block => { bytes += block.length; }, async () => {
       calls++;

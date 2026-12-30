@@ -208,6 +208,7 @@ test('complete book transfers require a full response and exact EOF, including a
     new Response('body', { headers: { 'Content-Range': 'bytes 0-3/4' } }),
     new Response('body', { headers: { 'Content-Type': 'multipart/byteranges; boundary=test' } }),
     new Response('body', { headers: { 'Content-Type': 'application/problem+json' } }),
+    new Response('body', { headers: { 'Content-Type': 'application/vnd.api+json; charset=utf-8' } }),
     new Response('body', { headers: { 'Content-Type': 'application/xml' } }),
     new Response(''),
     new Response('abc', { headers: { 'Content-Length': '4' } }),
