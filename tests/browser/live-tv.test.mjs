@@ -21,6 +21,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const revokedStop = Promise.withResolvers();
   const sockets = new WebSocketServer({ noServer: true });
   let connections = 0;
+  const subscriptions = [];
   let reservation;
   const start = new Date(Date.now() - 1800000).toISOString(), end = new Date(Date.now() + 1800000).toISOString();
   const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
@@ -202,6 +203,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
       if (pathname !== '/guide-fixture/socket' || searchParams.get('ApiKey') !== 'guide-token') return socket.destroy();
       sockets.handleUpgrade(request, socket, head, peer => {
         connections++;
+        subscriptions.push({ peer, windows: searchParams.get('matroskaWindows') });
         sockets.emit('connection', peer, request);
       });
     });
@@ -440,9 +442,18 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Series timers').press('Enter');
     await page.getByText('No series timers.').waitFor();
     if (!sockets.clients.size) await once(sockets, 'connection', { signal: AbortSignal.timeout(20000) });
-    const [peer] = sockets.clients;
     assert.equal(connections, 1);
-    const announce = (MessageType, Data) => peer.send(JSON.stringify({ MessageType, Data }));
+    async function subscription(index, expected) {
+      if (!subscriptions[index]) await once(sockets, 'connection', { signal: AbortSignal.timeout(10000) });
+      assert.equal(subscriptions[index].windows, expected);
+      const previous = subscriptions[index - 1]?.peer;
+      if (previous && previous.readyState !== previous.CLOSED)
+        await once(previous, 'close', { signal: AbortSignal.timeout(10000) });
+      assert.equal(sockets.clients.size, 1);
+      assert.equal(subscriptions[index].peer.readyState, subscriptions[index].peer.OPEN);
+    }
+    await subscription(0, '1');
+    const announce = (MessageType, Data) => subscriptions.at(-1).peer.send(JSON.stringify({ MessageType, Data }));
     const beforeRule = requests.length;
     rule = { ...item, Id: 'remote-series', ProgramId: program, KeepUpTo: 4, PostPaddingSeconds: 30 };
     announce('TimerCreated', { Id: 'private-episode', ProgramId: program });
@@ -890,9 +901,13 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.ok(await button('Recording timers').isEnabled());
     await button('Recordings').click();
     await recording.and(page.locator(':disabled')).waitFor();
+    // A grant change replaces the authenticated socket to remove the
+    // playback-only subscription. The replacement carries the next notice.
+    await subscription(1, null);
     account.Policy.EnableMediaPlayback = true;
     announce('UserUpdated', { Policy: { EnableMediaPlayback: false } });
     await recording.and(page.locator(':enabled')).waitFor();
+    await subscription(2, '1');
     const linkedOptions = button('Program recording options');
     await linkedOptions.click();
     await button('Cancel recording').waitFor();
