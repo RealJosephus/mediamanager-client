@@ -817,6 +817,13 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('7 · Studio TV').and(page.locator(':focus')).waitFor();
     await button('Recordings').click();
     await page.getByRole('button', { name: /Evening report.*Recorded/ }).waitFor();
+    const detailInFlight = holdRead('Users/' + user + '/Items/' + capture.Id);
+    await page.getByRole('button', { name: /Current recording.*Recording/ }).click();
+    await detailInFlight.received();
+    await button('Back').click();
+    await detailInFlight.cancelled();
+    await page.getByRole('button', { name: /Current recording.*Recording/ }).and(page.locator(':focus')).waitFor();
+    assert.equal(requests.some(req => req.path === 'Items/' + capture.Id + '/PlaybackInfo'), false);
     await page.getByRole('button', { name: /Current recording.*Recording/ }).click();
     await button('Stop playback').waitFor();
     assert.equal(await button('Back').count(), 0);

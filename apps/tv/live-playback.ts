@@ -37,6 +37,7 @@ export type TelevisionPlayback =
 export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntry | SourceRecordingEntry,
   render: (view: TelevisionPlayback) => void, ended: () => void, settings?: SourceDisplaySettings, preferences?: TrackPreferences) {
   const recording = 'inProgress' in item ? item : undefined;
+  const lifetime = new AbortController();
   let video: LibraryMovie | undefined;
   let onDemand = !!recording && !recording.inProgress;
   const supported = ['application/vnd.apple.mpegurl'];
@@ -92,7 +93,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
     render({ kind: 'opening' });
     try {
       if (recording?.hasVideoDetails && (!video || video.growingRecording)) {
-        const detail = await refreshRecording(hub, slotId, recording.id, video, settings, preferences);
+        const detail = await refreshRecording(hub, slotId, recording.id, video, settings, preferences, lifetime.signal);
         if (stale()) return;
         if (detail.selection) restore = { ...detail.selection, levels: restore.levels, paused: restore.paused };
         video = detail.video;
@@ -207,6 +208,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
   void open();
   function close() {
     closed = true;
+    lifetime.abort();
     releaseAccess?.();
     releaseAccess = undefined;
     if (active) void stop(active).catch(() => {});

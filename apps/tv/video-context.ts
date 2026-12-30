@@ -22,8 +22,9 @@ export function videoTrackRequest(movie: LibraryMovie, preferences?: TrackPrefer
 // A recording can finish between browsing and playback, or before a manual
 // retry. Source indices and decoder offsets belong to the previous edition.
 export async function refreshRecording(hub: Pick<ReturnType<typeof createLibraryHub>, 'details'>,
-  slotId: string, id: string, previous?: LibraryMovie, settings?: SourceDisplaySettings, preferences?: TrackPreferences) {
-  const video = await recordingVideo(slotId, id, (item, slot) => hub.details(item, undefined, slot));
+  slotId: string, id: string, previous?: LibraryMovie, settings?: SourceDisplaySettings, preferences?: TrackPreferences,
+  signal?: AbortSignal) {
+  const video = await recordingVideo(slotId, id, (item, slot) => hub.details(item, undefined, slot, false, undefined, signal));
   if (previous?.growingRecording && video.growingRecording && previous.versionId === video.versionId &&
       previous.versionIdIsPlaceholder === video.versionIdIsPlaceholder) return { video };
   const defaults = preferredTracks(editionFor(video)?.tracks, preferences);

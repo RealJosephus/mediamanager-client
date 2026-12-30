@@ -41,10 +41,11 @@ function RecordedVideo({ source, playback, slotId, item, guide, close }: Pick<Pr
   const [error, setError] = useState<ReturnType<typeof playbackFailure>>();
   const [attempt, retry] = useState(0);
   useEffect(() => {
-    let active = true;
-    void recordingVideo(slotId, item.id, (id, slot) => source.call('details', id, undefined, slot))
-      .then(video => { if (active) setDetail(video); }, reason => { if (active) setError(playbackFailure(reason)); });
-    return () => { active = false; };
+    const owner = new AbortController();
+    void recordingVideo(slotId, item.id, (id, slot) => source.call('details', id, undefined, slot, false, undefined, owner.signal))
+      .then(video => { if (!owner.signal.aborted) setDetail(video); },
+        reason => { if (!owner.signal.aborted) setError(playbackFailure(reason)); });
+    return () => owner.abort();
   }, [source, slotId, item.id, attempt]);
   if (!detail) return <>
     <LibraryHeading title={item.title} action={{ label: t('library:guideBack'), run: close }} />

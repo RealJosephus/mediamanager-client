@@ -70,6 +70,26 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
     holdPrepare(promise: Promise<void>) { ready = promise; } };
 }
 
+test('leaving a recording during its edition lookup cancels the read before negotiation', async () => {
+  for (const background of [false, true]) {
+    let owner: AbortSignal | undefined;
+    const opening = setup({ ...replay, inProgress: true, hasVideoDetails: true }, true,
+      async (_id, _version, _slot, _spoilers, _selection, signal) => {
+        owner = signal;
+        return new Promise<never>((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      });
+    assert.equal(owner?.aborted, false);
+    if (background) opening.close.background();
+    else opening.close();
+    assert.equal(owner?.aborted, true);
+    await setImmediate();
+    assert.deepEqual(opening.views, [{ kind: 'opening' }]);
+    assert.deepEqual(opening.calls, []);
+    assert.deepEqual(opening.reports, []);
+    assert.equal(opening.ended(), Number(background));
+  }
+});
+
 test('a tuned channel retains one bound input behind the home screen only while AVKit owns the picture', async () => {
   const views: TelevisionPlayback[] = [];
   const reports: Parameters<Hub['update']>[] = [];
