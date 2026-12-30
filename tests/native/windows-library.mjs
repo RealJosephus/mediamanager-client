@@ -127,9 +127,14 @@ const api = createServer(async (req, res) => {
           'Content-Range': `bytes ${start}-${movie.length - 1}/${movie.length}` }).end(movie.subarray(start));
       }
       assert.equal(start, nextOffset);
-      nextOffset = transfers < 5 ? start + Math.ceil((movie.length - start) / 2) : movie.length;
+      if (transfers === 3) {
+        // A 200 without a declared size or any bytes must preserve the
+        // original validator and offset for the next explicit retry.
+        return res.writeHead(200, { ...headers, ETag: '"empty"', 'Transfer-Encoding': 'chunked' }).end();
+      }
+      nextOffset = transfers < 6 ? start + Math.ceil((movie.length - start) / 2) : movie.length;
       return res.writeHead(206, { ...headers, 'X-Stream-Stripped-Bytes': '000',
-        ...(transfers === 4 ? {} : { 'Content-Length': nextOffset - start }),
+        ...(transfers === 5 ? {} : { 'Content-Length': nextOffset - start }),
         'Content-Range': `bytes ${start}-${nextOffset - 1}/${movie.length}` }).end(movie.subarray(start, nextOffset));
     }
     case 'Users/Me':
@@ -564,8 +569,12 @@ try {
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await denied.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  const emptyDeadline = Date.now() + 20000;
+  while (transfers < 3 && Date.now() < emptyDeadline) await sleep(50);
+  assert.equal(transfers, 3);
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await page.getByRole('button', { name: 'Play offline' }).waitFor();
-  assert.equal(transfers, 5);
+  assert.equal(transfers, 6);
   assert.equal(nextOffset, movie.length);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await playNativeMusic(page, music);

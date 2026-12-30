@@ -269,18 +269,24 @@ export class DownloadStore<Media> {
     for (;;) {
       const current = response;
       try {
-        await checkpoint(async () => {
-          if (!current.append) {
-            await this.files.remove(record.item.slotId, record.fileId);
-            record.chunks = 0;
-            record.bytes = 0;
+        // A 200 on resume can still end without delivering a single byte.
+        // Keep the durable prefix and its validators until the first write.
+        const cursor = { bytes: current.append ? record.bytes : 0, total: current.total, validator: current.validator };
+        let first = true;
+        const replacement = await writeDownloadBody(current, cursor, signal, (data, modified) => checkpoint(async () => {
+          if (first) {
+            if (!current.append) {
+              await this.files.remove(record.item.slotId, record.fileId);
+              record.chunks = 0;
+              record.bytes = 0;
+              record.modified = null;
+            }
+            record.phase = 'partial';
+            record.total = current.total;
+            record.validator = current.validator;
+            record.contentType = current.contentType;
+            first = false;
           }
-          record.phase = 'partial';
-          record.total = current.total;
-          record.validator = current.validator;
-          record.contentType = current.contentType;
-        });
-        const replacement = await writeDownloadBody(current, record, signal, (data, modified) => checkpoint(async () => {
           await this.files.write(record.item.slotId, record.fileId, record.chunks, record.bytes, data);
           record.modified = modified;
           record.chunks++;

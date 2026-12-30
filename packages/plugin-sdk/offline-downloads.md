@@ -56,7 +56,9 @@ send an open-ended range from `offset` and the supplied validator in
 `If-Range`. A server may cap each response. The host checks every interval
 against the file length and resumes at its exclusive end. The final block
 of each declared interval is checkpointed only after a clean end of body.
-A full 200 replaces the previous bytes. An unverifiable range can trigger
+A full 200 replaces the previous bytes when its first nonempty block is
+ready to write. An empty response or a failure before that block preserves
+the durable prefix and its validators. An unverifiable range can trigger
 one fresh request.
 
 The host retains a valid `Last-Modified` observed with committed bytes even

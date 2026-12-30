@@ -585,6 +585,47 @@ test('denied, truncated, quota-limited and evicted downloads remain recoverable 
   assert.equal(await (await downloads.open(item)).file.text(), 'restored');
 });
 
+test('a replacement that fails before its first writable block leaves the original prefix resumable after restart', async t => {
+  const { worker } = await fixture(t);
+  const modified = 'Sun, 06 Nov 1994 08:49:37 GMT';
+  const partial = full('abc');
+  partial.headers.set('Content-Length', '8');
+  partial.headers.set('Last-Modified', modified);
+  await worker().start(item, async () => partial, item);
+  for (const mode of ['empty', 'interrupted', 'oversized', 'after-retry', 'after-cap']) {
+    const downloads = worker();
+    const attempts: (number | undefined)[] = [];
+    await downloads.start(item, async ({ resume }) => {
+      attempts.push(resume?.offset);
+      if (mode === 'after-retry' && resume) return new Response(null, { status: 412 });
+      if (mode === 'after-cap' && resume?.offset === 3) {
+        const part = ranged('d', 3, 3, 8);
+        part.headers.set('Last-Modified', modified);
+        return part;
+      }
+      const headers = { 'Content-Type': 'video/mp4', ETag: '"second"' };
+      if (mode === 'interrupted') return new Response(new ReadableStream({
+        start(controller) { controller.error(new Error('interrupted')); },
+      }), { headers: { ...headers, 'Content-Length': '20' } });
+      if (mode === 'oversized') return new Response('bad', { headers: { ...headers, 'Content-Length': '1' } });
+      return new Response('', { headers });
+    }, await revision(downloads));
+    assert.deepEqual(attempts, mode === 'after-retry' ? [3, undefined] : mode === 'after-cap' ? [3, 4] : [3]);
+    const [saved] = await worker().list('alice');
+    assert.equal(saved?.state, 'failed');
+    assert.equal(saved.bytes, mode === 'after-cap' ? 4 : 3);
+    assert.equal(saved.total, 8);
+  }
+  const reopened = worker();
+  await reopened.start(item, async ({ resume }) => {
+    assert.deepEqual(resume, { offset: 4, validator: '"first"' });
+    const tail = ranged('efgh', 4, 7, 8);
+    tail.headers.set('Last-Modified', modified);
+    return tail;
+  }, await revision(reopened));
+  assert.equal(await (await reopened.open(item)).file.text(), 'abcdefgh');
+});
+
 test('resume verifies strong validators, range boundaries, totals and body length, with at most one clean retry', async () => {
   const checkpoint = { bytes: 3, total: 8, validator: '"first"' };
   const signal = new AbortController().signal;

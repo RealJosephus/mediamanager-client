@@ -384,13 +384,9 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
             length
         };
         pinned_date = modified.map(str::to_owned);
-        if !begun || !append {
-            checkpoint(webview, task, move |store, task| {
-                store.begin_response(task, append, total, tag)
-            })
-            .await?;
-            begun = true;
-        }
+        // Headers alone cannot replace a durable partial download. A full
+        // response can be empty or fail before its first writable chunk.
+        let mut pending_start = (!begun || !append).then_some((total, tag));
         while let Some(bytes) = response.chunk().await.map_err(|_| "request")? {
             if bytes.is_empty() {
                 continue;
@@ -408,6 +404,13 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
                         return Err("response".into());
                     }
                 }
+            }
+            if let Some((size, validator)) = pending_start.take() {
+                checkpoint(webview, task, move |store, task| {
+                    store.begin_response(task, append, size, validator)
+                })
+                .await?;
+                begun = true;
             }
             let mut input = bytes.as_ref();
             while !input.is_empty() {
@@ -432,7 +435,7 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
                 break;
             }
         }
-        if end.is_some_and(|limit| offset != limit) {
+        if offset == 0 || end.is_some_and(|limit| offset != limit) {
             return Err("response".into());
         }
         if !append || total == Some(offset) {
