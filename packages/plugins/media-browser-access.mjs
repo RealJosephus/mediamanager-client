@@ -123,7 +123,7 @@ export async function connectionFlow(send, context, family, imports) {
     });
   }
   const setup = (/** @type {AbortSignal | undefined} */ signal) =>
-    setupServer({ request, info, family, tr, target, step, choice, form, verify, storage: imports?.storage }, signal);
+    setupServer({ request, info, family, tr, target, step, choice, form, verify, identify, storage: imports?.storage }, signal);
   const firstRun = () => imports && !info.SetupProgress?.HasAccount ? step({ ...form(tr('Set up server'), target, tr('Continue'), [imports.field]),
     choiceButtons: true }, async (values, signal) => {
     const direction = values[imports.field.id];

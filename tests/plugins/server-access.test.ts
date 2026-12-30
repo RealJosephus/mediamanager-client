@@ -230,6 +230,43 @@ test('a lost library response preserves the other draft and a reopened server sk
   assert.deepEqual(folders.map(row => row.Name), ['Films', 'Series']);
 });
 
+test('recovering the last setup acknowledgement never replays credentials or finishes on a different server', async () => {
+  const writes: string[] = [];
+  let state = 'initial';
+  const session = driver(await manager(context(async (input, init) => {
+    const path = new URL(String(input)).pathname.slice('/mounted/'.length);
+    if (init?.method === 'POST') {
+      writes.push(path);
+      if (path === 'Startup/Complete') state = 'offline';
+      return new Response(null, { status: 204 });
+    }
+    if (path === 'System/Info/Public') {
+      if (state === 'offline') throw Error('unreachable');
+      return Response.json({ Id: state === 'replaced' ? 'two' : 'one', Version: '13.0.0',
+        ProductName: state === 'different' ? 'Jellyfin Server' : 'MediaManager Server',
+        StartupWizardCompleted: !['initial', 'stale'].includes(state),
+        SetupProgress: { HasAccount: false, HasPassword: false } });
+    }
+    if (path === 'Startup/Configuration') return Response.json({ ServerName: 'Home' }, { headers: { ETag: '"review"' } });
+    if (path === 'Startup/User') return Response.json({ Name: 'Owner' });
+    if (path === 'Library/VirtualFolders') return Response.json([]);
+    return Response.json([{ Name: 'English', Value: 'en-US', DisplayName: 'Sample',
+      TwoLetterISORegionName: 'US', TwoLetterISOLanguageName: 'en' }]);
+  })));
+  await session.submit({ initialLibrary: 'empty' });
+  await session.submit();
+  await session.submit();
+  await session.submit({ password: 'private', confirm: 'private' });
+  for (state of ['offline', 'replaced', 'different', 'stale', 'done']) {
+    assert.equal(session.page.submitLabel, 'Check saved changes');
+    assert.doesNotMatch(JSON.stringify(session.page), /private/);
+    assert.deepEqual(session.inputs(), { action: 'check' });
+    await session.submit();
+    assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Startup/Complete']);
+  }
+  assert.equal(session.page.title, 'Server setup complete');
+});
+
 test('a same-name library with different content or locations cannot silently absorb a setup draft', async () => {
   for (const conflict of ['type', 'path', 'ambiguous']) {
     const writes: string[] = [];

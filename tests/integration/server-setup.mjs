@@ -877,11 +877,13 @@ async function openServerManager(page) {
 }
 
 test('a blank server connects a folder, reopens it and restores its backup on a new installation',
-  { timeout: 360000 }, t => blankSetup(t, false));
+  { timeout: 360000 }, t => blankSetup(t, 'connect'));
 test('the administrator can skip the first library and connect a folder after signing in',
-  { timeout: 120000 }, t => blankSetup(t, true));
+  { timeout: 120000 }, t => blankSetup(t, 'later'));
+test('a concurrent library with a different type preserves the draft across a second disconnection',
+  { timeout: 120000 }, t => blankSetup(t, 'conflict'));
 
-async function blankSetup(t, later) {
+async function blankSetup(t, mode) {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const server = file => import(pathToFileURL(resolve(cwd, file)).href);
@@ -909,6 +911,15 @@ async function blankSetup(t, later) {
     await rm(work, { recursive: true, force: true });
   });
   await mkdir(media);
+  if (mode === 'conflict') {
+    const storage = JSON.parse(guide.steps.storage.example);
+    storage.instances[0].config.root = media;
+    Object.assign(storage.prefixes[0], { identityRoot: media, style: 'posix', caseSensitive: true });
+    env.MEDIAMANAGER_STORAGE = join(work, 'storage.json');
+    await writeFile(env.MEDIAMANAGER_STORAGE, JSON.stringify(storage), { flag: 'wx' });
+    await mkdir(join(media, 'Shows'));
+    await mkdir(join(media, 'Features'));
+  }
   await prepareInstance(['--new', instance, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', schema], env);
   running = await migrationServer(t, env);
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
@@ -922,11 +933,76 @@ async function blankSetup(t, later) {
   await page.goto(running.base);
   await button('Set up a new server').click();
   await button('Continue').click();
-  await button(later ? 'Set up libraries later' : 'Add a library').click();
+  if (mode === 'conflict') {
+    await button('Enter a folder path').click();
+    await field('Library name').fill('Archive');
+    await steps.getByRole('textbox', { name: 'Media folder', exact: true }).fill(join(media, 'Shows'));
+    await steps.getByRole('switch', { name: 'Scan after adding' }).click();
+    await button('Add library').click();
+    await button('Set up administrator').click();
+  } else await button(mode === 'later' ? 'Set up libraries later' : 'Add a library').click();
   await field('Username').fill('Owner');
   await field('New password').fill(password);
   await field('Repeat new password').fill(password);
-  if (later) {
+  if (mode === 'conflict') {
+    const api = '/Library/VirtualFolders';
+    const library = steps.getByRole('textbox', { name: 'Media folder', exact: true });
+    // Another operator commits the same name and location as a TV library
+    // before this client's write reaches the server. Drop the next read too.
+    await page.route(url => url.pathname === api && url.searchParams.get('name') === 'Archive', async route => {
+      const url = new URL(route.request().url());
+      assert.equal(url.searchParams.get('collectionType'), 'movies');
+      url.searchParams.set('collectionType', 'tvshows');
+      const other = await page.request.post(url.href, { data: route.request().postDataJSON() });
+      assert.ok(other.ok(), 'Concurrent writer returned ' + other.status());
+      await page.route(url => url.pathname === api && !url.searchParams.has('name'),
+        route => route.abort('connectionreset'), { times: 1 });
+      await route.abort('connectionreset');
+    }, { times: 1 });
+    await button('Create administrator and finish').click();
+    await button('Check saved changes').waitFor();
+    assert.equal(await steps.locator('input[type=password]').count(), 0);
+    await setupScreen(page, 'library-check-saved');
+    const submitted = writes.slice();
+    await button('Check saved changes').click();
+    await steps.getByText(/A library with that name already exists/).waitFor();
+    assert.equal(await field('Library name').inputValue(), 'Archive');
+    assert.equal(await library.inputValue(), join(media, 'Shows'));
+    await steps.getByRole('button', { name: /Content type.*Movies/ }).waitFor();
+    assert.equal(await steps.getByRole('switch', { name: 'Scan after adding' }).getAttribute('aria-checked'), 'false');
+    await setupScreen(page, 'library-conflict');
+    await field('Library name').fill('Films');
+    await library.fill(join(media, 'Features'));
+    await button('Continue').click();
+    await button('Continue server setup').waitFor();
+    assert.match(await steps.innerText(), /Archive\s+\+ Films/);
+    await button('Continue server setup').click();
+    await button('Keep the existing administrator and finish').waitFor();
+    assert.deepEqual(writes, submitted);
+    assert.equal(await steps.locator('input[type=password]').count(), 0);
+    await button('Keep the existing administrator and finish').click();
+    await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+    assert.equal(writes.filter(path => path === '/Startup/User').length, 1);
+    assert.equal(writes.filter(path => path === '/Startup/Configuration').length, 1);
+    assert.equal(writes.filter(path => path === api).length, 2);
+    assert.equal(writes.filter(path => path === '/Startup/Complete').length, 1);
+    await button('Done').click();
+    await page.getByLabel('Username', { exact: true }).fill('Owner');
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    const [response] = await Promise.all([page.waitForResponse(item =>
+      new URL(item.url()).pathname === '/Users/AuthenticateByName'), page.getByRole('button', { name: 'Sign in', exact: true }).click()]);
+    const { AccessToken } = await response.json();
+    const folders = await page.request.get(new URL(api, running.base).href, {
+      headers: { Authorization: 'MediaBrowser Token="' + AccessToken + '"' },
+    });
+    assert.ok(folders.ok());
+    const rows = await folders.json();
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map(({ Name, CollectionType, Locations }) => [Name, CollectionType, Locations]).sort(),
+      [['Archive', 'tvshows', [join(media, 'Shows')]], ['Films', 'movies', [join(media, 'Features')]]]);
+    return;
+  }
+  if (mode === 'later') {
     await button('Create administrator and finish').click();
     await steps.getByText(/Settings → Manage server → Media libraries/).waitFor();
     await setupScreen(page, 'libraries-later');
@@ -994,13 +1070,24 @@ async function blankSetup(t, later) {
   const originalVideo = await readFile(join(media, file));
   await field('Library name').fill('Films');
   await button('Add library').click();
+  await page.route(url => url.pathname === '/Library/VirtualFolders' && url.searchParams.get('name') === 'Films',
+    async route => {
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      await page.route(url => url.pathname === '/Library/VirtualFolders' && !url.searchParams.has('name'),
+        route => route.abort('connectionreset'), { times: 1 });
+      await route.abort('connectionreset');
+    }, { times: 1 });
+  await button('Save changes').click();
+  await button('Check saved changes').waitFor();
+  assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
   const [inventoryResponse] = await Promise.all([
     page.waitForResponse(item => {
       const url = new URL(item.url());
       return url.pathname === '/Items' && url.searchParams.get('EnableTotalRecordCount') === 'true'
         && url.searchParams.has('ParentId');
     }),
-    button('Save changes').click(),
+    button('Check saved changes').click(),
   ]);
   assert.ok(inventoryResponse.ok());
   assert.equal(new URL(inventoryResponse.url()).searchParams.get('Filters'), 'IsNotFolder');

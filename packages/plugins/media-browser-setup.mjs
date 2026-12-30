@@ -13,14 +13,15 @@ import { libraryDraft, libraryTypes, newLibrary } from './media-browser-librarie
  * open(type:string):Promise<{fields:Field[],save(input:Values, signal:AbortSignal):Promise<string>}>}>}} StorageSetup */
 /** @typedef {{ request: import('./media-browser-admin.mjs').AdminRequest, info: Info,
  *   family: import('./media-browser-access.mjs').Family, tr: ReturnType<typeof import('./localize.mjs').localize>, target: string,
- *   storage?:StorageSetup, step(page: Page, submit: Submit): Page, choice: typeof import('./media-browser-access.mjs').choice,
+ *   storage?:StorageSetup, identify(signal: AbortSignal, progress?: boolean): Promise<Info>,
+ *   step(page: Page, submit: Submit): Page, choice: typeof import('./media-browser-access.mjs').choice,
  *   form: typeof import('./media-browser-access.mjs').form, verify(signal: AbortSignal): Promise<void> }} Setup */
 
 /** @param {unknown} error */
 function status(error) { return /** @type {{status?: number}} */ (error)?.status; }
 
 /** @param {Setup} setup @param {AbortSignal | undefined} signal @returns {Promise<Page>} */
-export async function setupServer({ request, info, family, tr, target, step, choice, form, verify, storage }, signal) {
+export async function setupServer({ request, info, family, tr, target, step, choice, form, verify, identify, storage }, signal) {
   const emby = family === 'emby', own = family === 'mediamanager';
   const upnp = emby || (family === 'jellyfin' && !atLeast(info.Version, '10.11'));
   const preview = own ? 'Startup/User?preview=true' : 'Startup/User';
@@ -337,11 +338,18 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         }
         await request('Startup/Complete', { method: 'POST', signal });
       } catch (error) {
-        if (!own || signal.aborted || status(error) === 412) throw error;
-        return reconcile(configBody, signal);
+        if (!own || signal.aborted) throw error;
+        return recoverSetup(configBody, signal);
       }
-      const result = await read('System/Info/Public', signal);
-      if (result?.Id !== info.Id || (result?.StartupWizardCompleted !== true && !(emby && result?.StartupWizardCompleted == null))) {
+      let result;
+      try { result = await identify(signal); }
+      catch (error) {
+        if (!own || signal.aborted) throw error;
+        return checkSaved(next => recoverSetup(configBody, next, true));
+      }
+      if (result.Id !== info.Id || result.Version !== info.Version ||
+        (result.StartupWizardCompleted !== true && !(emby && result.StartupWizardCompleted == null))) {
+        if (own) return checkSaved(next => recoverSetup(configBody, next, true), true);
         throw Error('response');
       }
       if (connect && storage) {
@@ -352,13 +360,37 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       return complete();
     });
   }
+  /** A failed read after a write must not leave the original submit handler or password form active.
+   * @param {(signal:AbortSignal) => Promise<Page>} retry @param {boolean} [changed] @returns {Page} */
+  function checkSaved(retry, changed = false) {
+    const label = tr('Check saved changes');
+    return stage(2)({ choiceButtons: true, ...form(tr('Continue server setup'), [target,
+      tr(changed ? 'This connection has changed. Check the saved folders before continuing.'
+        : 'The connection was interrupted. Check what was saved before you continue.')].join('\n'), label, [
+      choice(tr('Action'), 'check', [{ value: 'check', label }]),
+    ]) }, async ({ action }, next) => {
+      if (action !== 'check') throw Error('invalid-setting');
+      return retry(next);
+    });
+  }
+  /** @param {string} submitted @param {AbortSignal} signal @param {boolean} [completed] @returns {Promise<Page>} */
+  async function recoverSetup(submitted, signal, completed = false) {
+    try { return await reconcile(submitted, signal, completed); }
+    catch (error) {
+      if (signal.aborted) throw error;
+      return checkSaved(next => recoverSetup(submitted, next, completed),
+        error instanceof Error && error.message === 'configuration-changed');
+    }
+  }
   /** Read back a possibly committed write. Never replay a password, or assume a matching name is our library.
-   * @param {string} submitted @param {AbortSignal} signal @returns {Promise<Page>} */
-  async function reconcile(submitted, signal) {
-    const progress = await read('System/Info/Public?setup=true', signal);
+   * @param {string} submitted @param {AbortSignal} signal @param {boolean} completed @returns {Promise<Page>} */
+  async function reconcile(submitted, signal, completed) {
+    const progress = await identify(signal, true);
     if (progress?.Id !== info.Id || progress.Version !== info.Version) throw Error('configuration-changed');
     if (progress.StartupWizardCompleted === true) return connect ? signIn(draftName || '') : complete();
-    if (!progress.SetupProgress || progress.StartupWizardCompleted !== false) throw Error('configuration-changed');
+    if (completed || progress.StartupWizardCompleted !== false || typeof progress.SetupProgress?.HasAccount !== 'boolean'
+      || typeof progress.SetupProgress.HasPassword !== 'boolean' || progress.SetupProgress.HasPassword && !progress.SetupProgress.HasAccount
+      || keepAdministrator && !progress.SetupProgress.HasPassword) throw Error('configuration-changed');
     const [snapshot, rows] = await Promise.all([configuration(signal), folders(signal)]);
     const saved = JSON.stringify(snapshot.data);
     if (saved !== submitted && saved !== JSON.stringify(original)) throw Error('configuration-changed');
@@ -457,8 +489,9 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @param {AbortSignal} signal @returns {Promise<Page>} */
   async function saveLibraries(signal) {
     if (!authenticated) throw Error('unauthorized');
-    const current = await read('System/Info/Public', signal);
-    if (current?.Id !== info.Id || current.StartupWizardCompleted !== true) throw Error('configuration-changed');
+    const current = await identify(signal);
+    if (current.Id !== info.Id || current.Version !== info.Version || current.StartupWizardCompleted !== true)
+      throw Error('configuration-changed');
     for (const [index, item] of additions.entries()) {
       const failed = await checkPaths(item.paths, signal);
       if (failed) return addFolder(libraryDraft(item), index, item.paths.length, failed);
@@ -472,16 +505,36 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         return addFolder(libraryDraft(item), 0, item.paths.length, tr('A library with that name already exists.'));
       }
       const before = item.scan ? await scanTask(signal) : undefined;
+      const previous = before && (before.LastExecutionResult?.EndTimeUtc ?? '');
       try { await request(item.url, { method: 'POST', signal, body: item.body }); }
       catch (error) { if (signal.aborted || status(error) === 401) throw error; }
-      const saved = await folders(signal);
-      existing = saved.map(row => row.Name);
-      if (!matchesSavedLibrary(saved, item))
-        return libraryPage(tr('This connection has changed. Check the saved folders before continuing.'));
-      additions.shift();
-      created.set(item.name, { scan: item.scan, previous: before && (before.LastExecutionResult?.EndTimeUtc ?? '') });
+      const review = await confirmLibrary(item, previous, signal);
+      if (review) return review;
     }
     return created.size ? scanStatus(signal) : complete();
+  }
+  /** @param {ReturnType<typeof newLibrary>} item @param {string|undefined} previous
+   * @param {AbortSignal} signal @param {boolean} [retry] @returns {Promise<Page|undefined>} */
+  async function confirmLibrary(item, previous, signal, retry = false) {
+    let rows;
+    try {
+      if (retry) {
+        const current = await identify(signal);
+        if (current.Id !== info.Id || current.Version !== info.Version || current.StartupWizardCompleted !== true)
+          throw Error('configuration-changed');
+      }
+      rows = await folders(signal);
+    } catch (error) {
+      if (signal.aborted || status(error) === 401) throw error;
+      return checkSaved(async next => await confirmLibrary(item, previous, next, true)
+        ?? (additions.length ? libraryPage() : scanStatus(next)), error instanceof Error && error.message === 'configuration-changed');
+    }
+    if (additions[0] !== item) throw Error('configuration-changed');
+    existing = rows.map(row => row.Name);
+    if (!matchesSavedLibrary(rows, item))
+      return conflictingDraft() ?? libraryPage(tr('This connection has changed. Check the saved folders before continuing.'));
+    additions.shift();
+    created.set(item.name, { scan: item.scan, previous });
   }
   /** @type {Map<string,{scan:boolean,previous?:string|undefined}>} */
   const created = new Map();
