@@ -61,18 +61,39 @@ export async function verifyOriginals(t, account, { itemId, sourceIds }, paths, 
     assert.equal(start.headers.get('Content-Range'), 'bytes 0-2047/' + files[index].length);
     const validator = start.headers.get('ETag');
     assert.match(validator, /^"[^"]+"$/);
+    const modified = start.headers.get('Last-Modified');
+    const head = await fetch(url, { method: 'HEAD', signal: t.signal,
+      headers: { ...headers, Range: 'bytes=0-2047', 'If-Range': validator } });
+    assert.equal(head.status, 206);
+    assert.equal((await head.arrayBuffer()).byteLength, 0);
+    assert.match(head.headers.get('Content-Disposition'), /^attachment; filename=/iu);
+    assert.equal(head.headers.get('Content-Length'), '2048');
+    for (const field of ['Content-Range', 'ETag', 'Last-Modified', 'Content-Disposition', 'Content-Type']) {
+      assert.equal(head.headers.get(field), start.headers.get(field), field);
+    }
+    for (const response of [head, start]) {
+      assert.equal(response.headers.has('X-Stream-Strip-Mode'), false);
+      assert.equal(response.headers.has('X-Stream-Stripped-Bytes'), false);
+    }
     const prefix = Buffer.from(await start.arrayBuffer());
     assert.deepEqual(prefix, files[index].subarray(0, 2048));
-    originals.push({ key, validator, prefix, mediaSourceId: id });
+    originals.push({ key, validator, modified, prefix, mediaSourceId: id, url, headers });
   }
   assert.notEqual(originals[0].key, originals[1].key);
   await setDownloadsAllowed(false);
   try {
-    for (const { key, mediaSourceId } of originals) await rejectStaleEdition(t, account, itemId, key, mediaSourceId);
+    for (const { key, mediaSourceId, url, headers, validator } of originals) {
+      await rejectStaleEdition(t, account, itemId, key, mediaSourceId);
+      const denied = await fetch(url, { method: 'HEAD', signal: t.signal,
+        headers: { ...headers, Range: 'bytes=2048-', 'If-Range': validator } });
+      assert.equal(denied.status, 403);
+      assert.equal(denied.headers.has('Content-Range'), false);
+      assert.equal(denied.headers.has('Content-Disposition'), false);
+    }
   } finally { await setDownloadsAllowed(true); }
-  for (const [index, { key, validator, prefix, mediaSourceId }] of originals.entries()) {
+  for (const [index, { key, validator, modified, prefix, mediaSourceId }] of originals.entries()) {
     const open = request => account.openDownload(itemId, key, { ...request, mediaSourceId });
-    const checkpoint = { bytes: prefix.length, total: files[index].length, validator };
+    const checkpoint = { bytes: prefix.length, total: files[index].length, validator, modified };
     const resumed = await openDownloadBody(open, checkpoint, t.signal);
     assert.ok(resumed.append);
     const chunks = [prefix];
