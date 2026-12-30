@@ -120,10 +120,10 @@ function normalizeEntry(raw, domain, imageBase, locale) {
   const latestEpisodeAiredAt = domain === 'series' && typeof raw.last_air_date === 'string' && raw.last_air_date
     ? raw.last_air_date : undefined;
   const external = /** @type {Record<string, unknown> | undefined} */ (raw.external_ids);
-  const imdb = typeof external?.imdb_id === 'string' && external.imdb_id.trim()
-    ? external.imdb_id.trim().toLowerCase()
-    : typeof raw.imdb_id === 'string' && raw.imdb_id.trim() ? raw.imdb_id.trim().toLowerCase() : undefined;
-  const tvdb = typeof external?.tvdb_id === 'number' && Number.isSafeInteger(external.tvdb_id)
+  const nested = label(external?.imdb_id)?.toLowerCase(), direct = label(raw.imdb_id)?.toLowerCase();
+  if (nested && direct && nested !== direct) throw new Error('response');
+  const imdb = nested || direct;
+  const tvdb = typeof external?.tvdb_id === 'number' && Number.isSafeInteger(external.tvdb_id) && external.tvdb_id > 0
     ? String(external.tvdb_id) : undefined;
   return {
     id, domain, playable: false, title, year: yearOf(premiereDate), premiereDate, latestEpisodeAiredAt,
@@ -205,11 +205,12 @@ export function createTmdbSource(config) {
   // Some compatible endpoints omit counts, and empty results can report 0 pages.
   /** @param {any} payload @param {number} page */
   function pageCount(payload, page) {
-    if (!Array.isArray(payload?.results) || payload.page !== undefined && payload.page !== page
+    if (!Array.isArray(payload?.results) || payload.results.length > TMDB_PAGE_SIZE || payload.page !== undefined && payload.page !== page
       || payload.total_pages !== undefined && (!Number.isSafeInteger(payload.total_pages) || payload.total_pages < 0
         || payload.results.length > 0 && payload.total_pages < page)
-      || payload.total_results !== undefined && (!Number.isSafeInteger(payload.total_results)
-        || payload.total_results < payload.results.length)) throw new Error('response');
+      || payload.total_results !== undefined && (!Number.isSafeInteger(payload.total_results) || payload.total_results < 0
+        || payload.results.length && payload.total_results < (page - 1) * TMDB_PAGE_SIZE + payload.results.length
+        || page < payload.total_pages && payload.total_results <= page * TMDB_PAGE_SIZE)) throw new Error('response');
     return Math.max(1, Math.min(payload.total_pages ?? 1, 500));
   }
 
@@ -219,6 +220,7 @@ export function createTmdbSource(config) {
     const totalPages = pageCount(payload, Number(params.page));
     /** @type {TmdbEntry[]} */
     const entries = payload.results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale));
+    if (new Set(entries.map(entry => entry.id)).size !== entries.length) throw new Error('response');
     return { data: { entries, totalPages, total: payload.total_results === undefined ? undefined : Number(payload.total_results) } };
   }
 
@@ -385,8 +387,9 @@ async function openSource(values, context, restoring) {
   /** @param {any} result @param {'movie' | 'series'} [domain] */
   function validPage(result, domain) {
     const data = result?.data;
-    return Array.isArray(data?.entries) && data.entries.every(/** @param {TmdbEntry} entry */ entry =>
+    return Array.isArray(data?.entries) && data.entries.length <= TMDB_PAGE_SIZE && data.entries.every(/** @param {TmdbEntry} entry */ entry =>
       validEntry(entry) && (!domain || entry.domain === domain))
+      && new Set(data.entries.map(/** @param {TmdbEntry} entry */ entry => entry.domain + '/' + entry.id)).size === data.entries.length
       && Number.isSafeInteger(data.totalPages) && data.totalPages > 0 && data.totalPages <= 500
       && (data.total === undefined || Number.isSafeInteger(data.total) && data.total >= data.entries.length);
   }

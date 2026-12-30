@@ -76,7 +76,7 @@ async function open(values, context, previous, signal = context.signal) {
     const page = Math.floor(offset / pageSize) + 1;
     const data = search
       ? await client.request('/x/web-interface/wbi/search/type', { search_type: 'video', keyword: search, page, page_size: pageSize }, true, owner)
-      : await client.request('/x/web-interface/popular', { pn: page, ps: pageSize });
+      : await client.request('/x/web-interface/popular', { pn: page, ps: pageSize }, false, owner);
     const results = search ? data.result ?? [] : data.list;
     if (!Array.isArray(results)) throw Error('response');
     const entries = results.slice(offset % pageSize).filter(video => idPattern.test(video?.bvid))

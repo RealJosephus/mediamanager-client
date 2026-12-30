@@ -109,7 +109,7 @@ test('standalone source pairs, restores, browses and renews independent split pl
   await assert.rejects(packed.restoreSource(context), /unauthorized/);
 });
 
-test('TV keyword and direct video searches abort independently of the signed-in source', async () => {
+test('TV popular, keyword and direct video reads abort independently of the signed-in source', async () => {
   const { context } = fixture();
   const account = new AbortController();
   const transport = context.fetch;
@@ -125,17 +125,19 @@ test('TV keyword and direct video searches abort independently of the signed-in 
   const model = await session.presentation!({ television: true });
   const excluded = await session.searchCatalog!(model.revision, { text: 'A & B', offset: 0, limit: 20, excludeGroups: ['videos'] });
   assert.deepEqual(excluded.entries, []);
-  for (const text of ['A & B', bvid]) {
+  for (const text of ['A & B', bvid, '']) {
     hold = Promise.withResolvers<AbortSignal>();
     const owner = new AbortController();
-    const pending = assert.rejects(session.searchCatalog!(model.revision, { text, offset: 0, limit: 20 }, owner.signal), /cancelled/);
+    const pending = assert.rejects(text
+      ? session.searchCatalog!(model.revision, { text, offset: 0, limit: 20 }, owner.signal)
+      : session.browseMovies!('', 20, false, 'zh-CN', undefined, owner.signal), /cancelled/);
     const signal = await hold.promise;
     owner.abort();
     await pending;
     assert.equal(signal.aborted, true);
     assert.equal(account.signal.aborted, false);
     hold = undefined;
-    assert.equal((await session.browseMovies!(text, 0, false, 'zh-CN')).entries[0]?.id, bvid);
+    assert.equal((await session.browseMovies!(text, text ? 0 : 20, false, 'zh-CN')).entries[0]?.id, bvid);
   }
   await session.dispose!();
 });

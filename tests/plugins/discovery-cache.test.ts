@@ -103,13 +103,19 @@ test('discovery validates the requested page and media type before publishing or
     await storage.set(slot, JSON.stringify(invalid));
     await assert.rejects(session.browseMovies(''), /request/);
   }
+  const duplicate = structuredClone(saved);
+  duplicate.data.data.entries.push({ ...duplicate.data.data.entries[0], title: 'Conflicting translation' });
+  await storage.set(slot, JSON.stringify(duplicate));
+  await assert.rejects(session.browseMovies(''), /request/);
   await storage.set(slot, JSON.stringify(saved));
   assert.equal((await session.browseMovies('')).entries[0]?.title, 'Harbour');
   payload = first;
   await assert.rejects(session.browseMovies('', 20), /response/);
   await assert.rejects(session.browseMovies('harbour', 20), /response/);
   for (const invalid of [{ results: [film, show] }, { results: [null] }, { results: [{ id: 8, title: {} }] },
-    { results: [{ id: 8, title: '  ' }] }, { total_pages: 0 }, { total_results: 0 }]) {
+    { results: [{ id: 8, title: '  ' }] }, { results: [film, { ...film, id: '8' }] },
+    { results: [{ ...film, imdb_id: 'tt8', external_ids: { imdb_id: 'tt9' } }] },
+    { total_pages: 0 }, { total_results: 0 }, { total_results: 20 }]) {
     payload = first;
     await session.browseMovies('');
     payload = { ...first, ...invalid };
@@ -120,6 +126,15 @@ test('discovery validates the requested page and media type before publishing or
   payload = { page: 1, total_pages: 1, results: [film, { media_type: 'person' }, show] };
   assert.deepEqual((await session.browseTrending('day', 0)).entries.map(row => [row.domain, row.id]),
     [['movie', '8'], ['series', '8']]);
+  payload = { page: 1, total_pages: 1, results: [film, show, film] };
+  await assert.rejects(session.browseTrending('day', 0), /response/);
+  await assert.rejects(session.browseMovies('harbour'), /response/);
+  payload = { page: 2, total_pages: 2, total_results: 20, results: [film] };
+  await assert.rejects(session.browseMovies('harbour', 20), /response/);
+  payload = { ...film, imdb_id: ' TT8 ', external_ids: { imdb_id: 'tt8' } };
+  assert.equal((await session.catalogDetails('movie', '8')).providerIds.imdb, 'tt8');
+  payload = { ...film, imdb_id: 'tt8', external_ids: { imdb_id: 'tt9' } };
+  await assert.rejects(session.catalogDetails('movie', '8'), /response/);
   payload = { page: 1, total_pages: 0, total_results: 0, results: [] };
   assert.deepEqual(await session.browseSeries(''), { entries: [], next: null, total: 0 });
   payload = undefined;

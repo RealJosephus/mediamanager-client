@@ -766,10 +766,25 @@ export function createLibraryHub(
 
   type VideoIdentity = Pick<SourceMediaCard, 'id' | 'title' | 'providerIds' | 'episodeOrder'>;
 
-  function checkCatalogPage(page: { entries: readonly VideoIdentity[]; next: number | null }, offset: number) {
-    if (!Array.isArray(page.entries) || page.entries.some(row => typeof row?.id !== 'string' || !row.id.trim()
-      || typeof row.title !== 'string' || !row.title.trim())
-      || page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset)) throw new Error('response');
+  function checkCatalogPage(page: { entries: readonly VideoIdentity[]; next: number | null; total?: number }, offset: number, mixed = false) {
+    if (!Array.isArray(page.entries) || page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset)
+      || page.total !== undefined && (!Number.isSafeInteger(page.total) || page.total < 0
+        || page.entries.length && page.total < offset + page.entries.length
+        || page.next !== null && page.next >= page.total)) throw new Error('response');
+    const seen = new Set<string>();
+    for (const row of page.entries) {
+      if (typeof row?.id !== 'string' || !row.id.trim() || typeof row.title !== 'string' || !row.title.trim()) throw new Error('response');
+      const key = mixed ? JSON.stringify(['domain' in row ? row.domain : 'kind' in row ? row.kind : null, row.id]) : row.id;
+      if (seen.has(key)) throw new Error('response');
+      seen.add(key);
+    }
+  }
+
+  function catalogIdentity(row: VideoIdentity, domain: 'movie' | 'series', resume = false) {
+    // Continue watching can mix movies, recordings and episodes. Only a
+    // typed movie from that shelf can seed an external movie ID lookup.
+    if ('kind' in row ? row.kind !== domain : resume) return false;
+    return !('missing' in row && row.missing) && (domain === 'series' || !('playable' in row && row.playable === false));
   }
 
   async function rememberVideos(runtime: SlotRuntime, domain: 'movie' | 'series', rows: readonly VideoIdentity[], cachedAt: number) {
@@ -837,8 +852,9 @@ export function createLibraryHub(
     const page = await (batch ? read() : access.run(read));
     if (!page) throw new Error('unsupported');
     access.check();
-    checkCatalogPage(page, offset);
-    await rememberVideos(runtime, domain, page.entries, cachedAt);
+    checkCatalogPage(page, offset, resume);
+    const identities = page.entries.filter(row => catalogIdentity(row, domain, resume));
+    await rememberVideos(runtime, domain, identities, cachedAt);
     if (!batch) await access.verify();
     access.check();
     return page;
@@ -1953,6 +1969,10 @@ export function createLibraryHub(
       for (const row of page.entries) {
         if (seen.has(row.id)) throw new Error('response');
         seen.add(row.id);
+        if (!catalogIdentity(row, domain)) {
+          if (lookup) throw new Error('response');
+          continue;
+        }
         const providerIds = normalizeProviderIds(row.providerIds);
         if (!providerIdsCompatible(ids, providerIds)) {
           if (lookup) throw new Error('response');
@@ -3882,7 +3902,7 @@ export function createLibraryHub(
           ? await runtime.session.browseTrending?.(discoveryOrder === 'week' ? 'week' : 'day', offset, metadataLocale, access.signal)
           : await catalogPage(runtime, domain, search, offset, false, discoveryOrder, access);
         if (!page) throw new Error('response');
-        if (domain === 'trending') checkCatalogPage(page, offset);
+        if (domain === 'trending') checkCatalogPage(page, offset, true);
         for (const entry of page.entries) {
           const type = domain === 'trending' ? 'domain' in entry && entry.domain : domain;
           if (type !== 'movie' && type !== 'series') throw new Error('response');
