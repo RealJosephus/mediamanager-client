@@ -714,7 +714,7 @@ test('a failed origin read or mismatched compact edition switches to the validat
   const descriptor = { endpoint: 'https://library.example/media?route=auto', fallbackEndpoint: 'https://library.example/media?route=server',
     windowParameter: 'window', tracksParameter: 'tracks' };
   for (const fault of ['blocked-prefix', 'blocked-probe', 'different-edition', 'missing-tag', 'wrong-size', 'raw-validator',
-    'duplicate-prefix', 'duplicate-date',
+    'duplicate-prefix', 'duplicate-date', 'login',
     'X-Stream-Retained-Bytes', 'X-Stream-Stripped-Tracks', 'X-Stream-Stripped-Bytes', 'encoded', 'multipart', 'both-replaced']) {
     const calls: string[] = [];
     const stream = await openMatroskaWindows({ rangeHeaders, descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
@@ -746,6 +746,7 @@ test('a failed origin read or mismatched compact edition switches to the validat
         if (preferred && fault.startsWith('X-Stream-')) headers.set(fault, '1');
         if (preferred && fault === 'encoded') headers.set('Content-Encoding', 'gzip');
         if (preferred && fault === 'multipart') headers.set('Content-Type', 'Multipart/byteranges; boundary=multi');
+        if (preferred && fault === 'login') headers.set('Content-Type', 'text/html; charset=UTF-8');
         if (preferred && fault === 'missing-tag') headers.delete('X-Stream-Source-ETag');
         return new Response(compactWindow, { headers });
       } });

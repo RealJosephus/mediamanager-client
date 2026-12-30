@@ -688,7 +688,7 @@ test('MediaManager probes the delivery route only once a multi-track recording h
 
 test('only a confirmed server route restores multi-audio windows after both redirected probes fail', async () => {
   const item = '1'.repeat(32), user = '2'.repeat(32);
-  for (const result of ['confirmed', 'partial', 'unknown', 'redirected', 'wrong-mode', 'single']) {
+  for (const result of ['confirmed', 'partial', 'unknown', 'redirected', 'wrong-mode', 'single', 'login', 'transformed', 'partial-header']) {
     const probes: URL[] = [];
     const catalog = await connectCatalog({
       address: 'https://library.invalid/base', username: 'viewer', password: '', deviceId: 'player', version: '1',
@@ -709,6 +709,9 @@ test('only a confirmed server route restores multi-audio windows after both redi
         if (route === 'auto' || route === 'proxy') throw new TypeError('Cross-origin redirect denied');
         const headers = new Headers();
         if (result !== 'unknown') headers.set('X-Stream-Strip-Mode', result === 'wrong-mode' ? 'redirect-proxy' : 'server');
+        if (result === 'login') headers.set('Content-Type', 'text/html; charset=utf-8');
+        if (result === 'transformed') headers.set('X-Stream-Stripped-Bytes', '12');
+        if (result === 'partial-header') headers.set('Content-Range', 'bytes 0-7/12');
         const reply = new Response(null, { status: result === 'partial' ? 206 : 200, headers });
         if (result === 'redirected') Object.defineProperty(reply, 'redirected', { value: true });
         return reply;

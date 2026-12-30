@@ -1,5 +1,5 @@
-import { mediaStorageOrigin, unfilteredMedia, type SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
-export { unfilteredMedia };
+import { mediaStorageOrigin, singleMediaBody, unfilteredMedia, type SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
+export { singleMediaBody, unfilteredMedia };
 export type RangeHeaders = Readonly<SourceMediaRangeHeaders>;
 
 /** Keep the status of an actual media response. The address, reason phrase
@@ -124,11 +124,6 @@ export function storageOrigin(entry: string, response: Response, fields?: RangeH
     if (target.username || target.password || target.hash) return;
     if (target.protocol === 'https:' || target.protocol === 'http:' && new URL(entry).protocol === 'http:') return target.origin + suffix;
   } catch { /* An opaque redirect cannot authorize another read. */ }
-}
-
-export function singleMediaBody(headers: Headers) {
-  return (headers.get('Content-Encoding') ?? 'identity').toLowerCase() === 'identity'
-    && !/(?:^|,)\s*multipart\//iu.test(headers.get('Content-Type') ?? '');
 }
 
 export function originalMediaBytes(headers: Headers, fields?: RangeHeaders) {

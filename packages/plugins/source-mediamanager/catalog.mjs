@@ -1,5 +1,6 @@
 // @ts-check
 import { liveTuner } from '../media-browser-tuner.mjs';
+import { singleMediaBody, unfilteredMedia } from '../../plugin-sdk/src/index.ts';
 import { releasePlayback } from '../playback-release.mjs';
 import { libraryBooks } from '../library-books.mjs';
 import { rangeHeaders } from '../media-range-headers.mjs';
@@ -331,11 +332,12 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       try {
         const response = await transport(target, { method: 'HEAD', credentials: 'omit', cache: 'no-store', ...builtIn && { redirect: 'error' },
           referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(2500) });
-        if (!response.ok) continue;
+        if (response.status !== 200 || response.headers.has('Content-Range') || !singleMediaBody(response.headers)
+          || !unfilteredMedia(response.headers, rangeHeaders)) continue;
         const mode = response.headers.get(rangeHeaders.delivery);
         // Confirm in-place delivery for the built-in route and the fallback
         // after CORS restrictions at an external delivery origin.
-        if (route === 'server' && (response.status !== 200 || response.redirected || mode !== 'server')) continue;
+        if (route === 'server' && (response.redirected || mode !== 'server')) continue;
         const deliveryMode = mode === 'server' || mode === 'proxy-via-server' || mode === 'redirect-proxy' ? mode
           : response.redirected ? 'redirect-302' : undefined;
         if (!deliveryMode) return { url: original.href };

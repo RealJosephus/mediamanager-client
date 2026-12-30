@@ -526,6 +526,15 @@ export function mediaStorageOrigin(headers: Headers, fields?: Readonly<SourceMed
   return id === null || /^[\w-]{42}[AEIMQUYcgkosw048]$/u.test(id) ? id : undefined;
 }
 
+/** A successful response may still be a storage login or error page.
+ * Unlabelled binary objects and DASH manifests are valid media responses. */
+export function singleMediaBody(headers: Headers) {
+  const type = headers.get('Content-Type') ?? '';
+  return (headers.get('Content-Encoding') ?? 'identity').toLowerCase() === 'identity'
+    && !/(?:^|,)\s*multipart\//iu.test(type)
+    && !/(?:^|,)\s*(?:text\/(?:html|xml)|application\/(?:json|xml|xhtml\+xml|problem\+(?:json|xml)))(?=\s*[,;]|$)/iu.test(type);
+}
+
 /** Only delivery hints and a zero removed-byte count can accompany original file bytes. */
 export function unfilteredMedia(headers: Headers, fields?: Readonly<SourceMediaRangeHeaders>) {
   if (!fields) return true;

@@ -1,5 +1,5 @@
 // @ts-check
-import { unfilteredMedia } from '../../plugin-sdk/src/index.ts';
+import { singleMediaBody, unfilteredMedia } from '../../plugin-sdk/src/index.ts';
 import { rangeHeaders } from '../media-range-headers.mjs';
 import { strongETag } from '../media-browser-configuration.mjs';
 
@@ -46,8 +46,7 @@ export async function fileRuntime(transport, grant) {
       if (!reader || response.status !== 206 || response.redirected || !range || !Number.isSafeInteger(size) ||
         size < offset + length || total && total !== size || Number(range[1]) !== offset || Number(range[2]) !== last ||
         fields.has('Content-Length') && fields.get('Content-Length') !== String(last - offset + 1) ||
-        !/^identity$/i.test(fields.get('Content-Encoding') ?? 'identity') ||
-        /^(?:text\/|multipart\/|application\/(?:json|xml))/i.test(fields.get('Content-Type') ?? '') ||
+        !singleMediaBody(fields) || /(?:^|,)\s*(?:text\/|application\/(?:json|xml))/i.test(fields.get('Content-Type') ?? '') ||
         !unfilteredMedia(fields, rangeHeaders)) throw Error('response');
       if (validator && strongETag(response) !== validator) throw Error('response');
       if (requests === 1 && fields.has('ETag') && !fields.get('ETag')?.startsWith('W/')) validator = strongETag(response);
