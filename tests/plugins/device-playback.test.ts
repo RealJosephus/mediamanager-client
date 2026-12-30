@@ -365,7 +365,9 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'stop' }, playing.revision), /configuration-changed/);
     devices = [speaker, speaker];
     assert.deepEqual(await session.listPlaybackDevices!(), []);
-    assert.equal(calls.length, total + 9);
+    // Four capability updates, then only the authorized volume and mute commands.
+    assert.deepEqual(calls.slice(total + 4).map(call => call.url.pathname.split('/').at(-1)),
+      ['Full', 'Full', 'Full', 'Full', 'Command', 'Command']);
   });
 }
 

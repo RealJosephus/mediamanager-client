@@ -70,12 +70,12 @@ test('WebM and Matroska segment clocks honor float widths, default scale and reo
 test('refuse transformed, oversized, short and unordered probe responses without reading a full object', async () => {
   const bytes = movie();
   for (const fields of [{ 'Content-Range': 'bytes 1-107/109' }, { 'Content-Encoding': 'gzip' },
-    { 'Content-Length': '107' }, { 'X-Stream-Removed-Tracks': '2' }, { 'X-Stream-Stripped-Bytes': '4' }]) {
+    { 'Content-Length': '107' }, { 'X-Stream-Stripped-Tracks': '2' }, { 'X-Stream-Stripped-Bytes': '4' }]) {
     await assert.rejects(fileRuntime(async (_, init) => {
       const response = range(bytes, init);
       for (const [key, value] of Object.entries(fields)) response.headers.set(key, value);
       return response;
-    }, grant), /response/);
+    }, grant), /response/, Object.keys(fields).join(', '));
   }
   for (const count of [bytes.length - 1, bytes.length + 1]) {
     await assert.rejects(fileRuntime(async () => new Response(new Uint8Array(count), { status: 206, headers: {
