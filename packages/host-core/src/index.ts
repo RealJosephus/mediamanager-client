@@ -627,6 +627,15 @@ export interface PluginRuntimeRegistryOptions {
   webPreferences?: SourcePluginConnectContext['storage'];
 }
 
+// A replacement catalog can open while its predecessor is still draining.
+// Only registries sharing the same store and physical slot share a queue.
+const storageQueues = new WeakMap<object, Map<string, Promise<void>>>();
+function queuesFor(store: object) {
+  let queues = storageQueues.get(store);
+  if (!queues) storageQueues.set(store, queues = new Map<string, Promise<void>>());
+  return queues;
+}
+
 /**
  * Protocol-neutral multi-slot plugin runtime registry.
  * Enforces host capability gating, default-OFF fidelity rules for pixel/depth/mask plugins,
@@ -659,7 +668,9 @@ export function createPluginRuntimeRegistry(
   // Revocation rejects the caller immediately. A write already accepted by
   // the backing store can still finish. Order new access behind that write,
   // including when a new lifetime opens the same slot during shutdown.
-  const writes = new Map<string, Promise<void>>();
+  const writes = new Map<Promise<void>, string>();
+  const queues = queuesFor(options.scopedStorage ?? backend);
+  let shutdown: Promise<void> | undefined;
 
   for (const raw of rawEntries) {
     const manifest = manifestSnapshot(raw.manifest);
@@ -698,28 +709,33 @@ export function createPluginRuntimeRegistry(
       if (signal.aborted) return Promise.reject<T>(Error('forbidden'));
       return during(signal, run());
     }
-    const scope = plugin.id + '::' + instanceSlotId;
-    async function ordered<T>(run: () => Promise<T>) {
-      const previous = writes.get(scope);
-      if (previous) await previous;
-      if (signal.aborted) throw Error('forbidden');
-      return run();
+    function access(storage: ScopedStorage, shared = queues, scope = plugin.id + '::' + instanceSlotId): ScopedStorage {
+      async function ordered<T>(run: () => Promise<T>) {
+        const previous = shared.get(scope);
+        if (previous) await previous;
+        if (signal.aborted) throw Error('forbidden');
+        return run();
+      }
+      function write(run: () => Promise<void>) {
+        return granted(() => {
+          const operation = ordered(run);
+          const settled = operation.then(() => {}, () => {});
+          writes.set(settled, plugin.id);
+          shared.set(scope, settled);
+          void settled.then(() => {
+            writes.delete(settled);
+            if (shared.get(scope) === settled) shared.delete(scope);
+          });
+          return operation;
+        });
+      }
+      return {
+        get: key => granted(() => ordered(() => storage.get(key))),
+        listKeys: () => granted(() => ordered(() => storage.listKeys())),
+        set: (key, value) => write(() => storage.set(key, value)),
+        delete: key => write(() => storage.delete(key)),
+      };
     }
-    function write(run: () => Promise<void>) {
-      return granted(() => {
-        const operation = ordered(run);
-        const settled = operation.then(() => {}, () => {});
-        writes.set(scope, settled);
-        void settled.then(() => { if (writes.get(scope) === settled) writes.delete(scope); });
-        return operation;
-      });
-    }
-    const access = (storage: ScopedStorage): ScopedStorage => ({
-      get: key => granted(() => ordered(() => storage.get(key))),
-      listKeys: () => granted(() => ordered(() => storage.listKeys())),
-      set: (key, value) => write(() => storage.set(key, value)),
-      delete: key => write(() => storage.delete(key)),
-    });
     const fetch: SourcePluginConnectContext['fetch'] = transport && ((input, init) => granted(() => {
       const caller = init?.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
       return transport(input, { ...init, signal: caller && caller !== signal ? AbortSignal.any([signal, caller]) : signal });
@@ -734,10 +750,12 @@ export function createPluginRuntimeRegistry(
       formatLocale: options.formatLocale,
       hourCycle: options.hourCycle,
       signal,
-      storage: access(storage),
+      storage: access(storage, storage === saved ? queues : queuesFor(storage)),
       fetch,
       webEngine: engine && bindWebEngine(engine, signal, granted, {
-        storage: access(saved), fetch, preferences: access(options.webPreferences ?? saved), locale, restricted: !!plugin.webMatches,
+        storage: access(saved), fetch, preferences: options.webPreferences
+          ? access(options.webPreferences, queuesFor(options.webPreferences), 'preferences') : access(saved),
+        locale, restricted: !!plugin.webMatches,
       }),
     };
   }
@@ -812,11 +830,12 @@ export function createPluginRuntimeRegistry(
       const rec = records.get(pluginId);
       if (!rec) throw new Error('response');
       if (enabled) {
+        if (shutdown) throw Error('forbidden');
         if (!rec.eligible) throw new Error('unsupported');
         if (!activations.has(pluginId)) {
           const { slot } = rec.manifest;
           const grant = slot === 'source' || slot === 'workspace' ? undefined : options.playbackGrant?.(pluginId);
-          if (grant?.aborted) throw Error('forbidden');
+          if (shutdown || grant?.aborted) throw Error('forbidden');
           const lifetime = new AbortController();
           activations.set(pluginId, lifetime);
           if (grant) {
@@ -838,7 +857,7 @@ export function createPluginRuntimeRegistry(
           activeWorkspaces.delete(key);
           sessions.push(session);
         }
-        const draining = [...writes].filter(([key]) => key.startsWith(pluginId + '::')).map(([, write]) => write);
+        const draining = [...writes].filter(([, owner]) => owner === pluginId).map(([write]) => write);
         lifetime?.abort();
         await Promise.allSettled([...draining, ...sessions.map(async session => session.dispose())]);
       }
@@ -978,15 +997,20 @@ export function createPluginRuntimeRegistry(
       finally { if (opening.get(cacheKey) === next) opening.delete(cacheKey); }
     },
 
-    async disposeAll(): Promise<void> {
+    disposeAll(): Promise<void> {
+      if (shutdown) return shutdown;
       const sessions = [...activeWorkspaces.values()];
       activeWorkspaces.clear();
       opening.clear();
       const lifetimes = [...activations.values()];
-      const draining = [...writes.values()];
+      const draining = [...writes.keys()];
       activations.clear();
+      // Mark disposal terminal before an abort listener can re-enable a
+      // retired installation. All callers wait for the same accepted work.
+      shutdown = Promise.allSettled([...draining, ...sessions.map(session =>
+        Promise.resolve().then(() => session.dispose()))]).then(() => {});
       for (const lifetime of lifetimes) lifetime.abort();
-      await Promise.allSettled([...draining, ...sessions.map(async session => session.dispose())]);
+      return shutdown;
     },
   };
 }

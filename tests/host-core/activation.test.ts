@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDiscoveredSourcePlugins, createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
-import type { SourcePluginConnectContext } from '../../packages/plugin-sdk/src/index.ts';
+import { createScopedStorage, type KeyValueBackend, type SourcePluginConnectContext } from '../../packages/plugin-sdk/src/index.ts';
 import { workspaceGrant } from '../../apps/web/src/workspace-grant.ts';
 
 test('changing a package after discovery cannot transfer its identity, origins or asset grant', async () => {
@@ -89,6 +89,67 @@ test('disable drains an accepted write, discards queued mutations and keeps new 
   await fresh.delete('value');
   assert.deepEqual(await fresh.listKeys(), []);
   await registry.disposeAll();
+});
+
+test('a replaced catalog cannot reopen and only its own slot waits for an accepted write', { timeout: 5000 }, async () => {
+  for (const scoped of [false, true]) {
+    const data = new Map<string, string>(), writes: string[] = [];
+    const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    const backend: KeyValueBackend = {
+      get(key) { return data.get(key) ?? null; },
+      async set(key, value) {
+        writes.push(value);
+        if (value === 'old') { started.resolve(); await finish.promise; }
+        data.set(key, value);
+      },
+      delete(key) { data.delete(key); },
+      keys(prefix) { return [...data.keys()].filter(key => key.startsWith(prefix)); },
+    };
+    const options = scoped ? { scopedStorage: (id: string, slot: string) => createScopedStorage(backend, id, slot) }
+      : { storageBackend: backend };
+    const install = (version: string, separate = false) => {
+      const contexts = new Map<string, SourcePluginConnectContext>();
+      const registry = createPluginRuntimeRegistry([{
+        manifest: { id: 'alternate-messages', name: 'Messages', version, slot: 'danmaku', entry: 'index.mjs' },
+        async loadModule() { return {
+          async fetchDanmakuComments(fp, context) { contexts.set(fp.title, context); return []; },
+        }; },
+      }], separate ? {} : options);
+      async function open(slot: string) {
+        await registry.fetchDanmaku('alternate-messages', { title: slot }, {}, undefined, slot);
+        return contexts.get(slot)!;
+      }
+      return { registry, open };
+    };
+    const previous = install('1.0.0');
+    const first = await previous.open('one');
+    let reentrant: Promise<void> | undefined;
+    first.signal!.addEventListener('abort', () => {
+      reentrant = assert.rejects(previous.registry.setPluginEnabled('alternate-messages', true), /forbidden/);
+    }, { once: true });
+    const pending = assert.rejects(first.storage.set('value', 'old'), /forbidden/);
+    await started.promise;
+    const closing = previous.registry.disposeAll();
+    assert.equal(previous.registry.disposeAll(), closing);
+    assert.ok(reentrant);
+    await Promise.all([pending, reentrant]);
+    const current = install('2.0.0'), other = install('2.0.0', true);
+    const same = (await current.open('one')).storage;
+    const read = same.get('value');
+    const write = same.set('value', 'new');
+    await (await current.open('two')).storage.set('value', 'separate');
+    await (await other.open('one')).storage.set('value', 'other');
+    assert.deepEqual(writes, ['old', 'separate']);
+    finish.resolve();
+    await closing;
+    assert.equal(await read, 'old');
+    await write;
+    assert.equal(await same.get('value'), 'new');
+    assert.deepEqual(writes, ['old', 'separate', 'new']);
+    await assert.rejects(previous.open('one'), /forbidden/);
+    await assert.rejects(previous.registry.setPluginEnabled('alternate-messages', true), /forbidden/);
+    await Promise.all([current.registry.disposeAll(), other.registry.disposeAll()]);
+  }
 });
 
 test('request cancellation and grant revocation both reach the transport, including an open response', async () => {

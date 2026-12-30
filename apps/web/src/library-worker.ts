@@ -347,12 +347,22 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
 }
 
 const shaderCatalogs = new Map<string, ReturnType<typeof createVideoShaderCatalog>>();
+type ShaderStore = Awaited<ReturnType<typeof openServices>>['store'];
+const shaderScopes = new WeakMap<ShaderStore, (plugin: string, slot: string) => ReturnType<typeof playbackPluginStorage>>();
+function shaderStorage(store: ShaderStore) {
+  let scoped = shaderScopes.get(store);
+  if (!scoped) {
+    scoped = (plugin, slot) => playbackPluginStorage(store, plugin, slot);
+    shaderScopes.set(store, scoped);
+  }
+  return scoped;
+}
 function shaderCatalog(backend: ShaderBackend, store?: Awaited<ReturnType<typeof openServices>>['store']) {
   const key = backend + (store ? '-playback' : '-memory');
   const current = shaderCatalogs.get(key);
   if (current) return current;
   const catalog = createVideoShaderCatalog(discoverPluginEntries(), backend, backend === 'webgpu' ? detectWebHostCapabilities() : new Set(), {
-    scopedStorage: store && ((plugin, slot) => playbackPluginStorage(store, plugin, slot)), appVersion: version, locale: systemLocale(),
+    scopedStorage: store && shaderStorage(store), appVersion: version, locale: systemLocale(),
     playbackGrant: playback.grant,
   });
   shaderCatalogs.set(key, catalog);
