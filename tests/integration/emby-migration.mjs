@@ -358,7 +358,8 @@ async function roundTrip(t, populated) {
       await button('Continue').click();
       await steps.getByLabel('New folder', { exact: true }).fill('returned');
       assert.match(await steps.innerText(), /original Emby data folder/);
-      assert.ok((await steps.innerText()).includes(original));
+      const source = steps.getByRole('button', { name: /Emby program data folder/ });
+      assert.ok((await source.innerText()).includes(original));
       assert.doesNotMatch(await steps.innerText(), /Create the matching users/);
       await steps.getByRole('switch', { name: 'The other server is stopped' }).click();
       await setupScreen(tab, 'emby-handoff-folders');
@@ -402,7 +403,7 @@ async function roundTrip(t, populated) {
     const inbound = direction === 'from-emby';
     const again = inbound && folder === 'again';
     const selected = { ...environment, MEDIAMANAGER_MIGRATION_WORKSPACE: workspace,
-      MEDIAMANAGER_MIGRATION_EMBY: again ? undefined : original };
+      MEDIAMANAGER_MIGRATION_EMBY: again || populated && !inbound ? undefined : original };
     if (inbound && !again) {
       delete selected.MEDIAMANAGER_STORAGE;
       selected.MEDIAMANAGER_INSTANCE = join(workspace, 'setup');
