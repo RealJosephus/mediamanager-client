@@ -207,6 +207,52 @@ test('both import wizards retain a separate metadata volume on retry and omit it
   }
 });
 
+test('both local imports reuse one artwork volume and require explicit consent even when no full copy is needed', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['from-emby', 'from-jellyfin']) {
+    const id = randomUUID(), sent = [];
+    let recover = true;
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status') return { state: 'idle', workspace: '/local', canHandoff: true };
+      if (body.action === 'review') {
+        assert.equal(body.reuse, true);
+        if (direction === 'from-jellyfin') assert.equal(body.compact, true);
+        if (recover) {
+          recover = false;
+          return { problem: direction === 'from-emby' ? 'emby-recovery' : 'recovery' };
+        }
+        return { id, plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
+          embyAccounts: [], managerAccounts: [], originalLogins: true, metadataMode: 'reuse',
+          databaseMode: direction === 'from-emby' ? 'retained-source' : 'reserved-source',
+          metadata: '/old/metadata', metadataOutput: '/old/metadata', databaseBytes: String(40 * 2 ** 30),
+          metadataBytes: String(100 * 2 ** 30), estimatedCopyBytes: '0', copySpaceWarning: false,
+          availableBytes: String(60 * 2 ** 30) } };
+      }
+      if (body.action === 'acknowledge') return { state: 'idle' };
+      sent.push(body);
+      return { id, direction, state: 'failed', problem: 'handoff-review', receipt: { report: '/local/handoff-review.json' } };
+    }, true);
+    const folders = await flow.submit({ location: 'local', source: 'host', target: 'docker', storage: 'disk' }, signal);
+    const draft = { ...defaultValuesForSchema(folders.schema), stopped: true, source: 'old', name: 'new' };
+    const recovery = await flow.submit(draft, signal);
+    assert.match(recovery.description, direction === 'from-emby' ? /Open Emby/ : /Let Jellyfin recover/);
+    assert.equal(defaultValuesForSchema(recovery.schema).stopped, false);
+    const review = await flow.submit(draft, signal);
+    assert.match(review.description, /No extra copy of the original database or artwork/);
+    assert.match(review.description, /PostgreSQL/);
+    assert.doesNotMatch(review.description, /240\.00 GiB|working copy|may fill this drive/);
+    assert.equal(defaultValuesForSchema(review.schema).exclusive, false);
+    await flow.submit({ confirm: true }, signal);
+    assert.deepEqual(sent, []);
+    const blocked = await flow.submit({ confirm: true, exclusive: true }, signal);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].exclusive, true);
+    assert.match(blocked.description, /No switch was made/);
+    assert.ok(blocked.description.includes('/local/handoff-review.json'));
+    await flow.dispose();
+  }
+});
+
 test('an explicitly independent Emby copy explains its extra space and warns before consent', async () => {
   const signal = new AbortController().signal;
   for (const warning of [true, false]) {

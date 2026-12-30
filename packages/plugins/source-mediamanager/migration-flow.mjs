@@ -168,6 +168,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (problem === 'backup-key') return tr('Storage credentials need the original private key file on the server.') + ' · MEDIAMANAGER_RECOVERY_KEY';
     if (problem === 'receiver') return tr('Check the SSH receiver, destination, server ID and connection. Keep any existing files.');
     if (problem === 'recovery') return tr('Keep the SQLite recovery files together. Let Jellyfin recover the database and shut down cleanly before trying again.');
+    if (problem === 'emby-recovery') return tr('Keep the Emby databases and recovery files together. Open Emby, let it recover and shut it down cleanly before retrying.');
     if (problem === 'incompatible') return tr('The Jellyfin database structure or migration history is incompatible. Keep the original and check a copy with Jellyfin.');
     if (problem === 'startup') return tr('Switch failed. The previous server is still selected.');
     if (problem === 'active') return tr('Another migration is active. Check its result first.');
