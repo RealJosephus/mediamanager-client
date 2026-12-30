@@ -139,7 +139,7 @@ function normalizeEntry(raw, domain, imageBase, locale) {
 
 /**
  * @param {{ apiToken?: string, locale?: string, baseUrl?: string, imageBaseUrl?: string, now?: () => number,
- *   transport?: import('../../plugin-sdk/src/index.ts').SourceFetch }} config
+ *   transport?: import('../../plugin-sdk/src/index.ts').SourceFetch, signal?: AbortSignal }} config
  */
 export function createTmdbSource(config) {
   const base = normalizeApiBase(config.baseUrl ?? DEFAULT_API_BASE);
@@ -158,6 +158,7 @@ export function createTmdbSource(config) {
 
   /** @param {string} path @param {Record<string, string>} [params] */
   async function fetchJson(path, params = {}) {
+    if (config.signal?.aborted) throw new Error('closed');
     const url = new URL(path.replace(/^\/+/, ''), base);
     if (!url.href.startsWith(base)) throw new Error('address');
     url.searchParams.set('language', locale);
@@ -173,7 +174,9 @@ export function createTmdbSource(config) {
 
   /** @param {URL} url */
   async function read(url) {
-    const signal = AbortSignal.timeout(15000);
+    const timeout = AbortSignal.timeout(15000);
+    const signal = config.signal ? AbortSignal.any([config.signal, timeout]) : timeout;
+    const interrupted = () => new Error(config.signal?.aborted ? 'closed' : 'request');
     const send = () => (config.transport ?? fetch)(url, {
       headers: key ? { Accept: 'application/json' } : { Authorization: 'Bearer ' + token, Accept: 'application/json' },
       credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
@@ -183,16 +186,23 @@ export function createTmdbSource(config) {
       response = await send();
     } catch {
       // Retry an interrupted connection once, within the original time budget.
-      if (signal.aborted) throw new Error('request');
-      try { response = await send(); } catch { throw new Error('request'); }
+      if (signal.aborted) throw interrupted();
+      try { response = await send(); } catch { throw interrupted(); }
     }
-    if (!response.ok) throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'),
-      { status: response.status });
+    if (signal.aborted || !response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      if (signal.aborted) throw interrupted();
+      throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'),
+        { status: response.status });
+    }
+    let data;
     try {
-      return await response.json();
+      data = await response.json();
     } catch {
-      throw new Error('response');
+      throw signal.aborted ? interrupted() : new Error('response');
     }
+    if (signal.aborted) throw interrupted();
+    return data;
   }
 
   // A stale upstream page must not be stored under the requested cursor.
@@ -348,14 +358,18 @@ async function openSource(values, context, restoring) {
   const generation = restoring ? values.cacheGeneration :
     (globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36));
   if (typeof generation !== 'string' || !generation.trim()) throw new Error('response');
-  const cache = discoveryCache(context.storage, generation, apiToken || DEFAULT_API_KEY, context.signal);
+  const closing = new AbortController();
+  const signal = context.signal ? AbortSignal.any([context.signal, closing.signal]) : closing.signal;
+  if (signal.aborted) throw new Error('closed');
+  const cache = discoveryCache(context.storage, generation, apiToken || DEFAULT_API_KEY, signal);
+  const connection = { apiToken, baseUrl, transport: context.fetch, signal };
   let current = override || context.locale;
-  let client = createTmdbSource({ apiToken, baseUrl, locale: current, transport: context.fetch });
+  let client = createTmdbSource({ ...connection, locale: current });
   /** @param {string} [language] */
   function localized(language) {
     const next = override || language || context.locale;
     if (next !== current) {
-      client = createTmdbSource({ apiToken, baseUrl, locale: next, transport: context.fetch });
+      client = createTmdbSource({ ...connection, locale: next });
       current = next;
     }
     return client;
@@ -363,6 +377,7 @@ async function openSource(values, context, restoring) {
   if (!restoring) {
     // The built-in catalog has nothing to authenticate. Fetch the visible rows directly.
     if (apiToken || baseUrl) await client.discover('movie', 1);
+    if (signal.aborted) throw new Error('closed');
     await context.storage.set('settings', JSON.stringify({ apiToken, baseUrl, locale: values.locale, cacheGeneration: generation }));
   }
 
@@ -474,6 +489,6 @@ async function openSource(values, context, restoring) {
       return { ...page, entries: page.entries.map(/** @param {ReturnType<typeof catalogEntry>} entry */ entry => ({ ...entry, kind: domain, playable: false })) };
     },
     details,
-    async signOut() { cache.close(); },
+    async signOut() { cache.close(); closing.abort(); },
   };
 }

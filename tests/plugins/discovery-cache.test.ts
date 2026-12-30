@@ -126,6 +126,44 @@ test('discovery validates the requested page and media type before publishing or
   assert.deepEqual(await session.browseSeries(''), { entries: [], next: null, total: 0 });
 });
 
+test('revoking discovery stops searches and shared refreshes across languages without retrying the connection', async t => {
+  const store = new ClientMediaStore(await libraryDatabase(t));
+  for (const reason of ['signOut', 'disable']) {
+    const storage = store.scopedPluginStorage('source-tmdb', reason);
+    const owner = new AbortController();
+    const signals: AbortSignal[] = [];
+    const ready = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<Response>();
+    const session = await connectSource({}, {
+      deviceId: 'desk', appVersion: '1', locale: 'en-US', storage, signal: owner.signal,
+      async fetch(input, init) {
+        const signal = init?.signal;
+        assert.ok(signal);
+        signals.push(signal);
+        if (signals.length === 2) ready.resolve();
+        if (String(input).includes('/search/')) return late.promise;
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('interrupted')), { once: true });
+        });
+      },
+    });
+    const operations = [session.browseMovies(''), session.browseMovies(''), session.browseSeries('harbour', 0, 'fr-FR')];
+    const settled = Promise.all(operations.map(operation => assert.rejects(operation, /closed/)));
+    await ready.promise;
+    if (reason === 'disable') owner.abort();
+    else await session.signOut();
+    let discarded = false;
+    late.resolve(new Response(new ReadableStream({ cancel() { discarded = true; } })));
+    assert.equal(signals.length, 2);
+    assert.ok(signals.every(signal => signal.aborted));
+    await settled;
+    assert.equal(discarded, true);
+    await assert.rejects(session.browseMovies('another query'), /closed/);
+    assert.equal(signals.length, 2);
+    assert.deepEqual(await storage.listKeys(), ['settings']);
+  }
+});
+
 test('expired, corrupt, invalidated and oversized discovery entries never mask errors or escape their bounded storage', async t => {
   const store = new ClientMediaStore(await libraryDatabase(t));
   const storage = store.scopedPluginStorage('source-tmdb', 'cache');
