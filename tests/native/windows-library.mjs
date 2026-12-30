@@ -43,6 +43,8 @@ music.transcode = (wave, rate, ticks) => {
     '-b', String(rate / 1000), '-', '-'], { input: pcm });
 };
 const pluginId = 'e'.repeat(32);
+const pluginDigest = 'a'.repeat(64);
+const dashboardQuery = '?installedDigest=' + pluginDigest + '&enabled=true';
 let pluginTitle = 'Native settings';
 let savedPosition = 40_000_000;
 let transfers = 0, nextOffset, canDownload = true;
@@ -144,10 +146,12 @@ const api = createServer(async (req, res) => {
     case 'Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [], streamProxy: { selected: 'disabled', profiles: [] } } });
     case 'Backup': res.setHeader('ETag', '"archives"'); return json(200, []);
     case 'Plugins': return json(200, [{ Id: pluginId, Name: 'Native test plugin',
-      ...(url.searchParams.has('includeNodeDetails') && { NodePackage: { extensions: [], id: 'test', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }) }]);
-    case 'web/ConfigurationPages': return json(200, [{ PluginId: pluginId, Name: 'Editor', DisplayName: 'Native editor' }]);
-    case 'web/ConfigurationPage':
-      if (url.search !== '?name=Editor') return json(404, {});
+      ...(url.searchParams.has('includeNodeDetails') && { NodePackage: { extensions: ['configurationPage'], id: 'test', version: '1.0.0', enabled: true, digest: pluginDigest } }) }]);
+    case 'Plugins/' + pluginId + '/ConfigurationPages':
+      assert.equal(url.search, dashboardQuery);
+      return json(200, [{ Name: 'Editor', DisplayName: 'Native editor', ContentType: 'text/html', ResourceOnly: false }]);
+    case 'Plugins/' + pluginId + '/ConfigurationPage':
+      assert.equal(url.search, dashboardQuery + '&name=Editor');
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end(
         '<form><label>Title<input disabled></label><button>Submit title</button></form><script>' +
         'const input = document.querySelector("input");' +
