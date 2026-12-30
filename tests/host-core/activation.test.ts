@@ -1,8 +1,126 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
+import { buildDiscoveredSourcePlugins, createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
 import type { SourcePluginConnectContext } from '../../packages/plugin-sdk/src/index.ts';
 import { workspaceGrant } from '../../apps/web/src/workspace-grant.ts';
+
+test('changing a package after discovery cannot transfer its identity, origins or asset grant', async () => {
+  const manifest = { id: 'alternate-source', name: 'Installed source', version: '1.0.0', slot: 'source',
+    entry: 'provider.mjs', networkOrigins: ['https://one.example'], sourceCapabilities: ['catalog', 'playback'],
+    requiredHostCapabilities: ['tvRemote'] };
+  const raw = { manifest, async loadModule() { return {}; } };
+  const sources = () => buildDiscoveredSourcePlugins([raw], { availableHostCapabilities: new Set(['tvRemote']) });
+  const [installed] = sources();
+  const runtime = createPluginRuntimeRegistry([raw]);
+  manifest.id = 'replacement';
+  manifest.version = '2.0.0';
+  manifest.requiredHostCapabilities.length = 0;
+  manifest.networkOrigins.push('https://two.example');
+  assert.equal(installed!.manifest.id, 'alternate-source');
+  assert.equal(installed!.manifest.version, '1.0.0');
+  assert.deepEqual(installed!.manifest.networkOrigins, ['https://one.example']);
+  const [entry] = runtime.listPlugins();
+  assert.equal(entry!.eligible, false);
+  assert.deepEqual(entry!.missingHostCapabilities, ['tvRemote']);
+  assert.ok(Object.isFrozen(entry!.manifest.networkOrigins));
+  assert.throws(() => Object.assign(entry!.manifest.networkOrigins!, { 0: 'https://other.example' }), TypeError);
+  await assert.rejects(runtime.setPluginEnabled('alternate-source', true), /unsupported/);
+  assert.equal(sources()[0]!.manifest.id, 'replacement');
+  const files = ['watch.js'];
+  const sites = createPluginRuntimeRegistry([{
+    manifest: { id: 'sites', name: 'Sites', version: '1.0.0', slot: 'workspace', entry: 'browser.mjs',
+      requiredHostCapabilities: ['webEngine'], assets: files },
+    async loadModule() { return {}; }, async readTextAsset(name) { return name; },
+  }], { availableHostCapabilities: new Set(['webEngine']) });
+  files.push('other.js');
+  assert.equal(await sites.readPluginTextAsset('sites', 'watch.js'), 'watch.js');
+  await assert.rejects(sites.readPluginTextAsset('sites', 'other.js'), /forbidden/);
+  await sites.disposeAll();
+});
+
+test('disable drains an accepted write, discards queued mutations and keeps new slots independent', { timeout: 5000 }, async () => {
+  const seen = new Map<string, SourcePluginConnectContext>();
+  const data = new Map<string, string>(), mutations: string[] = [];
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const registry = createPluginRuntimeRegistry([{
+    manifest: { id: 'messages', name: 'Messages', version: '1.0.0', slot: 'danmaku', entry: 'index.mjs' },
+    async loadModule() { return {
+      async fetchDanmakuComments(fp, context) { seen.set(fp.title, context); return []; },
+    }; },
+  }], { storageBackend: {
+    get(key) { return data.get(key) ?? null; },
+    async set(key, value) {
+      mutations.push(value);
+      if (value === 'old') { started.resolve(); await finish.promise; }
+      if (value === 'broken') throw Error('unavailable');
+      data.set(key, value);
+    },
+    delete(key) { mutations.push('deleted'); data.delete(key); },
+    keys(prefix) { return [...data.keys()].filter(key => key.startsWith(prefix)); },
+  } });
+  const open = async (label: string, slot = 'one') => {
+    await registry.fetchDanmaku('messages', { title: label }, {}, undefined, slot);
+    return seen.get(label)!.storage;
+  };
+  const original = await open('initial');
+  const writing = assert.rejects(original.set('value', 'old'), /forbidden/);
+  await started.promise;
+  const abandoned = assert.rejects(original.delete('value'), /forbidden/);
+  let disabled = false;
+  const retirement = registry.setPluginEnabled('messages', false).then(() => { disabled = true; });
+  await Promise.all([writing, abandoned]);
+  await registry.setPluginEnabled('messages', true);
+  const fresh = await open('new');
+  const reading = fresh.get('value');
+  const saving = fresh.set('value', 'new');
+  const separate = await open('separate', 'two');
+  await separate.set('value', 'independent');
+  assert.equal(await separate.get('value'), 'independent');
+  assert.deepEqual(mutations, ['old', 'independent']);
+  assert.equal(disabled, false);
+  finish.resolve();
+  await retirement;
+  assert.equal(await reading, 'old');
+  await saving;
+  assert.deepEqual(mutations, ['old', 'independent', 'new']);
+  assert.equal(await fresh.get('value'), 'new');
+  await assert.rejects(original.listKeys(), /forbidden/);
+  await assert.rejects(fresh.set('value', 'broken'), /unavailable/);
+  await fresh.delete('value');
+  assert.deepEqual(await fresh.listKeys(), []);
+  await registry.disposeAll();
+});
+
+test('request cancellation and grant revocation both reach the transport, including an open response', async () => {
+  const grant = new AbortController();
+  const signals: AbortSignal[] = [];
+  const registry = createPluginRuntimeRegistry([{
+    manifest: { id: 'channel', name: 'Channel', slot: 'danmaku', version: '1.0.0', entry: 'index.mjs',
+      networkOrigins: ['https://media.example'] },
+    async loadModule() { return { async fetchDanmakuComments(_fp, context) {
+      const request = new AbortController();
+      await context.fetch!(new Request('https://media.example/first', { signal: request.signal }));
+      await context.fetch!('https://media.example/second', { signal: new AbortController().signal });
+      await context.fetch!('https://media.example/third');
+      request.abort();
+      return [];
+    } }; },
+  }], {
+    playbackGrant: () => grant.signal,
+    fetchSource: () => async (_input, options) => {
+      assert.ok(options?.signal);
+      signals.push(options.signal);
+      return new Response('open');
+    },
+  });
+  await registry.setPluginEnabled('channel', true);
+  await registry.fetchDanmaku('channel', { title: 'one' });
+  assert.deepEqual(signals.map(signal => signal.aborted), [true, false, false]);
+  grant.abort();
+  assert.deepEqual(signals.map(signal => signal.aborted), [true, true, true]);
+  await assert.rejects(registry.fetchDanmaku('channel', { title: 'two' }), /forbidden/);
+  await registry.disposeAll();
+});
 
 test('a browser uses only enabled site players and a removed package cannot revive its old viewport', async () => {
   const reads: string[] = [];

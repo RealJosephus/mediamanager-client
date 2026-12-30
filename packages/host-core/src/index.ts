@@ -4,7 +4,7 @@ import {
   checkHostCapabilities, createMemoryBackend, createScopedStorage, validatePluginManifest,
   type CrossSourceWatchEvent, type DanmakuComment, type DanmakuFilterRule, type DanmakuFingerprint,
   type DanmakuMatch, type DanmakuPlugin, type HostCapability, type KeyValueBackend, type MediaDomain, type PluginManifest,
-  type PluginSlot, type ProviderIds, type SourceAccountKind, type SourceDomainCapability, type SourcePlugin,
+  type PluginSlot, type ProviderIds, type ScopedStorage, type SourceAccountKind, type SourceDomainCapability, type SourcePlugin,
   type SourceEpisodeOrder, type SourceMediaCard, type SourcePluginConnectContext, type SourcePluginFieldValues, type SpatialDepthDescriptor,
   type SpatialDepthPlugin, type StreamDeliveryMode, type VideoMaskDescriptor, type VideoMaskPlugin,
   type VideoShaderPassDescriptor, type VideoShaderPlugin, type WorkspacePlugin,
@@ -529,6 +529,17 @@ export interface DiscoverSourcePluginsOptions {
   availableHostCapabilities?: ReadonlySet<HostCapability>;
 }
 
+// Keep the checked identity, permissions and asset list together for the
+// lifetime of this installation. A reload must discover a new manifest.
+function manifestSnapshot(input: unknown) {
+  try {
+    const snapshot: unknown = JSON.parse(JSON.stringify(input), (_key, value: unknown) =>
+      value && typeof value === 'object' ? Object.freeze(value) : value);
+    const checked = validatePluginManifest(snapshot);
+    if (checked.valid) return checked.manifest;
+  } catch { /* An invalid package must not prevent discovery of the others. */ }
+}
+
 /**
  * Validate and wrap raw discovered plugin packages into lazy-loaded SourcePlugin descriptors.
  * Ordering is strictly capability-driven (defaultEnabled -> playback -> crossSourceSyncHub -> id)
@@ -542,9 +553,8 @@ export function buildDiscoveredSourcePlugins(
   const plugins: SourcePlugin[] = [];
   const seenIds = new Set<string>();
   for (const raw of rawEntries) {
-    const checked = validatePluginManifest(raw.manifest);
-    if (!checked.valid || checked.manifest.slot !== 'source' || !checked.manifest.entry || !raw.loadModule) continue;
-    const manifest = checked.manifest;
+    const manifest = manifestSnapshot(raw.manifest);
+    if (manifest?.slot !== 'source' || !manifest.entry || !raw.loadModule) continue;
     if (seenIds.has(manifest.id)) continue;
     if (options?.availableHostCapabilities && !checkHostCapabilities(manifest, options.availableHostCapabilities).eligible) {
       continue;
@@ -626,7 +636,7 @@ export function createPluginRuntimeRegistry(
   rawEntries: readonly RawDiscoveredPlugin[],
   options: PluginRuntimeRegistryOptions = {},
 ) {
-  const hostCaps = options.availableHostCapabilities ?? new Set<HostCapability>();
+  const hostCaps = new Set<HostCapability>(options.availableHostCapabilities);
   const backend = options.storageBackend ?? createMemoryBackend();
   let locale = options.locale ?? 'en-US';
   const deviceId = options.deviceId ?? 'host-runtime';
@@ -646,11 +656,14 @@ export function createPluginRuntimeRegistry(
   const activations = new Map<string, AbortController>();
   const opening = new Map<string, Promise<WorkspaceSession>>();
   const activeWorkspaces = new Map<string, WorkspaceSession>();
+  // Revocation rejects the caller immediately. A write already accepted by
+  // the backing store can still finish. Order new access behind that write,
+  // including when a new lifetime opens the same slot during shutdown.
+  const writes = new Map<string, Promise<void>>();
 
   for (const raw of rawEntries) {
-    const checked = validatePluginManifest(raw.manifest);
-    if (!checked.valid) continue;
-    const manifest = checked.manifest;
+    const manifest = manifestSnapshot(raw.manifest);
+    if (!manifest) continue;
     if (records.has(manifest.id)) continue;
     if ((manifest.slot === 'source' || manifest.slot === 'danmaku' || manifest.slot === 'workspace' || manifest.slot === 'spatial-depth') && !raw.loadModule) {
       continue;
@@ -685,6 +698,32 @@ export function createPluginRuntimeRegistry(
       if (signal.aborted) return Promise.reject<T>(Error('forbidden'));
       return during(signal, run());
     }
+    const scope = plugin.id + '::' + instanceSlotId;
+    async function ordered<T>(run: () => Promise<T>) {
+      const previous = writes.get(scope);
+      if (previous) await previous;
+      if (signal.aborted) throw Error('forbidden');
+      return run();
+    }
+    function write(run: () => Promise<void>) {
+      return granted(() => {
+        const operation = ordered(run);
+        const settled = operation.then(() => {}, () => {});
+        writes.set(scope, settled);
+        void settled.then(() => { if (writes.get(scope) === settled) writes.delete(scope); });
+        return operation;
+      });
+    }
+    const access = (storage: ScopedStorage): ScopedStorage => ({
+      get: key => granted(() => ordered(() => storage.get(key))),
+      listKeys: () => granted(() => ordered(() => storage.listKeys())),
+      set: (key, value) => write(() => storage.set(key, value)),
+      delete: key => write(() => storage.delete(key)),
+    });
+    const fetch: SourcePluginConnectContext['fetch'] = transport && ((input, init) => granted(() => {
+      const caller = init?.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
+      return transport(input, { ...init, signal: caller && caller !== signal ? AbortSignal.any([signal, caller]) : signal });
+    }));
     const grantsWebEngine = hostCaps.has('webEngine') && Boolean(plugin.requiredHostCapabilities?.includes('webEngine'));
     const engine = grantsWebEngine ? options.scopedWebEngine?.(plugin.id, instanceSlotId) : undefined;
     const storage = engine?.privateWindow ? createScopedStorage(createMemoryBackend(), plugin.id, instanceSlotId) : saved;
@@ -695,15 +734,10 @@ export function createPluginRuntimeRegistry(
       formatLocale: options.formatLocale,
       hourCycle: options.hourCycle,
       signal,
-      storage: {
-        get: key => granted(() => storage.get(key)),
-        set: (key, value) => granted(() => storage.set(key, value)),
-        listKeys: () => granted(() => storage.listKeys()),
-        delete: key => granted(() => storage.delete(key)),
-      },
-      fetch: transport && ((input, init) => granted(() => transport(input, init))),
+      storage: access(storage),
+      fetch,
       webEngine: engine && bindWebEngine(engine, signal, granted, {
-        storage: saved, fetch: transport, preferences: options.webPreferences ?? saved, locale, restricted: !!plugin.webMatches,
+        storage: access(saved), fetch, preferences: access(options.webPreferences ?? saved), locale, restricted: !!plugin.webMatches,
       }),
     };
   }
@@ -749,7 +783,7 @@ export function createPluginRuntimeRegistry(
         defaultEnabled: rec.defaultEnabled,
         enabled: rec.eligible && activations.has(rec.manifest.id),
         eligible: rec.eligible,
-        missingHostCapabilities: rec.missing,
+        missingHostCapabilities: [...rec.missing],
         manifest: rec.manifest,
       }));
   }
@@ -804,8 +838,9 @@ export function createPluginRuntimeRegistry(
           activeWorkspaces.delete(key);
           sessions.push(session);
         }
+        const draining = [...writes].filter(([key]) => key.startsWith(pluginId + '::')).map(([, write]) => write);
         lifetime?.abort();
-        await Promise.allSettled(sessions.map(session => session.dispose()));
+        await Promise.allSettled([...draining, ...sessions.map(async session => session.dispose())]);
       }
       return snapshot();
     },
@@ -948,9 +983,10 @@ export function createPluginRuntimeRegistry(
       activeWorkspaces.clear();
       opening.clear();
       const lifetimes = [...activations.values()];
+      const draining = [...writes.values()];
       activations.clear();
       for (const lifetime of lifetimes) lifetime.abort();
-      await Promise.allSettled(sessions.map(session => session.dispose()));
+      await Promise.allSettled([...draining, ...sessions.map(async session => session.dispose())]);
     },
   };
 }
