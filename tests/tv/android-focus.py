@@ -407,8 +407,12 @@ def cycle_foreground(*, resume_after=0):
 def receiver_text(value):
     select_button("Text to send", activate=False, scroll=True)
     wait_button("Send text", present=False)
-    # Wait for the TV IME to take focus before injecting hardware keys.
-    # Verify each burst in full, including its position in the draft.
+    # D-pad navigation can focus an Android TV EditText without opening
+    # its keyboard. Select it once unless the IME is already visible.
+    snapshot = hierarchy()
+    assert focused(snapshot) == "Text to send"
+    if snapshot.get("keyboard") != "true":
+        remote("DPAD_CENTER")
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         snapshot = hierarchy()
@@ -416,6 +420,7 @@ def receiver_text(value):
             break
     else:
         raise AssertionError("The remote text editor did not open its keyboard")
+    # Verify each burst in full, including its position in the draft.
     for offset in range(0, len(value), 64):
         adb("shell", "input", "text", value[offset:offset + 64].replace(" ", "%s"))
         wait_input("Text to send", value[:offset + 64], above_keyboard=True)
