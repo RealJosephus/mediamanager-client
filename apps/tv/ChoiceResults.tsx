@@ -7,11 +7,12 @@ import type { FocusButton } from './LocalizedModal';
 import { Text } from './LocalizedText';
 
 export function ChoiceResults<T extends { label: string; subtitle?: string }>({
-  label, choices, searchKeywords, panelHint, light, overlay, children,
+  label, choices, searchKeywords, panelHint, light, overlay, searchFocusable = true, children,
 }: {
   label: string;
   choices: readonly T[];
   searchKeywords?(option: T): string;
+  searchFocusable?: boolean;
   panelHint?: string;
   light?: boolean;
   overlay?: boolean;
@@ -26,7 +27,7 @@ export function ChoiceResults<T extends { label: string; subtitle?: string }>({
     {!!panelHint && <Text className={ink}>{panelHint}</Text>}
     {searchKeywords && <View className="flex-row items-center gap-2">
       <TextInput ref={input} accessibilityLabel={t('library:search') + ' · ' + label} placeholder={t('library:search')}
-        focusable autoCorrect={false} autoCapitalize="none" returnKeyType="search" value={query} onChangeText={change}
+        focusable={searchFocusable} autoCorrect={false} autoCapitalize="none" returnKeyType="search" value={query} onChangeText={change}
         submitBehavior="blurAndSubmit"
         onSubmitEditing={() => requestAnimationFrame(() => (first.current ?? clear.current)?.requestTVFocus?.())}
         className={light

@@ -144,6 +144,11 @@ const controls = {
     const summary = choices.filter(item => selected.includes(item.value)).map(item => item.label).join(', ');
     const restoring = useRef(false);
     const [dismissed, setDismissed] = useState(true);
+    // A tvOS modal has its own focus environment. Fabric's requestTVFocus
+    // looks for the app root, which is not an ancestor of the modal window.
+    // Offer exactly the saved choice until UIKit enters the list.
+    const [entering, setEntering] = useState(false);
+    const enteringChoice = entering && !!initial;
     useEffect(() => {
       // The directory can arrive after tvOS already focused Cancel. Move
       // once when the preferred action becomes available in the dialog.
@@ -173,7 +178,7 @@ const controls = {
       <Action ref={trigger} label={label + ' · ' + (summary || t('common:choose'))} light={light} preferred={ready && props.preferred}
         disabled={disabled || !initial} press={() => {
           restoring.current = false;
-          if (appleTV) setDismissed(false);
+          if (appleTV) { setDismissed(false); setEntering(true); }
           setDraft(selected);
         }} />
       <Modal transparent visible={!!draft && !disabled} onRequestClose={close} onDismiss={() => setDismissed(true)}
@@ -184,7 +189,7 @@ const controls = {
           <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
             style={{ maxHeight: '80%', width: '50%', backgroundColor: light ? '#fff' : '#141416', padding: 24, borderRadius: 16, gap: 12 }}>
             <Text accessibilityRole="header" className={light ? 'text-black text-2xl' : 'text-white text-2xl'}>{label}</Text>
-            <ChoiceResults choices={choices} label={label} light={light} panelHint={props.search?.panelHint}
+            <ChoiceResults choices={choices} label={label} light={light} panelHint={props.search?.panelHint} searchFocusable={!enteringChoice}
               searchKeywords={props.search ? row => props.search?.keywords.get(row.value) ?? ''
                 : searchable ? row => row.keywords ?? '' : undefined}>
               {(results, first, searching) => {
@@ -195,14 +200,16 @@ const controls = {
                     if (option === initial) selectedButton.current = node;
                   } : undefined}
                     option label={option.label} light={light} multiple={props.multiple}
+                    focusable={!enteringChoice || searching || option === initial}
+                    onFocus={enteringChoice && option === initial ? () => setEntering(false) : undefined}
                     preferred={!searching && option.value === initial?.value} checked={draft.includes(option.value)} disabled={option.disabled}
                     press={() => toggle(option.value)} />)}
                 </ScrollView>;
               }}
             </ChoiceResults>
             <View className="flex-row gap-4">
-              <Action label={t('common:cancel')} light={light} press={close} />
-              {props.multiple && <Action label={t('common:apply')} light={light} primary press={() => {
+              <Action label={t('common:cancel')} light={light} focusable={!enteringChoice} press={close} />
+              {props.multiple && <Action label={t('common:apply')} light={light} focusable={!enteringChoice} primary press={() => {
                 if (props.multiple) { close(); props.choose(draft.filter(value => choices.some(item => item.value === value))); }
               }} />}
             </View>
