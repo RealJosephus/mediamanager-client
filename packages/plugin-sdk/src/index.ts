@@ -1459,7 +1459,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   prepareNextTrack?: SourceSession['prepareTrack'];
   prepareTrack?(trackId: string, profiles: readonly SourceDirectAudioProfile[], options?: SourceTrackOptions): Promise<SourcePreparedStream>;
   lyrics?(trackId: string, mediaSourceId?: string): Promise<readonly SourceLyricLine[]>;
-  browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;
+  browseBooks?(search: string, offset: number, signal?: AbortSignal): Promise<SourceCatalogPage>;
   /** One open owns the manifest and its progress. Honor revocation before publishing local state. */
   bookManifest?(itemId: string, signal?: AbortSignal): Promise<SourceBookManifest>;
   /** Declare transformation metadata for both native and streamed original-file downloads. */

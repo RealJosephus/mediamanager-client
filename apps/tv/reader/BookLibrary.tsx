@@ -34,8 +34,8 @@ function Shelf({ hub, initialBook, slot, slots, insets, close, choose, editMetad
   const [busy, setBusy] = useState(!!initialBook), [failed, setFailed] = useState(false);
   const returning = useRef(''), generation = useRef(0);
   const { slotId } = slot;
-  const load = useCallback(({ search }: ReturnType<typeof shelfRoot>, offset: number) =>
-    hub.browseSlotBooks(slotId, search, offset), [hub, slotId]);
+  const load = useCallback(({ search }: ReturnType<typeof shelfRoot>, offset: number, signal: AbortSignal) =>
+    hub.browseSlotBooks(slotId, search, offset, signal), [hub, slotId]);
   const editing = !!editor;
   const { browse, page } = useLibraryPath(slotId, shelfRoot, load, !initialBook, undefined, editing);
 

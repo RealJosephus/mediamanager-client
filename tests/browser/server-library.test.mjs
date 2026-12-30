@@ -5409,6 +5409,14 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
     if (editor?.shelf && path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Book') {
       const offset = Number(url.searchParams.get('StartIndex'));
       editor.shelf.push([url.searchParams.get('SearchTerm'), offset]);
+      if (editor.pendingShelf && url.searchParams.get('SearchTerm') === 'Unfinished') {
+        const { started, closed } = editor.pendingShelf;
+        res.once('close', () => closed.resolve(res.writableFinished));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('{"Items":[');
+        started.resolve();
+        return;
+      }
       if (!url.searchParams.get('SearchTerm')) return json({ Items: [{ Id: person.Id, Name: 'Atlas', Type: 'Book' }], TotalRecordCount: 1 });
       const first = [{ Id: series, Name: 'Harbor Guide', Type: 'Book' }];
       if (version > 1) first.push({ Id: episode, Name: 'Harbor Maps', Type: 'Book' });
@@ -5677,6 +5685,31 @@ async function checkAdminWidth(panel) {
   });
   assert.deepEqual(overflow, []);
 }
+
+test('clearing a pending book search cancels its body and replaces the previous filtered shelf', { timeout: 60000 }, async t => {
+  const pendingShelf = { started: Promise.withResolvers(), closed: Promise.withResolvers() };
+  const editor = { allowed: true, attempts: [], shelf: [], pendingShelf };
+  const { page, button } = await openSearchCatalog(t, { editor });
+  await page.setViewportSize({ width: 900, height: 700 });
+  await button('Library').click();
+  await button('Books').click();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await button('Atlas').waitFor();
+  const search = page.getByLabel('Search books', { exact: true });
+  await search.fill('Harbor');
+  await search.press('Enter');
+  await button('Harbor Guide').waitFor();
+  await search.fill('Unfinished');
+  await search.press('Enter');
+  await pendingShelf.started.promise;
+  await page.locator('form').filter({ has: search }).locator('.search-clear').click();
+  assert.equal(await Promise.race([pendingShelf.closed.promise, new Promise((_, reject) =>
+    AbortSignal.timeout(10000).addEventListener('abort', () => reject(Error('Book search did not disconnect'))))]), false);
+  await button('Atlas').waitFor();
+  assert.equal(await button('Harbor Guide').count(), 0);
+  assert.ok(await search.evaluate(node => node.matches(':focus') && !node.value));
+  assert.deepEqual(editor.shelf.slice(-3), [['Harbor', 0], ['Unfinished', 0], [null, 0]]);
+});
 
 test('editing a book from a paged shelf keeps the search and leaves reading state out of the update', { timeout: 90000 }, async t => {
   const editor = { allowed: true, attempts: [], shelf: [] };
@@ -7663,11 +7696,11 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.equal(await search.evaluate(node => node === document.activeElement), true);
   const searchResults = page.locator('.discovery-view:visible');
   const empty = searchResults.locator('.mm-empty-state');
-  const within = promise => Promise.race([promise, new Promise((_, reject) =>
-    AbortSignal.timeout(10000).addEventListener('abort', () => reject(Error('Discovery cancellation timeout'))))]);
+  const within = (phase, promise) => Promise.race([promise, new Promise((_, reject) =>
+    AbortSignal.timeout(10000).addEventListener('abort', () => reject(Error('Discovery cancellation timeout during ' + phase))))]);
   await search.fill('unfinished');
   await search.press('Enter');
-  await within(Promise.all(interrupted.map(item => item.started.promise)));
+  await within('home search', Promise.all(interrupted.map(item => item.started.promise)));
   const pendingShows = Promise.withResolvers();
   await page.route('**/search/tv?**', async route => {
     await pendingShows.promise;
@@ -7676,7 +7709,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.setViewportSize({ width: 568, height: 260 });
   await search.fill('nowhere');
   await search.press('Enter');
-  assert.deepEqual(await within(Promise.all(interrupted.map(item => item.stopped.promise))), [false, false]);
+  assert.deepEqual(await within('home search replacement', Promise.all(interrupted.map(item => item.stopped.promise))), [false, false]);
   await searchResults.locator('[data-discovery=series][aria-busy=true]').waitFor();
   await searchResults.locator('[data-discovery=movie]').waitFor({ state: 'detached' });
   assert.equal(await empty.count(), 0);
@@ -7724,10 +7757,10 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.match(await sheet.locator('.detail-facts').innerText(), /2 seasons/);
   assert.match(await sheet.locator('.detail-facts').innerText(), /12 episodes/);
   await sheet.getByRole('button', { name: /Season 1/ }).click();
-  await within(slowSeason.started.promise);
+  await within('season selection', slowSeason.started.promise);
   await page.keyboard.press('Escape');
   await sheet.locator('.season-grid').waitFor();
-  assert.equal(await within(slowSeason.stopped.promise), false);
+  assert.equal(await within('season dismissal', slowSeason.stopped.promise), false);
   await sheet.getByRole('button', { name: /Season 1/ }).click();
   await sheet.getByText(/Arrival 1/).waitFor();
   assert.equal(await sheet.locator('button.episode-link').count(), 0);
@@ -7779,10 +7812,10 @@ test('a standalone discovery source has a searchable home, real details and seas
   pendingMovieSearch = pendingSearch;
   await search.fill('coast');
   await search.press('Enter');
-  await within(pendingSearch.started.promise);
+  await within('movie search', pendingSearch.started.promise);
   await search.press('Escape');
   await page.locator('.discovery-view .catalog-grid .card-link').filter({ hasText: 'Recent but second' }).waitFor();
-  assert.equal(await within(pendingSearch.stopped.promise), false);
+  assert.equal(await within('movie search dismissal', pendingSearch.stopped.promise), false);
   assert.ok(await search.evaluate(node => node.matches(':focus') && !node.value));
   await page.keyboard.press('Escape');
   await card(series.name).waitFor();

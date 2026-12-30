@@ -253,6 +253,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     catalog.opening(button);
   }
   const listing = useRef<AbortController>(undefined);
+  const cancelListing = () => listing.current?.abort();
   const detailRead = useRef<{ controller: AbortController; stopping: boolean; trigger: Element | null }>(undefined);
   const interruptedTrigger = useRef<HTMLElement>(undefined);
   function cancelDetailRead() {
@@ -607,7 +608,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         if (active) setMergedPage(result);
       } else if (section === 'books') {
         if (!scopedSlotId) return;
-        const result = await refreshVisiblePages(offset => worker.call('browseBooks', bookSearch, offset, scopedSlotId), rowId, visiblePages, cancelled);
+        const result = await refreshVisiblePages(offset => worker.call('browseBooks', bookSearch, offset, scopedSlotId, signal), rowId, visiblePages, cancelled);
         if (active) setBookPage({ ...result, slotId: scopedSlotId });
       } else if (section === 'nextUp') {
         const result = await refreshVisiblePages(offset => worker.call('nextUp', offset, scopedSlotId, signal), rowId, visiblePages, cancelled);
@@ -891,8 +892,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
 
   function browseBooks(query: string, offset = 0, slot?: string) {
-    browse(offset, active => slot === undefined ? active.call('browseBooks', query, offset)
-      : active.call('browseSlotBooks', slot, query, offset), result => {
+    browse(offset, (active, signal) => active.call('browseBooks', query, offset, slot, signal), result => {
       setSection('books');
       setBookSearch(query);
       setBookPage(current => browseResult(current, result, offset));
@@ -1652,10 +1652,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       <LibraryHeading catalog="browse" title={t(headingKey)} heading={listHeading} action={{ run: returnHome }} />
       {discovery && (discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
       {!discovery && section !== 'books' && <CatalogTabs selected={section} label={t('home:library')}>{videoSections}</CatalogTabs>}
-      {section === 'movies' && <BrowseSearch label={t('library:searchMovies')} busy={busy} failed={!!error}
+      {section === 'movies' && <BrowseSearch label={t('library:searchMovies')} busy={busy} failed={!!error} cancelPending={cancelListing}
         empty={noVideoResults ? t('library:empty') : undefined}
         draft={draft} change={setDraft} query={search} search={text => browseMovies(text, 0, false)} />}
-      {section === 'shows' && <BrowseSearch label={t('library:searchShows')} busy={busy} failed={!!error}
+      {section === 'shows' && <BrowseSearch label={t('library:searchShows')} busy={busy} failed={!!error} cancelPending={cancelListing}
         empty={noVideoResults ? t('library:noShows') : undefined}
         draft={seriesDraft} change={setSeriesDraft} query={seriesSearch} search={text => browseShows(text, 0)} />}
       {discovery && (section === 'movies' && !search || section === 'shows' && !seriesSearch) &&
@@ -1668,7 +1668,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         {readerSlots.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} value={bookPage.slotId} disabled={busy}
           choices={accountChoices(readerSlots, locales.formatLocale)}
           onChange={slotId => browseBooks(bookSearch, 0, slotId)} />}
-        <BrowseSearch label={t('library:searchBooks')} busy={busy} failed={!!error} draft={bookDraft} change={setBookDraft}
+        <BrowseSearch label={t('library:searchBooks')} busy={busy} failed={!!error} draft={bookDraft} change={setBookDraft} cancelPending={cancelListing}
           empty={!bookPage.entries.length ? t('library:noBooks') : undefined}
           query={bookSearch} search={text => browseBooks(text, 0, bookPage.slotId)} />
       </>}

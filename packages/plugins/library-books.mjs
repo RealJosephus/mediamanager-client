@@ -86,15 +86,16 @@ export function libraryBooks(options) {
   }
 
   return {
-    async browseBooks(search, offset) {
-      authorize();
+    async browseBooks(search, offset, signal) {
+      authorize(signal);
       if (!Number.isSafeInteger(offset) || offset < 0) throw Error('response');
       const query = new URLSearchParams({ IncludeItemTypes: 'Book', Recursive: 'true', Fields: 'Overview',
         EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
         EnableTotalRecordCount: 'true', SortBy: 'SortName', StartIndex: String(offset), Limit: String(options.pageSize) });
       if (search.trim()) query.set('SearchTerm', search.trim());
-      const page = await (await request(items + '?' + query)).json();
-      authorize();
+      const page = await (await request(items + '?' + query,
+        { signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })).json();
+      authorize(signal);
       if (!Array.isArray(page?.Items) || !Number.isSafeInteger(page.TotalRecordCount) || page.TotalRecordCount < 0) throw Error('response');
       const entries = [];
       for (const item of page.Items) if (item?.Type === 'Book') entries.push({ ...card(item), ...options.editEntry(item) });

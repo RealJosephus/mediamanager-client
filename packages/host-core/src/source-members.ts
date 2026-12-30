@@ -63,7 +63,7 @@ export const signalArguments: Readonly<Record<string, number | undefined>> = {
   browseMovies: 5, browseSeries: 4, browseTrending: 3, catalogDetails: 3, matchCatalog: 3,
   seriesSeasons: 1, seasonEpisodes: 3, missingEpisodes: 2, nextUp: 1, details: 3, videoExtras: 4,
   listDirectory: 1, selectVfsVideo: 1, sampleTransfer: 1,
-  bookManifest: 1, readDanmakuSidecar: 1, reportBookProgress: 2, editPlaylist: 2, editCollection: 2,
+  browseBooks: 2, bookManifest: 1, readDanmakuSidecar: 1, reportBookProgress: 2, editPlaylist: 2, editCollection: 2,
   playlistSettings: 2, savePlaylistSettings: 2,
   reviewPlaylistAddition: 2, reviewListDeletion: 2, deleteMediaList: 2,
   editHome: 2, updatePresentation: 2, refreshItem: 3, approveDeviceSignIn: 1, searchCatalog: 2, clearSearchHistory: 2,

@@ -14,6 +14,7 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
   const user = (name: string) => name[0]!.repeat(32);
   let offline = false, rejected = 0, format = 'cbz';
   const calls: string[] = [], saves: unknown[] = [];
+  const shelfStarted = Promise.withResolvers<void>(), shelfClosed = Promise.withResolvers<boolean>();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://localhost'), parts = [];
     for await (const part of req) parts.push(part);
@@ -28,6 +29,13 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
     calls.push(account + url.pathname);
     const base = '/Users/' + user(account) + '/Items';
     if (url.pathname === base && url.searchParams.get('IncludeItemTypes') === 'Book') {
+      if (account === 'alice' && url.searchParams.get('SearchTerm') === 'pending') {
+        res.once('close', () => shelfClosed.resolve(res.writableFinished));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('{"Items":[');
+        shelfStarted.resolve();
+        return;
+      }
       return json(200, { Items: [{ Type: 'Book', Name: account + ' book', Id: local }], TotalRecordCount: 1 });
     }
     if (url.pathname.startsWith(base + '/')) {
@@ -62,6 +70,16 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
   assert.equal(calls.length, before);
   const first = await hub.bookManifest(epub, a.slotId);
   assert.equal(new URL(first.url).searchParams.get('ApiKey'), 'alice');
+  const owner = new AbortController();
+  const shelf = hub.browseSlotBooks(a.slotId, 'pending', 0, owner.signal);
+  const deadline = new Promise<never>((_, reject) =>
+    AbortSignal.timeout(10000).addEventListener('abort', () => reject(Error('Book shelf cancellation timed out'))));
+  await Promise.race([shelfStarted.promise, deadline]);
+  assert.equal((await hub.browseBooks('', 0, b.slotId)).entries[0]?.title, 'bob book');
+  owner.abort(new Error('left shelf'));
+  await assert.rejects(shelf, /left shelf/);
+  assert.equal(await Promise.race([shelfClosed.promise, deadline]), false);
+  assert.equal(first.signal.aborted, false);
   await hub.reportBookProgress(epub, { fraction: 0.375 }, a.slotId, first.readingId);
   const other = await hub.bookManifest(comic, b.slotId);
   await hub.reportBookProgress(comic, { page: 2, finished: true }, b.slotId, other.readingId);

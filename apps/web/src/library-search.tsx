@@ -90,10 +90,10 @@ export function EmptySearch({ title, field, change, reset, busy }: {
   </EmptyState>;
 }
 
-export function BrowseSearch({ label, draft, change, query, search, busy = false, loading = busy, failed, field, results, shortcut, empty }: {
+export function BrowseSearch({ label, draft, change, query, search, busy = false, loading = busy, failed, field, results, shortcut, empty, cancelPending }: {
   label?: string; draft: string; change(value: string): void; query: string; search(text: string): void;
   busy?: boolean; loading?: boolean; failed?: boolean; empty?: string;
-  field?: RefObject<HTMLInputElement | null>; results?: RefObject<HTMLElement | null>; shortcut?: boolean;
+  field?: RefObject<HTMLInputElement | null>; results?: RefObject<HTMLElement | null>; shortcut?: boolean; cancelPending?(): void;
 }) {
   const local = useRef<HTMLInputElement>(null);
   const input = field ?? local;
@@ -111,7 +111,7 @@ export function BrowseSearch({ label, draft, change, query, search, busy = false
       if (!current) search(text);
     }}>
       <LibrarySearchFields ref={input} shortcut={shortcut} label={label} submitDisabled={busy} value={draft} onChange={change}
-        resetResults={reset} />
+        resetResults={reset} cancelPending={cancelPending} />
     </form>
     {empty && query && !loading && !failed &&
       <EmptySearch title={empty} field={input} change={change} reset={reset} busy={busy} />}
@@ -119,10 +119,10 @@ export function BrowseSearch({ label, draft, change, query, search, busy = false
 }
 
 /** Submit-only lists may still be fetching the previous query when the user clears it. */
-export function LibrarySearchFields({ label, shortcut, submitDisabled, ref, value, onChange, resetResults, ...input }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & {
+export function LibrarySearchFields({ label, shortcut, submitDisabled, ref, value, onChange, resetResults, cancelPending, ...input }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & {
   shortcut?: boolean;
   label?: string; submitDisabled?: boolean; value: string; onChange(value: string): void;
-  resetResults?(): void;
+  resetResults?(): void; cancelPending?(): void;
 }) {
   const t = useMessages(), search = t('library:search');
   const field = useRef<HTMLInputElement>(null);
@@ -150,7 +150,10 @@ export function LibrarySearchFields({ label, shortcut, submitDisabled, ref, valu
   }, [value, submitDisabled, resetResults]);
   function reset() {
     pendingReset.current = !!resetResults && !!submitDisabled;
-    if (!submitDisabled) resetResults?.();
+    // Cancel the read now. Apply the reset on the first enabled render so
+    // the previous committed query can still be replaced by an unfiltered page.
+    if (submitDisabled) cancelPending?.();
+    else resetResults?.();
   }
   function clear() {
     clearQuery(field.current, onChange, reset);

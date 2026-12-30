@@ -10,7 +10,7 @@ type Visit<Route, Item> = {
 // Cache only the open path. The parent owns both the loaded rows and the position
 // of the item that opened its child, so back never depends on a fresh request.
 export function useLibraryPath<Route extends { search: string }, Item extends { id: string; kind?: string }>(
-  slotId: string, initial: () => Route, load: (route: Route, offset: number) => Promise<Page<Item>>,
+  slotId: string, initial: () => Route, load: (route: Route, offset: number, signal: AbortSignal) => Promise<Page<Item>>,
   expanded = true, local?: (route: Route) => boolean, editing = false,
 ) {
   type Level = Visit<Route, Item>;
@@ -27,10 +27,11 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
   const failed = !!active?.failed;
   // Include the render before the fetch effect starts. Never announce an empty library then.
   const loading = remote && (active?.pending ?? !loaded);
-  const epoch = useRef(0);
+  const pending = useRef<AbortController>(undefined);
 
   const fetchPage = useCallback(async (offset: number, retrying = false, refresh = 0) => {
-    const id = ++epoch.current;
+    pending.current?.abort();
+    const owner = pending.current = new AbortController();
     setRequest({ route, offset, failed: retrying, pending: true, refresh });
     let updatedEntries: readonly Item[] = [];
     const key = (item: Item) => (item.kind ?? '') + ':' + item.id;
@@ -38,8 +39,8 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
       // A server page can consist entirely of filtered companions. Bound automatic
       // reads and leave the next cursor available to the explicit load button.
       for (let attempt = 1; ; attempt++) {
-        const received = await load(route, offset);
-        if (id !== epoch.current) return;
+        const received = await load(route, offset, owner.signal);
+        if (owner.signal.aborted) return;
         checkNextPage(received.next, offset);
         // After an edit, walk the new cursors up to the number of pages already
         // requested. Publish the entire replacement at once, including deletions.
@@ -59,7 +60,9 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
         setRequest(undefined);
         return;
       }
-    } catch { if (id === epoch.current) setRequest({ route, offset: refresh ? 0 : offset, failed: true, pending: false, refresh }); }
+    } catch {
+      if (!owner.signal.aborted) setRequest({ route, offset: refresh ? 0 : offset, failed: true, pending: false, refresh });
+    } finally { if (pending.current === owner) pending.current = undefined; }
   }, [load, route, slotId, root]);
 
   // Recursive queries on parent pages can contain the same item. Revalidate each
@@ -74,11 +77,11 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
     if (remote && !loaded) void fetchPage(0);
     else if (remote && refresh && visit.reads) void fetchPage(0, false, visit.reads);
     else setRequest(undefined);
-    return () => { ++epoch.current; };
+    return () => { pending.current?.abort(); };
   }, [remote, loaded, fetchPage, expanded, editing]);
 
   function navigate(next: Level[], source = slotId) {
-    ++epoch.current;
+    pending.current?.abort();
     setRequest(undefined);
     setEdit(undefined);
     setNavigation({ slotId: source, trail: next });

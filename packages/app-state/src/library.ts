@@ -1095,7 +1095,7 @@ export function createLibraryHub(
     return withPersonalAccess(slotId, 'downloads', read, discard);
   }
 
-  function readVideoPage<T>(slotId: string, purpose: 'online' | 'catalog', owner: AbortSignal | undefined,
+  function readLibraryPage<T>(slotId: string, purpose: 'online' | 'catalog', owner: AbortSignal | undefined,
     read: (signal: AbortSignal) => Promise<T>) {
     const { signal, run } = catalogRead([slotId], owner, 'forbidden');
     return run(() => withPersonalAccess(slotId, purpose, async () => {
@@ -1391,10 +1391,10 @@ export function createLibraryHub(
     return runtime.session;
   }
 
-  async function browseSlotBooks(slotId: string, search: string, offset: number) {
+  async function browseSlotBooks(slotId: string, search: string, offset: number, owner?: AbortSignal) {
     const session = readerSession(slotId);
     if (!session.browseBooks) throw new Error('unsupported');
-    const page = await withPersonalAccess(slotId, 'online', () => session.browseBooks!(search, offset));
+    const page = await readLibraryPage(slotId, 'online', owner, signal => session.browseBooks!(search, offset, signal));
     return { ...page, slotId };
   }
 
@@ -3063,13 +3063,13 @@ export function createLibraryHub(
     },
 
     browseSlotBooks,
-    async browseBooks(search: string, offset: number, slotId?: string): Promise<LibraryPage & { slotId: string }> {
-      if (slotId !== undefined) return browseSlotBooks(slotId, search, offset);
+    async browseBooks(search: string, offset: number, slotId?: string, owner?: AbortSignal): Promise<LibraryPage & { slotId: string }> {
+      if (slotId !== undefined) return browseSlotBooks(slotId, search, offset, owner);
       const readers = orderedSlots().filter(slot => isPersonalMediaSlot(slot) && slot.capabilities.includes('reader')
         && runtimes.get(slot.slotId)?.session.browseBooks);
       const reader = readers.find(slot => slot.slotId === activeSlotId) ?? readers[0];
       if (!reader) throw new Error('unsupported');
-      return browseSlotBooks(reader.slotId, search, offset);
+      return browseSlotBooks(reader.slotId, search, offset, owner);
     },
 
     async bookManifest(itemId: string, slotId: string): Promise<LibraryBook> {
@@ -3409,7 +3409,7 @@ export function createLibraryHub(
       if (!runtime.session.seriesSeasons) throw new Error('unsupported');
       checkSelection(runtime, 'series', seriesId, selection);
       const cachedAt = Date.now();
-      const show = await readVideoPage(runtime.slot.slotId, 'online', owner, signal => runtime.session.seriesSeasons!(seriesId, signal));
+      const show = await readLibraryPage(runtime.slot.slotId, 'online', owner, signal => runtime.session.seriesSeasons!(seriesId, signal));
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
       if (selection) await confirmVideo(runtime, selection, show, cachedAt);
       return { ...show, slotId: runtime.slot.slotId, ...!runtime.session.setPlayed && { canSetPlayed: false } };
@@ -3419,7 +3419,7 @@ export function createLibraryHub(
       owner?: AbortSignal) {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.missingEpisodes) throw Error('unsupported');
-      const page = await readVideoPage(slotId, 'online', owner, signal => runtime.session.missingEpisodes!(seriesId, query, signal));
+      const page = await readLibraryPage(slotId, 'online', owner, signal => runtime.session.missingEpisodes!(seriesId, query, signal));
       if (requirePlayable(slotId) !== runtime) throw Error('configuration-changed');
       if (!page || !Array.isArray(page.entries) || page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= query.offset))
         throw Error('response');
@@ -3429,7 +3429,7 @@ export function createLibraryHub(
     async seasonEpisodes(seriesId: string, seasonId?: string, slotId?: string, owner?: AbortSignal): Promise<readonly LibraryEpisode[]> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.seasonEpisodes) throw new Error('unsupported');
-      const entries = await readVideoPage(runtime.slot.slotId, 'online', owner,
+      const entries = await readLibraryPage(runtime.slot.slotId, 'online', owner,
         signal => runtime.session.seasonEpisodes!(seriesId, seasonId, undefined, signal));
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
       return entries;
@@ -3439,7 +3439,7 @@ export function createLibraryHub(
       const runtime = requirePlayable(slotId);
       if (!isPersonalMediaSlot(runtime.slot)) throw new Error('forbidden');
       if (!runtime.session.nextUp) throw new Error('unsupported');
-      const page = await readVideoPage(runtime.slot.slotId, 'online', owner, signal => runtime.session.nextUp!(offset, signal));
+      const page = await readLibraryPage(runtime.slot.slotId, 'online', owner, signal => runtime.session.nextUp!(offset, signal));
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
       return page;
     },
@@ -3452,7 +3452,7 @@ export function createLibraryHub(
       const runtime = discovery ? runtimes.get(slotId) : requirePlayable(slotId);
       if (!runtime || (discovery && (!runtime.slot.enabled || runtime.slot.isApiKeyAdmin))) throw new Error('forbidden');
       if (!runtime.session.videoExtras) throw new Error('unsupported');
-      const result = await readVideoPage(slotId, 'catalog', owner, signal => runtime.session.videoExtras!(id, kind, offset, filter, signal));
+      const result = await readLibraryPage(slotId, 'catalog', owner, signal => runtime.session.videoExtras!(id, kind, offset, filter, signal));
       if (runtimes.get(runtime.slot.slotId) !== runtime || (discovery && !runtime.slot.enabled)) throw new Error('configuration-changed');
       return result;
     },
@@ -3477,7 +3477,7 @@ export function createLibraryHub(
       if (!runtime.session.details) throw new Error('unsupported');
       checkSelection(runtime, 'movie', id, selection);
       const cachedAt = Date.now();
-      const movie = await readVideoPage(runtime.slot.slotId, 'online', owner, async signal => {
+      const movie = await readLibraryPage(runtime.slot.slotId, 'online', owner, async signal => {
         const detail = await runtime.session.details!(id, selectedVersionId, revealSpoilers, signal);
         signal.throwIfAborted();
         if (selection && (detail.type !== 'movie' || detail.id !== id)) throw new Error('response');
@@ -3970,7 +3970,7 @@ export function createLibraryHub(
       const runtime = runtimes.get(slotId);
       if (!runtime || runtime.slot.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
       if (!runtime.session.seasonEpisodes) throw new Error('unsupported');
-      const episodes = await readVideoPage(slotId, 'catalog', owner,
+      const episodes = await readLibraryPage(slotId, 'catalog', owner,
         signal => runtime.session.seasonEpisodes!(seriesId, seasonId, metadataLocale, signal));
       if (runtimes.get(slotId) !== runtime || !runtime.slot.enabled) throw new Error('configuration-changed');
       return episodes;

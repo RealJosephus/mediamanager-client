@@ -16,6 +16,7 @@ function fixture(kind: keyof typeof plugins) {
   const base = new URL(address + (embyServer ? '/emby/' : '/'));
   const id = embyServer ? '41' : 'c'.repeat(32);
   const backend = createMemoryBackend();
+  const pending = Promise.withResolvers<AbortSignal>();
   const requests: { method: string; path: string; query: URLSearchParams; body?: Record<string, unknown> }[] = [];
   const item: Record<string, unknown> = {
     Id: id, Type: 'Book', Name: 'Waterlines', Overview: 'Two shores.', Path: '/library/Waterlines.PDF',
@@ -40,6 +41,17 @@ function fixture(kind: keyof typeof plugins) {
         const headers = new Headers(init?.headers);
         assert.ok(headers.get(embyServer ? 'X-Emby-Authorization' : 'Authorization')?.includes('Token="' + account + '"'));
         const items = 'Users/' + user + '/Items';
+        if (path === items && url.searchParams.get('SearchTerm') === 'pending') {
+          const signal = init?.signal;
+          assert.ok(signal);
+          pending.resolve(signal);
+          return new Response(new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"Items":['));
+              signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+            },
+          }));
+        }
         if (path === items) return Response.json({ Items: [{ ...item, UserData: states[account] },
           { Id: 'unrelated', Type: 'AudioBook', Name: 'Spoken edition' }], TotalRecordCount: 63 });
         if (path === items + '/' + id) return Response.json({ ...item, UserData: states[account] });
@@ -53,10 +65,25 @@ function fixture(kind: keyof typeof plugins) {
     };
     return { context, session: plugin.connectSource({ address, username: account, password: '' }, context) };
   }
-  return { plugin, id, item, states, requests, connect, base };
+  return { plugin, id, item, states, requests, connect, base, pending };
 }
 
 for (const kind of ['jellyfin', 'emby', 'mediamanager'] as const) {
+  test(kind + ' stops a partial shelf response without closing the book session', { timeout: 10000 }, async () => {
+    const { connect, requests, pending, id } = fixture(kind);
+    const reader = await connect('Alice').session;
+    assert.equal(reader.accountKind, 'user');
+    await assert.rejects(reader.browseBooks('private search', 0, AbortSignal.abort()), /forbidden/);
+    assert.deepEqual(requests.map(call => call.path), ['Users/AuthenticateByName']);
+    const owner = new AbortController();
+    const page = reader.browseBooks('pending', 0, owner.signal);
+    const signal = await pending.promise;
+    owner.abort(new Error('left shelf'));
+    assert.equal(signal.aborted, true);
+    await assert.rejects(page, /left shelf|request|forbidden/);
+    assert.equal((await reader.bookManifest(id)).id, id);
+  });
+
   test(kind + ' browses only the requested page and opens a verified book on the authenticated server', async () => {
     const { id, item, requests, connect, base } = fixture(kind);
     const manifest = JSON.parse(await readFile(new URL('../../packages/plugins/source-' + kind + '/manifest.json', import.meta.url), 'utf8'));

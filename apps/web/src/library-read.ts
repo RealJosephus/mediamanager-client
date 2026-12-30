@@ -9,6 +9,7 @@ type SignalIndex<Args extends unknown[]> = {
 // Both sides of the worker boundary replace the final signal with a request ID.
 export const readSignalAt: Readonly<Record<string, number | undefined>> = {
   searchCatalog: 3, receiverPreview: 2, browse: 4, browseSeries: 3, browseMerged: 3,
+  browseBooks: 3, browseSlotBooks: 3,
   resolveMergedEntry: 1, resolvePlayableSources: 1,
   details: 5, seriesSeasons: 3, seasonEpisodes: 3, discoveryEpisodes: 3, missingEpisodes: 3, nextUp: 2, videoExtras: 5,
 } satisfies { [K in keyof Hub]?: SignalIndex<Parameters<Hub[K]>> };
