@@ -2385,8 +2385,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.deepEqual(await manager.matchCatalog('series', { imdb: 'tt0000510' }, 0), { entries: [], next: null, total: 0 });
         assert.deepEqual(await manager.matchCatalog('movie', { imdb: 'tt0000510' }, 1), { entries: [], next: null, total: 1 });
       });
-      await child.test('discovery reopens a film across three accounts and follows playback revocation', () =>
-        verifyCatalogLookup({ provision, address, movie: mkv.id, title: 'Evening concert', imdb: 'tt0000510' }));
+      await child.test('discovery reopens a film across three accounts and follows playback revocation', scenario =>
+        verifyCatalogLookup(scenario, { provision, address, movie: mkv.id, title: 'Evening concert', imdb: 'tt0000510',
+          resumeMovie: movie.id, file: filename }));
       await child.test('offline progress reaches only the selected account on another server', async scenario => {
         const { freshInstance } = await load('tests/helpers/fresh-instance.ts');
         await verifyOfflineHistory(scenario, { freshInstance, provision, address, movie: mkv.id, file: mkvFile });

@@ -11,17 +11,18 @@ import managerManifest from '../../packages/plugins/source-mediamanager/manifest
 import jellyfinManifest from '../../packages/plugins/source-jellyfin/manifest.json' with { type: 'json' };
 import embyManifest from '../../packages/plugins/source-emby/manifest.json' with { type: 'json' };
 
-export async function verifyCatalogLookup({ provision, address, movie, title, imdb }) {
+export async function verifyCatalogLookup(t, { provision, address, movie, title, imdb, resumeMovie, file }) {
   const plugins = [[managerManifest, manager], [jellyfinManifest, jellyfin], [embyManifest, emby]]
     .map(([manifest, module]) => ({ manifest, connect: module.connectSource, restore: module.restoreSource }));
   const db = new DatabaseSync(':memory:');
   db.exec(await readFile(new URL('../../packages/sqlite-engine/schema/schema.sql', import.meta.url), 'utf8'));
   const requests = [];
+  const mediaStore = new ClientMediaStore({
+    run(sql, params = []) { db.prepare(sql).run(...params); },
+    query: (sql, params = []) => db.prepare(sql).all(...params),
+  });
   const open = () => createLibraryHub(plugins, '1', {
-    mediaStore: new ClientMediaStore({
-      run(sql, params = []) { db.prepare(sql).run(...params); },
-      query: (sql, params = []) => db.prepare(sql).all(...params),
-    }),
+    mediaStore,
     fetchSource: (_, plugin) => async (input, init) => {
       const { pathname, searchParams } = new URL(input);
       if (pathname.endsWith('/Items/ByProviderIds') || searchParams.has('SearchTerm')) {
@@ -61,6 +62,37 @@ export async function verifyCatalogLookup({ provision, address, movie, title, im
     const order = async () => (await lookup()).map(row => row.slotId);
     assert.deepEqual(await order(), [second.slotId, first.slotId, third.slotId]);
     assert.deepEqual(requests, [], 'reopening uses only the saved identities for these accounts');
+    const prefix = (await readFile(file)).subarray(0, 64);
+    for (const [index, source] of [manager, jellyfin, emby].entries()) {
+      const { slotId, pluginId } = slots[index];
+      await t.test(pluginId + ' keeps both resume positions without indexing an episode as a movie', async () => {
+        const resume = async () => (await hub.browse('', 0, true, slotId)).entries;
+        assert.deepEqual(await resume(), []);
+        const series = (await hub.browseSeries('', 0, slotId)).entries.find(row => row.title === 'Winter crossings');
+        assert.ok(series);
+        const season = (await hub.seriesSeasons(series.id, slotId)).seasons.find(row => row.number === 1);
+        assert.ok(season);
+        const episode = (await hub.seasonEpisodes(series.id, season.id, slotId)).find(row => row.episodeNumber === 1);
+        assert.ok(episode);
+        // The scanned MP4 and the episode are two distinct library records
+        // backed by byte-identical copies. History belongs to the item.
+        for (const [id, position] of [[resumeMovie, 13.5], [episode.id, 21.75]]) {
+          const stream = await hub.prepare(id, 0, source.playbackTypes, true, { slotId });
+          const bytes = await fetch(stream.url, { headers: { Range: 'bytes=0-63' } });
+          assert.equal(bytes.status, 206);
+          assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), prefix);
+          await hub.update(stream.id, 'start', 0, false);
+          await hub.update(stream.id, 'progress', position, true);
+          await hub.update(stream.id, 'stop', position, true);
+        }
+        const entries = await resume();
+        assert.deepEqual(entries.map(row => [row.kind, row.id, row.position]).sort(), [
+          ['episode', episode.id, 21.75], ['movie', resumeMovie, 13.5],
+        ]);
+        const indexed = (await mediaStore.listCachedMedia('movie')).filter(row => row.slotId === slotId);
+        assert.deepEqual(indexed.map(row => row.itemId).sort(), [movie, resumeMovie].sort());
+      });
+    }
     const viewer = accounts[1];
     async function allowPlayback(enabled) {
       await provision('/Users/' + viewer.Id + '/Policy', { ...viewer.Policy, EnableMediaPlayback: enabled });
