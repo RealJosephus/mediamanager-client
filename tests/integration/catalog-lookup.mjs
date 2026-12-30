@@ -93,15 +93,59 @@ export async function verifyCatalogLookup(t, { provision, address, movie, title,
         assert.deepEqual(indexed.map(row => row.itemId).sort(), [movie, resumeMovie].sort());
       });
     }
-    const viewer = accounts[1];
-    async function allowPlayback(enabled) {
-      await provision('/Users/' + viewer.Id + '/Policy', { ...viewer.Policy, EnableMediaPlayback: enabled });
-      assert.equal(await hub.refreshAccess(second.slotId), true);
+    async function policy(index, changes) {
+      const viewer = accounts[index];
+      await provision('/Users/' + viewer.Id + '/Policy', { ...viewer.Policy, ...changes });
+      assert.equal(await hub.refreshAccess(slots[index].slotId), true);
     }
-    await allowPlayback(false);
-    assert.deepEqual(await order(), [first.slotId, third.slotId]);
-    await allowPlayback(true);
-    assert.deepEqual(await order(), [second.slotId, first.slotId, third.slotId]);
+    async function search() {
+      const start = requests.length;
+      const page = await hub.browseMerged('movie', title);
+      assert.deepEqual(page.warnings, []);
+      assert.deepEqual(requests.splice(start).sort(), slots.map(slot => [slot.pluginId, null, title, '0']).sort());
+      const card = page.entries.find(row => row.targetItemId === movie);
+      assert.ok(card);
+      return card;
+    }
+    await t.test('a read-only poster stays visible while playback moves to the next authorized server', async () => {
+      const before = await search();
+      assert.equal(before.targetSlotId, second.slotId);
+      await policy(1, { EnableMediaPlayback: false });
+      assert.deepEqual(await order(), [first.slotId, third.slotId]);
+      await assert.rejects(hub.prepare(movie, 0, jellyfin.playbackTypes, true, { slotId: second.slotId }), /forbidden/);
+      const restricted = await search();
+      assert.equal(restricted.cardSlotId, second.slotId);
+      for (const card of [before, restricted]) {
+        const selected = await hub.resolveMergedEntry(card);
+        assert.equal(selected.targetSlotId, first.slotId);
+        assert.deepEqual(selected.playableSources.map(row => row.slotId), [first.slotId, third.slotId]);
+        assert.deepEqual(selected.allSources.filter(row => row.restricted).map(row => row.slotId), [second.slotId]);
+      }
+      await policy(1, { EnableMediaPlayback: true });
+      assert.deepEqual(await order(), [second.slotId, first.slotId, third.slotId]);
+      assert.equal((await hub.resolveMergedEntry(restricted)).targetSlotId, second.slotId);
+    });
+    await t.test('revoking every library invalidates old cards and cached identities on each protocol', async () => {
+      for (const index of [0, 1, 2]) {
+        const { slotId } = slots[index];
+        const before = await search();
+        const previous = before.playableSources.find(source => source.slotId === slotId);
+        assert.ok(previous);
+        await policy(index, { EnableAllFolders: false, EnabledFolders: [] });
+        await assert.rejects(hub.resolveMergedEntry(before), /unavailable/);
+        await assert.rejects(hub.details(movie, undefined, slotId, false, { ...previous, ...query }), /configuration-changed/);
+        const remaining = [second.slotId, first.slotId, third.slotId].filter(id => id !== slotId);
+        const visible = await search();
+        assert.deepEqual(visible.playableSources.map(row => row.slotId), remaining);
+        assert.ok(!visible.allSources.some(row => row.slotId === slotId));
+        const start = requests.length;
+        assert.deepEqual(await order(), remaining);
+        assert.deepEqual(requests.splice(start), [[slots[index].pluginId,
+          index === 0 ? imdb : null, index === 0 ? null : title, '0']]);
+        await policy(index, { EnableAllFolders: true });
+        assert.deepEqual((await search()).playableSources.map(row => row.slotId), [second.slotId, first.slotId, third.slotId]);
+      }
+    });
     await hub.removeSlot(second.slotId);
     assert.deepEqual(await order(), [first.slotId, third.slotId]);
     assert.ok(requests.every(([plugin]) => plugin === jellyfinManifest.id));
