@@ -99,7 +99,7 @@ async function withTunedChannel(t, address, client, channelId, assertInput, insp
   assert.equal(await guide.liveMedia(stream.id), undefined);
 }
 
-async function verifyTunedChannel(t, address, recorder, jellyfin, emby, channelId, requests, assertInput, admin, sessions) {
+async function verifyTunedChannel(t, address, recorder, jellyfin, emby, channelId, requests, assertInput, admin, sessions, cancelJoin) {
   const watch = (client, inspect) => withTunedChannel(t, address, client, channelId, assertInput, inspect);
   const outputs = async count => {
     const listeners = (await sessions()).filter(row => row.NowPlayingItem?.Id === channelId);
@@ -145,6 +145,11 @@ async function verifyTunedChannel(t, address, recorder, jellyfin, emby, channelI
       playbackIds.add(viewer.stream.id);
       assertInput();
     };
+    // Cancel a second device at the moment the server acknowledges its
+    // allocation. The initial viewer must keep decoding on that same input.
+    await cancelJoin(channelId, liveId);
+    await outputs(1);
+    await checkGrowth();
     await watch(jellyfin, async second => {
       checkViewer(second);
       await watch(emby, async third => {
@@ -223,8 +228,34 @@ export async function activeRecording(t, { address, username, password, media, f
     await Promise.all(broadcasts);
     if (broadcastFailure) throw broadcastFailure;
   });
-  const jellyfin = await connectJellyfin({ address, username, password, deviceId: randomUUID(), version: '1' });
+  let joining;
+  const jellyfin = await connectJellyfin({ address, username, password, deviceId: randomUUID(), version: '1',
+    async transport(input, init) {
+      const response = await fetch(input, init);
+      if (!joining) return response;
+      const { pathname, searchParams } = new URL(input);
+      if (pathname === '/LiveStreams/Open') {
+        joining.owner.abort();
+        const { MediaSource } = await response.clone().json();
+        joining.opened.push([response.status, MediaSource.LiveStreamId, MediaSource.RequiresClosing]);
+      } else if (pathname === '/LiveStreams/Close') {
+        joining.closed.push([response.status, searchParams.get('LiveStreamId')]);
+      } else if (pathname.startsWith('/Sessions/Playing')) joining.reports.push(pathname);
+      return response;
+    } });
   t.after(() => jellyfin.signOut());
+  async function cancelJoin(channelId, liveId) {
+    const owner = new AbortController();
+    joining = { owner, opened: [], closed: [], reports: [] };
+    try {
+      await assert.rejects(jellyfin.liveTv.prepareLiveChannel(channelId, ['application/vnd.apple.mpegurl'], false, owner.signal),
+        reason => owner.signal.aborted && reason === owner.signal.reason);
+      assert.deepEqual(joining.opened, [[200, liveId, true]]);
+      assert.deepEqual(joining.closed, [[204, liveId]]);
+      assert.deepEqual(joining.reports, []);
+      t.diagnostic('A cancelled Jellyfin device released its shared tuner handle before starting playback');
+    } finally { joining = undefined; }
+  }
   const deletes = [];
   const requests = { probes: [], stops: [] };
   let operatorAuthorization;
@@ -351,7 +382,7 @@ export async function activeRecording(t, { address, username, password, media, f
         await verifyTunedChannel(t, address, recorder, jellyfin, embyChannels, channelId, requests, () => {
           assert.equal(opened, 2);
           assert.equal(writers.size, 1);
-        }, admin, sessions);
+        }, admin, sessions, cancelJoin);
         await until(() => writers.size === 0, 'Stopping live playback did not release its tuner', t.signal);
         assert.equal(opened, 2, 'Track inspection opened a second tuner');
         t.diagnostic('Decoded three live HLS sessions sharing one tuner across two accounts and verified growth after each stop');
