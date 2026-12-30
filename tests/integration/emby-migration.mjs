@@ -142,7 +142,7 @@ async function roundTrip(t, populated) {
   const artwork = populated ? join(workspace, 'artwork/metadata') : undefined;
   if (artwork) await mkdir(artwork, { recursive: true });
   const resources = populated ? await createFilm(movies) : [];
-  let sourceMovie, played, managerId, updatedPoster;
+  let sourceMovie, played, managerId, updatedPoster, reopenedMovie;
   await mkdir(original);
   const name = 'Owner', oldPassword = randomUUID(), readerPassword = randomUUID();
   const serverSettings = { ServerName: 'Cinema & TV', UICulture: 'de-DE',
@@ -301,6 +301,7 @@ async function roundTrip(t, populated) {
         if (again) {
           assert.equal(result.ServerId, managerId);
           assert.equal(item.UserData.IsFavorite, true);
+          reopenedMovie = { Id: item.Id, Name: item.Name };
         } else managerId = result.ServerId;
         environment.MEDIAMANAGER_INSTANCE = target.instancePath;
         environment.MEDIAMANAGER_POSTGRES_SCHEMA = target.postgresSchema;
@@ -619,6 +620,35 @@ async function roundTrip(t, populated) {
   if (populated) {
     await perform('from-emby', 'again');
     assert.ok(played > returningTicks);
+    // Reopen the actual selector in another process. A fresh browser with
+    // the original account must see the latest stop without any local state.
+    const xml = await readFile(join(environment.MEDIAMANAGER_INSTANCE, 'config/network.xml'), 'utf8');
+    const port = Number(xml.match(/<InternalHttpPort>(\d+)<\/InternalHttpPort>/)?.[1]);
+    assert.ok(port > 0);
+    const reopened = await migrationServer(t, environment, workspace, port, true);
+    try {
+      assert.equal(reopened.info.Id, managerId);
+      assert.equal(reopened.info.StartupWizardCompleted, true);
+      const browser = await chromium.launch();
+      try {
+        await resumeMovie(browser, reopened.base, oldPassword, account, reopenedMovie, played, 'emby-reopened', {
+          play: false,
+          async inspectDetails(page, request) {
+            const sheet = page.locator('.detail-sheet[open]');
+            await sheet.getByRole('heading', { name: filmTitle, exact: true }).waitFor();
+            await sheet.locator('.detail-summary .detail-synopsis').getByText(plot, { exact: true }).waitFor();
+            await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
+            await page.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
+            const item = await movieItem(request, account);
+            assert.equal(item.Id, reopenedMovie.Id);
+            assert.equal(item.Path, resources[0]);
+            assert.equal(item.UserData.IsFavorite, true);
+            assert.equal(item.UserData.PlaybackPositionTicks, played);
+            assert.ok((await posterPixels(request, item)).equals(updatedPoster), 'The updated poster did not survive restart');
+          },
+        });
+      } finally { await browser.close(); }
+    } finally { await reopened.close(); }
     assert.deepEqual(await sourceHashes(), initial);
     return;
   }

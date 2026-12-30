@@ -154,7 +154,11 @@ export async function resumeMovie(browser, url, password, user, movie, ticks, st
     const seconds = ticks / 10_000_000;
     const label = Math.floor(seconds / 60) + ':' + String(Math.floor(seconds) % 60).padStart(2, '0');
     assert.equal(await resume.innerText(), 'Resume at ' + label);
-    if (inspectDetails) await inspectDetails(page);
+    if (inspectDetails) await inspectDetails(page, async route => {
+      const response = await fetch(url + '/' + route, { headers });
+      assert.ok(response.ok, 'Media read returned ' + response.status);
+      return response;
+    });
     await setupScreen(page, step + '-progress', 'Resume restored media', '.detail-sheet[open] .detail-start');
     if (!play) return ticks;
     await resume.click();
