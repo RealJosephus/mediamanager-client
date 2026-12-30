@@ -15,7 +15,7 @@ function newId(value, rows) {
   return value;
 }
 
-/** @param {Translate} tr @returns {Field} */
+/** @param {ReturnType<typeof import('../localize.mjs').localize>} tr @returns {Field} */
 function identifier(tr) {
   return { id: 'name', kind: 'text', label: tr('Connection ID'), required: true,
     description: tr('Use up to 48 letters, digits, underscores or hyphens. Start with a letter or digit.') };
@@ -28,7 +28,7 @@ function valueOf(field, raw) {
   try { return JSON.parse(raw); } catch { throw Error('invalid-setting'); }
 }
 
-/** @param {Management} data @param {Target} target @param {Translate} tr @param {string} locale */
+/** @param {Management} data @param {Target} target @param {ReturnType<typeof import('../localize.mjs').localize>} tr @param {string} locale */
 export async function instanceEditor(data, target, tr, locale) {
   const instance = data.instances.find(item => item.id === target.id);
   if (target.id && (!instance?.editable || instance.type !== target.type)) throw Error('configuration-changed');

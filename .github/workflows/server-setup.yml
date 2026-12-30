@@ -13,6 +13,7 @@ on:
       - 'packages/plugins/media-browser-access.mjs'
       - 'packages/plugins/source-mediamanager/manifest.json'
       - 'packages/plugins/source-mediamanager/migration-*.mjs'
+      - 'packages/plugins/source-mediamanager/setup-*.mjs'
       - 'tests/integration/server-setup.mjs'
       - 'tests/integration/setup-screens.mjs'
       - 'tests/integration/emby-migration.mjs'

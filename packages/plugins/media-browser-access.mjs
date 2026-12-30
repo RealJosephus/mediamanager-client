@@ -29,7 +29,7 @@ function responseStatus(reason) {
 }
 
 /** @param {Request} send @param {Context} context @param {Family} family
- * @param {{field:Field,start(direction:string,serverId:string,signal:AbortSignal):Promise<Page>}} [imports] @returns {Promise<Flow>} */
+ * @param {{field:Field,storage?:import('./media-browser-setup.mjs').StorageSetup,start(direction:string,serverId:string,signal:AbortSignal):Promise<Page>}} [imports] @returns {Promise<Flow>} */
 export async function connectionFlow(send, context, family, imports) {
   /** @type {Request} */
   const request = (path, init) => {
@@ -117,7 +117,7 @@ export async function connectionFlow(send, context, family, imports) {
     });
   }
   const setup = (/** @type {AbortSignal | undefined} */ signal) =>
-    setupServer({ request, info, family, tr, target, step, choice, form, verify }, signal);
+    setupServer({ request, info, family, tr, target, step, choice, form, verify, storage: imports?.storage }, signal);
   const firstRun = () => imports ? step({ ...form(tr('Set up server'), target, tr('Continue'), [imports.field]),
     choiceButtons: true }, async (values, signal) => {
     const direction = values[imports.field.id];

@@ -597,6 +597,88 @@ test('all guide translations cover the same offline instructions and command exa
   assert.match(guide.steps.stream.example, /db:send .*--expect-server-id ID" \| npm --silent run db:receive .*--expect-server-id ID$/);
 });
 
+test('a blank server connects a folder from the wizard and reopens the library without the setup session', {
+  timeout: 120000,
+}, async t => {
+  const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
+  assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
+  const server = file => import(pathToFileURL(resolve(cwd, file)).href);
+  const { prepareInstance } = await server('tools/database/prepare-instance.ts');
+  const { PostgresDatabase } = await server('src/database/postgres.js');
+  const { dropPostgresTestDatabase } = await server('tests/database/postgres-fixture.ts');
+  const work = await realpath(await mkdtemp(join(tmpdir(), 'mm-blank-')));
+  const instance = join(work, 'instance'), media = join(work, 'Films');
+  const schema = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
+  const env = { ...process.env, MEDIAMANAGER_INSTANCE: instance, MEDIAMANAGER_POSTGRES_SCHEMA: schema,
+    MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES };
+  delete env.MEDIAMANAGER_STORAGE;
+  delete env.MEDIAMANAGER_TARGET;
+  const browser = await chromium.launch();
+  let running;
+  t.after(async () => {
+    await browser.close();
+    await running?.close();
+    const owner = await PostgresDatabase.open({ connectionString: env.MEDIAMANAGER_POSTGRES, schema });
+    await dropPostgresTestDatabase(owner);
+    await rm(work, { recursive: true, force: true });
+  });
+  await mkdir(media);
+  await prepareInstance(['--new', instance, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', schema], env);
+  running = await migrationServer(t, env);
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
+  page.setDefaultTimeout(12000);
+  const password = randomUUID();
+  const steps = page.locator('.connection-steps');
+  const button = name => steps.getByRole('button', { name, exact: true });
+  const field = name => steps.getByLabel(name, { exact: true });
+  const writes = [];
+  page.on('request', req => { if (req.method() === 'POST') writes.push(new URL(req.url()).pathname); });
+  await page.goto(running.base);
+  await button('Set up a new server').click();
+  await button('Continue').click();
+  await button('Add a library').click();
+  await field('Username').fill('Owner');
+  await field('New password').fill(password);
+  await field('Repeat new password').fill(password);
+  await button('Continue').click();
+  await steps.getByRole('heading', { name: 'Connect a folder' }).waitFor();
+  assert.ok(writes.indexOf('/Users/AuthenticateByName') > writes.indexOf('/Startup/Complete'));
+  await setupScreen(page, 'connect-folder');
+  const local = button('Local folder');
+  if (await local.count()) await local.click();
+  else await button('Continue').click();
+  await field('Server folder').fill(join(media, 'missing'));
+  await button('Check access and connect read-only').click();
+  await steps.getByText(/The server cannot read this folder/).waitFor();
+  assert.equal(await field('Server folder').inputValue(), join(media, 'missing'));
+  await field('Server folder').fill(media);
+  await setupScreen(page, 'local-folder');
+  await button('Check access and connect read-only').click();
+  await steps.getByText(/The folder is empty/).waitFor();
+  await setupScreen(page, 'empty-folder');
+  await button('Continue').click();
+  await field('Library name').fill('Films');
+  await button('Continue').click();
+  await button('Save changes').click();
+  await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+  await setupScreen(page, 'first-library-saved');
+  assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
+  assert.equal(writes.filter(path => path === '/Sessions/Logout').length, 1);
+  await running.close();
+  running = await migrationServer(t, env);
+  const { base } = running;
+  const response = await fetch(base + '/Users/AuthenticateByName', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Readback", Device="Browser", DeviceId="reopen", Version="1"' },
+    body: JSON.stringify({ Username: 'Owner', Pw: password }) });
+  assert.equal(response.status, 200);
+  const { AccessToken } = await response.json();
+  const read = async path => (await fetch(base + path, { headers: { Authorization: 'MediaBrowser Token="' + AccessToken + '"' } })).json();
+  assert.deepEqual((await read('/Library/VirtualFolders')).find(row => row.Name === 'Films')?.Locations, [media]);
+  const mounts = (await read('/Storage/Management')).mounts.filter(row => row.purpose === 'library');
+  assert.equal(mounts.length, 1);
+  assert.deepEqual(mounts[0].writes, []);
+});
+
 test('production setup from the client survives a stopped database export and a second verified import', {
   timeout: 180000,
 }, async t => {

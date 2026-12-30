@@ -113,7 +113,7 @@ export function checkedWrites(submitted, allowed) {
   return allowed.filter(name => submitted.includes(name));
 }
 
-/** @param {string[]} names @param {Translate} tr @returns {Field} */
+/** @param {string[]} names @param {ReturnType<typeof import('../localize.mjs').localize>} tr @returns {Field} */
 export function rights(names, tr) {
   return { id: 'rights', kind: 'multiselect', label: tr('Write permissions'),
     description: tr('Leave all permissions off for read-only access. Conditional and atomic writes require replacement.'),
@@ -123,7 +123,7 @@ export function rights(names, tr) {
 /** @returns {Editor} */
 export function editor() { return { sections: [], values: {}, commands: new Map(), draftKeys: {} }; }
 
-/** @param {Editor} form @param {Field} field @param {boolean} assigned @param {Translate} tr @param {Field[]} fields */
+/** @param {Editor} form @param {Field} field @param {boolean} assigned @param {ReturnType<typeof import('../localize.mjs').localize>} tr @param {Field[]} fields */
 export function privateInput(form, field, assigned, tr, fields) {
   fields.push({ ...field, kind: 'secret', required: !assigned && field.required, description: [field.description,
     assigned && tr('Already set. Leave blank to keep it.')].filter(Boolean).join('\n') });

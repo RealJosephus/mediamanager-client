@@ -8,22 +8,26 @@ import { libraryDraft, libraryTypes, newLibrary } from './media-browser-librarie
 /** @typedef {import('./media-browser-access.mjs').Info} Info */
 /** @typedef {import('./media-browser-access.mjs').Flow['submit']} Submit */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
+/** @typedef {{authenticate(id: string, username: string, password: string, signal: AbortSignal): Promise<void>,
+ * providers(signal: AbortSignal): Promise<{options: {value:string,label:string}[],
+ * open(type:string):Promise<{fields:Field[],save(input:Values, signal:AbortSignal):Promise<string>}>}>}} StorageSetup */
 /** @typedef {{ request: import('./media-browser-admin.mjs').AdminRequest, info: Info,
  *   family: import('./media-browser-access.mjs').Family, tr: ReturnType<typeof import('./localize.mjs').localize>, target: string,
- *   step(page: Page, submit: Submit): Page, choice: typeof import('./media-browser-access.mjs').choice,
+ *   storage?:StorageSetup, step(page: Page, submit: Submit): Page, choice: typeof import('./media-browser-access.mjs').choice,
  *   form: typeof import('./media-browser-access.mjs').form, verify(signal: AbortSignal): Promise<void> }} Setup */
 
 /** @param {unknown} error */
 function status(error) { return /** @type {{status?: number}} */ (error)?.status; }
 
 /** @param {Setup} setup @param {AbortSignal | undefined} signal @returns {Promise<Page>} */
-export async function setupServer({ request, info, family, tr, target, step, choice, form, verify }, signal) {
+export async function setupServer({ request, info, family, tr, target, step, choice, form, verify, storage }, signal) {
   const emby = family === 'emby', own = family === 'mediamanager';
   const upnp = emby || (family === 'jellyfin' && !atLeast(info.Version, '10.11'));
   const preview = own ? 'Startup/User?preview=true' : 'Startup/User';
   const configPath = 'Startup/Configuration', libraries = 'Library/VirtualFolders';
   const drives = 'Environment/Drives' + (own ? '?purpose=library' : '');
   let noMounts = false;
+  let connect = false, authenticated = false;
   const labels = [tr('Server settings'), tr('Media libraries'), tr('Set up administrator')];
   /** @param {number} current @returns {Setup['step']} */
   function stage(current) {
@@ -82,12 +86,14 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @type {string | undefined} */
   let draftName;
   /** @param {AbortSignal} signal */
-  async function list(signal) {
+  async function folders(signal) {
     const data = await read(libraries + (emby ? '/Query' : ''), signal);
     const rows = Array.isArray(data) ? data : data?.Items;
     if (!Array.isArray(rows) || rows.some(row => typeof row?.Name !== 'string')) throw Error('response');
-    return rows.map(row => String(row.Name));
+    return /** @type {{Name:string, Locations?:string[], RefreshStatus?:string}[]} */ (rows);
   }
+  /** @param {AbortSignal} signal */
+  const list = async signal => (await folders(signal)).map(row => row.Name);
   /** @param {string} [problem] @returns {Page} */
   function preferences(problem) {
     return stage(0)(form(tr('Set up server'), [target, problem].filter(Boolean).join('\n'), tr('Continue'),
@@ -110,22 +116,26 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @param {string} [message] @returns {Page} */
   function libraryPage(message) {
     const description = noMounts && !additions.length
-      ? [message, tr('No media folders are mounted. Finish setup and sign in as administrator. In Storage connections, add a connection and a mount, then create a media library.')]
+      ? [message, tr('No media folders are mounted. Create the administrator first, then connect a folder here. You can also use Storage connections after signing in.')]
       : [message, summary() || tr('No media folders'), tr('New libraries will be created when you finish setup.')];
-    return stage(1)({ choiceButtons: true, ...form(tr('Media libraries'), description.filter(Boolean).join('\n'), tr('Continue'), [
+    return stage(authenticated ? 2 : 1)({ choiceButtons: true, ...form(tr('Media libraries'), description.filter(Boolean).join('\n'), tr('Continue'), [
       choice(tr('Action'), 'account', [
+        ...storage && (noMounts || authenticated) ? [{ value: 'connect', label: tr(authenticated ? 'Connect a folder' : 'Add a library') }] : [],
         ...noMounts ? [] : [{ value: 'browse', label: tr('Browse server folders') },
           { value: 'manual', label: tr('Enter a folder path') }],
         ...additions.length ? [{ value: 'edit', label: tr('Edit or remove a library') }] : [],
-        { value: 'account', label: tr(additions.length || existing.length ? 'Set up administrator' : 'Set up libraries later') },
-        { value: 'settings', label: tr('Server settings') },
+        { value: 'account', label: tr(authenticated && additions.length ? 'Save changes'
+          : !authenticated && (additions.length || existing.length) ? 'Set up administrator' : 'Set up libraries later') },
+        ...authenticated ? [] : [{ value: 'settings', label: tr('Server settings') }],
       ]),
     ]) }, async ({ action }, signal) => {
-      if (action === 'settings') return preferences();
+      if (action === 'settings' && !authenticated) return preferences();
       if (action === 'manual' && !noMounts) return addFolder();
       if (action === 'browse' && !noMounts) return browse([], signal);
       if (action === 'edit' && additions.length) return manage();
-      if (action !== 'account') throw Error('invalid-setting');
+      if (action !== 'account' && !(action === 'connect' && storage)) throw Error('invalid-setting');
+      if (authenticated) return action === 'connect' ? connectFolder(signal) : saveLibraries(signal);
+      connect = action === 'connect';
       await verify(signal);
       const user = await read(preview, signal);
       if (typeof user?.Name !== 'string') throw Error('response');
@@ -134,7 +144,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   }
   /** @returns {Page} */
   function manage() {
-    return stage(1)(form(tr('Edit or remove a library'), summary(), tr('Continue'), [
+    return stage(authenticated ? 2 : 1)(form(tr('Edit or remove a library'), summary(), tr('Continue'), [
       choice(tr('Library name'), '0', [...additions.map(({ name }, i) => ({ value: String(i), label: name })),
         { value: 'cancel', label: tr('Back to libraries') }]),
     ]), async ({ action }) => {
@@ -150,12 +160,14 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     const raw = !path ? await read(drives, signal) : emby
       ? await (await request('Environment/DirectoryContents', { method: 'POST', signal,
         body: JSON.stringify({ path, includeFiles: false, includeDirectories: true }) })).json()
-      : await read('Environment/DirectoryContents?' + new URLSearchParams({ path, includeFiles: 'false', includeDirectories: 'true' }), signal);
+      : await read('Environment/DirectoryContents?' + new URLSearchParams({ path, includeFiles: String(own),
+        includeDirectories: 'true', ...own && { purpose: 'library' } }), signal);
     const rows = Array.isArray(raw) ? raw : raw?.Items;
     if (!Array.isArray(rows)) throw Error('response');
     const folders = rows.filter(row => ['Directory', 'NetworkShare'].includes(row?.Type)
       && typeof row.Path === 'string' && row.Path && row.Path.length <= 4096 && !stack.includes(row.Path));
-    return stage(1)(form(tr('Browse server folders'), path || target, tr('Continue'), [
+    const description = path && own && !rows.length ? path + '\n' + tr('The folder is empty.') : path || target;
+    return stage(authenticated ? 2 : 1)(form(tr('Browse server folders'), description, tr('Continue'), [
       choice(tr('Media folder'), path ? 'use' : folders.length ? '0' : 'cancel', [
         ...path ? [{ value: 'use', label: tr('Use this folder') }, { value: 'parent', label: tr('Parent folder') }] : [],
         ...folders.map((row, i) => ({ value: String(i), label: String(row.Name || row.Path) })),
@@ -193,7 +205,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       { id: 'extra', kind: 'text', label: tr('Add folder'), visibleWhen: when },
       { id: 'scanAfterCreate', kind: 'switch', label: tr('Scan after adding'), defaultValue: true, visibleWhen: when },
     ];
-    return stage(1)(form(tr(item ? 'Edit or remove a library' : 'Add a library'), problem || item?.name || target, tr('Continue'),
+    return stage(authenticated ? 2 : 1)(form(tr(item ? 'Edit or remove a library' : 'Add a library'), problem || item?.name || target, tr('Continue'),
       fields.map(field => ({ ...field, defaultValue: field.id === 'action' ? 'add' : values[field.id] ?? field.defaultValue }))),
     async (input, signal) => {
       if (input.action === 'cancel') return libraryPage();
@@ -247,7 +259,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       tr('Some changes may already be saved if setup is interrupted.')].filter(Boolean).join('\n');
     return stage(2)(form(tr('Review server setup'), description, tr('Continue'), [
       choice(tr('Action'), 'finish', [
-        { value: 'finish', label: configured ? tr('Keep the existing administrator and finish') : tr('Create administrator and finish') },
+        { value: 'finish', label: configured ? tr('Keep the existing administrator and finish')
+          : tr(connect ? 'Create administrator and connect a folder' : 'Create administrator and finish') },
         { value: 'back', label: tr('Back to libraries') },
       ]),
       ...configured ? [] : /** @type {Field[]} */ ([
@@ -296,8 +309,106 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       if (result?.Id !== info.Id || (result?.StartupWizardCompleted !== true && !(emby && result?.StartupWizardCompleted == null))) {
         throw Error('response');
       }
-      return { title: tr('Server setup complete'), description: tr('Sign in with the administrator account.') };
+      if (connect && storage) {
+        additions.length = 0;
+        const name = configured ? originalName : String(values.username).trim();
+        return configured ? signIn(name) : authorize(name, String(values.password), signal);
+      }
+      return complete();
     });
+  }
+  /** @param {string} [message] @returns {Page} */
+  function complete(message) {
+    return { title: tr('Server setup complete'), description: [message, tr('Sign in with the administrator account.')].filter(Boolean).join('\n') };
+  }
+  /** @param {string} name @returns {Page} */
+  function signIn(name) {
+    return stage(2)(form(tr('Server setup complete'), tr('The server is ready. Sign in as administrator to continue.'), tr('Continue'), [
+      { id: 'username', label: tr('Username'), kind: 'text', defaultValue: name, required: true },
+      { id: 'password', label: tr('Administrator password'), kind: 'secret', required: true },
+    ]), async (values, signal) => authorize(String(values.username).trim(), String(values.password), signal));
+  }
+  /** @param {string} name @param {string} password @param {AbortSignal} signal @returns {Promise<Page>} */
+  async function authorize(name, password, signal) {
+    if (!storage) throw Error('unsupported');
+    try { await storage.authenticate(info.Id, name, password, signal); }
+    catch (error) {
+      if (signal.aborted || error instanceof Error && error.message === 'configuration-changed') throw error;
+      return signIn(name);
+    }
+    authenticated = true;
+    labels.splice(0, labels.length, tr('Set up administrator'), tr('Connect a folder'), tr('Media libraries'));
+    existing = await list(signal);
+    return connectFolder(signal);
+  }
+  /** @param {AbortSignal} signal @returns {Promise<Page>} */
+  async function connectFolder(signal) {
+    if (!authenticated || !storage) throw Error('unauthorized');
+    const providers = await storage.providers(signal);
+    const help = tr('Use the path on the server. In Docker, enter the path inside the container. For network storage, choose its service or a mounted folder.');
+    const options = [...providers.options, { value: 'cancel', label: tr('Back to libraries') }];
+    const initial = options.find(row => row.value === 'local') ?? options[0];
+    if (!initial || !providers.options.length) return complete(help);
+    return stage(1)({ choiceButtons: options.length <= 6, ...form(tr('Connect a folder'), help, tr('Continue'), [
+      choice(tr('Connect a folder'), initial.value, options),
+    ]) }, async ({ action }) => {
+      if (action === 'cancel') return libraryPage();
+      const option = providers.options.find(row => row.value === action);
+      if (!option) throw Error('invalid-setting');
+      const editor = await providers.open(option.value);
+      /** @param {Values} [draft] @param {string} [message] @returns {Page} */
+      function edit(draft = {}, message) {
+        return stage(1)(form(option?.label || tr('Connect a folder'), [message, help].filter(Boolean).join('\n'),
+          tr('Check access and connect read-only'), editor.fields.map(field => field.kind === 'secret' ? field :
+            { ...field, defaultValue: draft[field.id] ?? field.defaultValue })), async (values, next) => {
+          let root;
+          try { root = await editor.save(values, next); }
+          catch (error) {
+            if (next.aborted || status(error) === 401) throw error;
+            if (error instanceof Error && error.message === 'configuration-changed') {
+              const rows = await read(drives, next);
+              noMounts = !Array.isArray(rows) || !rows.length;
+              return libraryPage(tr('This connection has changed. Check the saved folders before continuing.'));
+            }
+            const safe = Object.fromEntries(editor.fields.filter(field => field.kind !== 'secret').map(field => [field.id, values[field.id]]));
+            return edit(safe, tr('The server cannot read this folder. Check the mount and permissions.'));
+          }
+          noMounts = false;
+          return browse([root], next);
+        });
+      }
+      return edit();
+    });
+  }
+  /** @param {AbortSignal} signal @returns {Promise<Page>} */
+  async function saveLibraries(signal) {
+    if (!authenticated) throw Error('unauthorized');
+    const current = await read('System/Info/Public', signal);
+    if (current?.Id !== info.Id || current.StartupWizardCompleted !== true) throw Error('configuration-changed');
+    for (const [index, item] of additions.entries()) {
+      const failed = await checkPaths(item.paths, signal);
+      if (failed) return addFolder(libraryDraft(item), index, item.paths.length, failed);
+    }
+    const messages = [];
+    while (additions.length) {
+      const item = additions[0];
+      if (!item) break;
+      const rows = await list(signal);
+      if (rows.some(name => name.toLowerCase() === item.name.toLowerCase())) {
+        existing = rows;
+        return addFolder(libraryDraft(item), 0, item.paths.length, tr('A library with that name already exists.'));
+      }
+      try { await request(item.url, { method: 'POST', signal, body: item.body }); }
+      catch (error) { if (signal.aborted || status(error) === 401) throw error; }
+      const saved = await folders(signal);
+      existing = saved.map(row => row.Name);
+      const record = saved.find(row => row.Name === item.name);
+      if (!record?.Locations || record.Locations.length !== item.paths.length || !item.paths.every(path => record.Locations?.includes(path)))
+        return libraryPage(tr('This connection has changed. Check the saved folders before continuing.'));
+      additions.shift();
+      messages.push(item.name + ' · ' + (item.scan ? tr('Library scan requested.') : tr('Save changes')));
+    }
+    return complete(messages.join('\n'));
   }
   return preferences();
 }

@@ -15,6 +15,7 @@ import { accountProfile } from '../media-browser-profile.mjs';
 import { adminFeeds, adminOperations, connectAdminKey, itemOperations } from '../media-browser-admin.mjs';
 import { deletionGrant } from '../metadata-page.mjs';
 import { storageAdmin } from './storage-admin.mjs';
+import { setupStorage } from './setup-storage.mjs';
 import labels from './admin-labels.mjs';
 import { nodePackages, packageGuard } from './node-admin.mjs';
 import { accountEditor } from './account-admin.mjs';
@@ -1025,7 +1026,9 @@ export async function beginConnectionFlow(context) {
   }
   /** @type {ReturnType<typeof migrationFlow> | undefined} */
   let migration;
+  const storage = setupStorage(request, context.locale, value => { token = value; });
   const setup = await connectionFlow(request, context, 'mediamanager', {
+    storage,
     ...importChoice(context.locale),
     async start(direction, serverId, signal) {
       if (signal.aborted) throw Error('aborted');
@@ -1038,7 +1041,7 @@ export async function beginConnectionFlow(context) {
       if (!migration?.poll) throw Error('configuration-changed');
       return migration.poll(signal);
     },
-    async dispose() { await migration?.dispose?.(); },
+    async dispose() { await storage.close(); await migration?.dispose?.(); },
   };
 }
 
