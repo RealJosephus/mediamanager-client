@@ -498,7 +498,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (text.length > 8192) return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
     return { ...decision, details: { label: tr('Server details'), text } };
   }
-  /** @param {ReturnType<typeof migrationRoute>} route @param {{workspace:string,receiver?:string,template?:boolean,templatePath?:string,installations?:string[],suggestedName?:string}} settings
+  /** @param {ReturnType<typeof migrationRoute>} route
+   * @param {{workspace:string,receiver?:string,template?:boolean,templatePath?:string,installations?:string[],suggestedName?:string,
+   *   canMapMetadata?:boolean,metadataPath?:string}} settings
    * @param {string[]} tips @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function paths(route, settings, tips, problem = '', prior = {}) {
     /** @type {Field[]} */
@@ -530,6 +532,13 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       fields.push({ id: 'source', label: tr('Source folder in the workspace (optional)'), kind: 'text',
         defaultValue: String(prior.source ?? ''), description: tr('Leave blank to detect an installation on this server.') });
     }
+    const mapArtwork = route.inbound && settings.canMapMetadata === true;
+    if (mapArtwork) {
+      fields.push({ ...toggle('separateMetadata', 'My metadata is in a separate folder'), defaultValue: prior.separateMetadata === true });
+      fields.push({ id: 'metadataFolder', label: tr('Metadata folder in the workspace'), kind: 'text', required: true,
+        defaultValue: String(prior.metadataFolder ?? ''), visibleWhen: { fieldId: 'separateMetadata', equals: true },
+        description: tr('Enter the folder with the original artwork, relative to the workspace. For Docker, use the mounted folder visible to this server.') });
+    }
     const suggested = settings.suggestedName;
     if (suggested !== undefined && (typeof suggested !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$/.test(suggested))) throw Error('response');
     fields.push({ id: 'name', kind: 'text', label: tr('New folder'), required: true,
@@ -546,9 +555,14 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (external) fields.push({ ...toggle('stopped', 'The other server is stopped'), defaultValue: prior.stopped === true });
     const preparation = template ? [tr('Create the matching users in Emby, then stop it. MediaManager reads this folder and writes the result to a new one.'),
       settings.templatePath ? tr('Emby program data folder') + '\n' + clean(settings.templatePath) : ''] : [];
-    return show(2, 'Folders', [problem, clean(settings.workspace), ...tips, ...preparation], fields, 'Review', async (values, signal) => {
+    const fixedArtwork = route.inbound && settings.metadataPath ? tr('Metadata') + '\n' + clean(settings.metadataPath) : '';
+    return show(2, 'Folders', [problem, clean(settings.workspace), fixedArtwork, ...tips, ...preparation], fields, 'Review', async (values, signal) => {
       if (external && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
-      const { installation, ...input } = values;
+      const { installation, separateMetadata, metadataFolder, ...input } = values;
+      if (mapArtwork && separateMetadata === true) {
+        if (typeof metadataFolder !== 'string' || !metadataFolder.trim()) return paths(route, settings, tips, reason('artwork'), values);
+        input.metadataFolder = metadataFolder;
+      }
       const data = await send({ ...input, ...installation !== undefined && installation !== 'manual' && { installation },
         action: 'review', direction }, signal);
       if (data.problem) return paths(route, settings, tips, reason(data.problem), {

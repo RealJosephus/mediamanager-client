@@ -186,6 +186,26 @@ test('mounted media can use compact local import and review failures preserve th
   }
 });
 
+test('both import wizards retain a separate metadata volume on retry and omit it when turned off', async () => {
+  for (const guideTopic of ['from-jellyfin', 'from-emby']) {
+    const calls = [];
+    const flow = migrationFlow({ guideTopic, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status') return { state: 'idle', workspace: '/local', canMapMetadata: true };
+      calls.push(body);
+      return { problem: 'artwork' };
+    });
+    const signal = new AbortController().signal;
+    let page = await flow.submit({ location: 'local', source: 'docker', target: 'host', storage: 'disk' }, signal);
+    const draft = { ...defaultValuesForSchema(page.schema), stopped: true, source: 'native', separateMetadata: true, metadataFolder: 'artwork' };
+    page = await flow.submit(draft, signal);
+    assert.equal(calls[0].metadataFolder, 'artwork');
+    assert.ok(!Object.hasOwn(calls[0], 'separateMetadata'));
+    assert.equal(defaultValuesForSchema(page.schema).metadataFolder, 'artwork');
+    await flow.submit({ ...draft, separateMetadata: false }, signal);
+    assert.ok(!Object.hasOwn(calls[1], 'metadataFolder'));
+  }
+});
+
 test('only a first Emby export needs an installation and the workspace selection never replaces the source', async () => {
   const signal = new AbortController().signal;
   for (const [settings, choice, expected] of [

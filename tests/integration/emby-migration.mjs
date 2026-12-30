@@ -18,10 +18,11 @@ const image = 'emby/embyserver:latest';
 function docker(...args) {
   return execFileSync('docker', args, { timeout: 120000, encoding: 'utf8' }).trim();
 }
-async function withEmby(folder, run, movies) {
+async function withEmby(folder, run, movies, artwork) {
   const name = 'exchange-' + randomUUID();
   docker('run', '-d', '--rm', '--name', name, '-p', '127.0.0.1::8096', '--mount', 'type=bind,source=' + folder + ',target=/config',
     ...movies ? ['--mount', 'type=bind,source=' + movies + ',target=' + movies + ',readonly'] : [],
+    ...artwork ? ['--mount', 'type=bind,source=' + artwork + ',target=/config/metadata'] : [],
     '--env', 'UID=' + process.getuid(), '--env', 'GID=' + process.getgid(), image);
   try {
     const root = 'http://' + docker('port', name, '8096/tcp') + '/emby/';
@@ -135,6 +136,8 @@ async function roundTrip(t, populated) {
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
   const movies = populated ? join(workspace, 'movies') : undefined;
+  const artwork = populated ? join(workspace, 'artwork') : undefined;
+  if (artwork) await mkdir(artwork);
   const resources = populated ? await createFilm(movies) : [];
   let sourceMovie, played, managerId, updatedPoster;
   await mkdir(original);
@@ -174,7 +177,7 @@ async function roundTrip(t, populated) {
     assert.equal(signedIn.Policy.IsAdministrator, false);
     await request('Users/' + readerId + '/Configuration', { ...signedIn.Configuration, ...choices });
     checkPlayback(await (await request('Users/' + readerId)).json());
-  }, movies);
+  }, movies, artwork);
   const sourceHashes = () => Promise.all([join(original, 'data/library.db'), join(original, 'data/users.db'), ...resources].map(file => fileHash(file)));
   const initial = await sourceHashes();
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
@@ -198,6 +201,11 @@ async function roundTrip(t, populated) {
       await steps.getByRole('button', { name: /Source.*Emby.*Native installation/ }).click();
       await page.getByRole('option', { name: 'Docker container' }).click();
       await button('Continue').click();
+      if (artwork && !again) {
+        await steps.getByRole('switch', { name: 'My metadata is in a separate folder' }).click();
+        await steps.getByRole('textbox', { name: 'Metadata folder in the workspace' }).fill('artwork');
+        await setupScreen(page, 'emby-movie-volume');
+      }
       await steps.getByLabel('New folder', { exact: true }).fill(destination);
       await steps.getByRole('switch', { name: 'The other server is stopped' }).click();
       await setupScreen(page, prefix + '-source');
@@ -213,7 +221,7 @@ async function roundTrip(t, populated) {
       await setupScreen(page, prefix + '-review');
       await steps.locator('details summary').click();
       const details = await steps.innerText();
-      assert.ok(details.includes(join(again ? returned : original, 'metadata')));
+      assert.ok(details.includes(again ? join(returned, 'metadata') : artwork ?? join(original, 'metadata')));
       assert.ok(details.includes(join(workspace, destination, 'data/metadata')));
       if (populated) assert.match(details, /Metadata files · [1-9]\d*/);
       await setupScreen(page, prefix + '-folders');
