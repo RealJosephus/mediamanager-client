@@ -3,6 +3,23 @@ import { createRequire } from 'node:module';
 import { lstat, mkdir, readdir, statfs, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
+export function handoffCategory(local, active) {
+  if (active) return 'activeArtwork';
+  // Every running installation writes the SDK's metadata exports under
+  // node_modules. Count those modules even in a staged or retained instance.
+  if (/\/data\/plugins\/node\/node_modules\/@mediamanager\/plugin-sdk\/metadata\/[\w-]+\.js$/.test(local))
+    return 'pluginModules';
+  const receipt = local.includes('/.mediamanager-exchange/');
+  if (/\/(?:library|users|jellyfin|postgres-input)\.db(?:-wal|-shm|-journal)?$/.test(local)) {
+    if (receipt) return 'retainedCatalog';
+    if (/\/(?:\.staging|\.mm-exchange-[a-f0-9]+)\//.test(local)) return 'buildingCatalog';
+    return 'installationCatalogs';
+  }
+  if (/\/(?:source-|input-|template-|inactive-)?metadata\//.test(local)) return 'extraArtwork';
+  if (local.includes('/.mediamanager-exchange/origin/')) return 'privateReturnFiles';
+  return receipt ? 'exchangeRecords' : 'other';
+}
+
 // Measure only disposable CI fixtures. PG lives in a service container.
 // Allocated file bytes can double-count reflinks. Free space also sees
 // unrelated activity and open temporary files. Neither is a peak guarantee.
@@ -18,7 +35,7 @@ export async function watchHandoff(work, artwork, name) {
     const volumes = {}, seen = new Set();
     async function visit(file) {
       try {
-        const info = await lstat(file);
+        const info = await lstat(file, { bigint: true });
         const id = info.dev + '/' + info.ino;
         if (seen.has(id)) return;
         seen.add(id);
@@ -34,17 +51,10 @@ export async function watchHandoff(work, artwork, name) {
         }
         if (!info.isFile()) return;
         const local = '/' + relative(work, file).split(sep).join('/');
-        const catalog = /\/(?:library|users|jellyfin|postgres-input)\.db(?:-wal|-shm|-journal)?$/.test(local);
-        const category = file.startsWith(artwork + sep) ? 'activeArtwork' :
-          /\/(?:metadata|source-metadata|input-metadata|template-metadata)\//.test(local) ? 'extraArtwork' :
-          catalog && local.includes('/.mediamanager-exchange/') ? 'retainedCatalog' :
-          catalog && /\/(?:\.staging|\.mm-exchange-[a-f0-9]+)\//.test(local) ? 'buildingCatalog' :
-          catalog ? 'installationCatalogs' :
-          local.includes('/.mediamanager-exchange/origin/') ? 'privateReturnFiles' :
-          local.includes('/.mediamanager-exchange/') ? 'exchangeRecords' : 'other';
+        const category = handoffCategory(local, file.startsWith(artwork + sep));
         const { logical, allocated } = volumes[device];
-        logical[category] = (logical[category] ?? 0) + info.size;
-        allocated[category] = (allocated[category] ?? 0) + info.blocks * 512;
+        logical[category] = (logical[category] ?? 0) + Number(info.size);
+        allocated[category] = (allocated[category] ?? 0) + Number(info.blocks) * 512;
       } catch (error) {
         if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
       }

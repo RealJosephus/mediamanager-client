@@ -13,7 +13,7 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { receiverFixture } from './ssh-receiver.mjs';
-import { watchHandoff } from './handoff-space.mjs';
+import { handoffCategory, watchHandoff } from './handoff-space.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
@@ -22,6 +22,20 @@ import { migrationFlow } from '../../packages/plugins/source-mediamanager/migrat
 
 const manifest = JSON.parse(await readFile('packages/plugins/source-mediamanager/manifest.json', 'utf8'));
 const guide = manifest.connectionGuide;
+
+test('storage evidence separates generated SDK modules from extra artwork and retained catalogs', () => {
+  const sdk = '/setup/data/plugins/node/node_modules/@mediamanager/plugin-sdk/metadata/';
+  assert.equal(handoffCategory(sdk + 'image-assets.js'), 'pluginModules');
+  assert.equal(handoffCategory(sdk + 'image-assets.png'), 'extraArtwork');
+  assert.equal(handoffCategory('/setup/data/metadata/image-assets.js'), 'extraArtwork');
+  assert.equal(handoffCategory('/artwork/metadata/library/poster.png', true), 'activeArtwork');
+  for (const dir of ['metadata', 'source-metadata', 'input-metadata', 'template-metadata', 'inactive-metadata'])
+    assert.equal(handoffCategory('/.mm-exchange-cafe/' + dir + '/library/poster.png'), 'extraArtwork');
+  assert.equal(handoffCategory('/.mm-exchange-cafe/postgres-input.db-journal'), 'buildingCatalog');
+  assert.equal(handoffCategory('/new/.staging/data/data/jellyfin.db'), 'buildingCatalog');
+  assert.equal(handoffCategory('/new/.mediamanager-exchange/origin/data/library.db'), 'retainedCatalog');
+  assert.equal(handoffCategory('/new/.mediamanager-exchange/origin/data/users.db-wal'), 'retainedCatalog');
+});
 
 test('all four directions distinguish the two deployments, operator access and storage', () => {
   const keys = new Set();
