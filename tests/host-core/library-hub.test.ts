@@ -3224,6 +3224,50 @@ test('a discovery lookup preserves only the episode layout across cache hits, up
   await hub.signOut();
 });
 
+test('movie pages cannot turn inaccessible records into playback targets when merging accounts', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect({ label }) {
+      const name = String(label);
+      const entry = { id: name, title: name, providerIds: { tmdb: '81' }, overview: '', position: 0, duration: 90 };
+      return { serverId: name, serverName: name, userId: 'viewer', playable: true, playbackAllowed: name !== 'readonly',
+        async signOut() {},
+        async browseMovies(_, offset) {
+          if (offset) return { entries: [{ ...entry, id: 'allowed', title: 'Allowed', playable: true }], next: null, total: 4 };
+          if (name === 'limited') return { entries: [
+            { ...entry, kind: 'movie', playable: false }, { ...entry, id: 'missing', missing: true },
+            { ...entry, id: 'episode', kind: 'episode', playable: true },
+          ], next: 3, total: 4 };
+          return { entries: [{ ...entry, kind: 'movie', playable: name !== 'readonly' }], next: null };
+        },
+        async browseSeries() {
+          return { entries: [{ ...entry, kind: 'series', playable: false }], next: null };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  const connect = (label: string) => hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: { label } });
+  const limited = await connect('limited');
+  await connect('readonly');
+  await connect('other');
+  assert.deepEqual(await hub.browse('', 0, false, limited.slotId), { entries: [], next: 3, total: 4 });
+  const first = await hub.browseMerged('movie');
+  assert.deepEqual(first.warnings, []);
+  assert.equal(first.entries.length, 1);
+  assert.ok(first.cursor);
+  const selected = await hub.resolveMergedEntry(first.entries[0]!);
+  assert.equal(selected.targetItemId, 'other');
+  assert.deepEqual(selected.playableSources.map(row => row.itemId), ['other']);
+  assert.deepEqual(selected.allSources.filter(row => row.restricted).map(row => row.itemId), ['readonly']);
+  const next = await hub.browseMerged('movie', '', { cursor: first.cursor });
+  assert.deepEqual(next.entries[0]!.playableSources.map(row => row.itemId).sort(), ['allowed', 'other']);
+  assert.deepEqual((await mediaStore.listCachedMedia('movie')).map(row => row.itemId).sort(), ['allowed', 'other']);
+  const shows = await hub.browseMerged('series');
+  assert.deepEqual(shows.entries[0]!.playableSources.map(row => row.itemId).sort(), ['limited', 'other']);
+});
+
 test('a malformed catalog page cannot pollute discovery or prevent retrying only the failed source', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const calls: string[] = [];
@@ -3238,6 +3282,7 @@ test('a malformed catalog page cannot pollute discovery or prevent retrying only
           const id = !offset ? name : fault || 'last';
           const entry = { id, title: offset && fault === 'title' ? ' ' : id, year: 2001, overview: '',
             providerIds: { tmdb: offset ? '3' : name === 'a' ? '1' : '2' }, position: 0, duration: 90 };
+          if (offset && fault === 'overlap') return { entries: [entry, { ...entry, id: 'extra' }], next: offset + 1 };
           return { entries: offset && fault === 'duplicate' ? [entry, { ...entry, providerIds: { tmdb: '4' } }] : [entry],
             total: offset && fault === 'total' ? 20 : undefined,
             next: name === 'a' && (!offset || fault === 'cursor') ? 20 : null };
@@ -3250,7 +3295,7 @@ test('a malformed catalog page cannot pollute discovery or prevent retrying only
   const first = await hub.browseMerged('movie');
   assert.ok(first.cursor);
   let cursor = first.cursor;
-  for (fault of ['cursor', 'title', 'duplicate', 'total']) {
+  for (fault of ['cursor', 'title', 'duplicate', 'total', 'overlap']) {
     const page = await hub.browseMerged('movie', '', { cursor });
     assert.deepEqual(page.warnings, ['a']);
     assert.deepEqual(page.entries.map(row => row.title).sort(), ['a', 'b']);
@@ -3262,7 +3307,7 @@ test('a malformed catalog page cannot pollute discovery or prevent retrying only
   const recovered = await hub.browseMerged('movie', '', { cursor });
   assert.deepEqual(recovered.warnings, []);
   assert.deepEqual(recovered.entries.map(row => row.title).sort(), ['a', 'b', 'last']);
-  assert.deepEqual(calls.slice(2), Array(5).fill('a/20'));
+  assert.deepEqual(calls.slice(2), Array(6).fill('a/20'));
 });
 
 test('merged windows page each plugin independently and reassess provider conflicts across page boundaries', async () => {

@@ -767,7 +767,8 @@ export function createLibraryHub(
   type VideoIdentity = Pick<SourceMediaCard, 'id' | 'title' | 'providerIds' | 'episodeOrder'>;
 
   function checkCatalogPage(page: { entries: readonly VideoIdentity[]; next: number | null; total?: number }, offset: number, mixed = false) {
-    if (!Array.isArray(page.entries) || page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset)
+    if (!Array.isArray(page.entries) || page.next !== null && (!Number.isSafeInteger(page.next)
+      || page.next <= offset || page.next < offset + page.entries.length)
       || page.total !== undefined && (!Number.isSafeInteger(page.total) || page.total < 0
         || page.entries.length && page.total < offset + page.entries.length
         || page.next !== null && page.next >= page.total)) throw new Error('response');
@@ -780,11 +781,15 @@ export function createLibraryHub(
     }
   }
 
-  function catalogIdentity(row: VideoIdentity, domain: 'movie' | 'series', resume = false) {
+  function catalogIdentity(row: VideoIdentity, domain: 'movie' | 'series',
+    { resume, readOnly }: { resume?: boolean; readOnly?: boolean } = {}) {
     // Continue watching can mix movies, recordings and episodes. Only a
     // typed movie from that shelf can seed an external movie ID lookup.
     if ('kind' in row ? row.kind !== domain : resume) return false;
-    return !('missing' in row && row.missing) && (domain === 'series' || !('playable' in row && row.playable === false));
+    if ('missing' in row && row.missing) return false;
+    // A series is a folder. A read-only account can still supply artwork,
+    // but an individual denied movie must never become a playable edition.
+    return readOnly || domain === 'series' || !('playable' in row && row.playable === false);
   }
 
   async function rememberVideos(runtime: SlotRuntime, domain: 'movie' | 'series', rows: readonly VideoIdentity[], cachedAt: number) {
@@ -853,11 +858,12 @@ export function createLibraryHub(
     if (!page) throw new Error('unsupported');
     access.check();
     checkCatalogPage(page, offset, resume);
-    const identities = page.entries.filter(row => catalogIdentity(row, domain, resume));
-    await rememberVideos(runtime, domain, identities, cachedAt);
+    const readOnly = !runtime.slot.playable || runtime.session.playbackAllowed === false;
+    const entries = page.entries.filter(row => catalogIdentity(row, domain, { resume, readOnly }));
+    if (!readOnly) await rememberVideos(runtime, domain, entries, cachedAt);
     if (!batch) await access.verify();
     access.check();
-    return page;
+    return resume || entries.length === page.entries.length ? page : { ...page, entries };
   }
 
   function sameWatchAccount(left: ConnectionSlot, right: ConnectionSlot) {
@@ -1974,8 +1980,7 @@ export function createLibraryHub(
       // may hide inaccessible rows, so its count belongs to the source cursor.
       if (total !== undefined && page.total !== total) throw new Error('response');
       total = page.total;
-      if (total !== undefined && (!Number.isSafeInteger(total) || total < offset + page.entries.length ||
-        (page.next !== null && (page.next >= total || page.next < offset + page.entries.length)) ||
+      if (total !== undefined && (total < offset + page.entries.length ||
         (lookup && page.next === null && offset + page.entries.length !== total))) throw new Error('response');
       for (const row of page.entries) {
         if (seen.has(row.id)) throw new Error('response');
@@ -3923,6 +3928,7 @@ export function createLibraryHub(
         for (const entry of page.entries) {
           const type = domain === 'trending' ? 'domain' in entry && entry.domain : domain;
           if (type !== 'movie' && type !== 'series') throw new Error('response');
+          if (domain === 'trending' && !catalogIdentity(entry, type, { readOnly: true })) continue;
           append(videoCandidate(entry, type, { ...runtime.slot, playbackAllowed: runtime.session.playbackAllowed }));
         }
         return { entries: [...entries.values()], next: page.next, failed: false, pageCount: (prior?.pageCount ?? 0) + 1 };

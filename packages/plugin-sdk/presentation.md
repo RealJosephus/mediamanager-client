@@ -19,6 +19,13 @@ The host verifies all pages before caching positive results within the account's
 catalog scope. Sources without this method use the existing title search and
 the same provider ID checks. Normal shelf browsing is independent of this hook.
 
+Movie and series pages use absolute offsets in the original result set. Advance
+past all returned rows, including any the source hides. Keep series folders
+browsable even when the folder itself cannot play. An individual movie marked
+unplayable on a playback account cannot serve as a playable edition. Read-only
+accounts can still provide artwork. The resume shelf can mix video kinds and
+only explicitly identified, playable movies contribute to the movie index.
+
 The final optional argument to `browseMovies`, `browseSeries`, `browseTrending`,
 `catalogDetails`, `matchCatalog`, `details`, `seriesSeasons`, `seasonEpisodes`,
 `missingEpisodes`, `nextUp` and `videoExtras` is an operation-local abort signal. Forward
