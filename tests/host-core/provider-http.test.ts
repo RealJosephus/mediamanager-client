@@ -95,6 +95,7 @@ for (const mode of ['paused', 'reading', 'cancel', 'download', 'shutdown']) {
 test('a bounded response crosses the provider port once after EOF and still supports cancellation', { timeout: 8000 }, async t => {
   const base = 'https://library.example';
   const entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
   const requests: string[] = [];
   const http = providerRequests(access(base), {
     async fetch(input) {
@@ -103,20 +104,27 @@ test('a bounded response crosses the provider port once after EOF and still supp
       return new Response(new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(Uint8Array.of(1, 2));
-          if (path === '/pending') return;
+          if (path === '/pending' || path === '/invalid-status') return;
           if (path !== '/short') controller.enqueue(Uint8Array.of(3, 4));
           if (path === '/extra') controller.enqueue(Uint8Array.of(5));
           controller.close();
         },
         pull() { if (path === '/pending') entered.resolve(); },
-        cancel() { cancelled.resolve(); },
+        cancel() {
+          if (path === '/pending') cancelled.resolve();
+          if (path === '/invalid-status') released.resolve();
+        },
       }), { headers });
     },
   });
   const { port1, port2 } = new MessageChannel();
   const host = providerChannel(port1, async (method, [key, request]) => {
     requests.push(method);
-    if (method === 'fetch') return http.start(Number(key), request as ProviderHttpRequest);
+    if (method === 'fetch') {
+      const options = request as ProviderHttpRequest;
+      const meta = await http.start(Number(key), options);
+      return options.url === base + '/invalid-status' ? { ...meta, status: 700 } : meta;
+    }
     if (method === 'abort') return http.abort(Number(key));
     assert.equal(method, 'read');
     return http.read(Number(key));
@@ -137,6 +145,9 @@ test('a bounded response crosses the provider port once after EOF and still supp
   await entered.promise;
   controller.abort();
   await Promise.all([pending, cancelled.promise]);
+  assert.deepEqual(requests.splice(0), ['fetch', 'abort']);
+  await assert.rejects(scopedFetch(base + '/invalid-status'), RangeError);
+  await released.promise;
   assert.deepEqual(requests.splice(0), ['fetch', 'abort']);
   const streamed = await scopedFetch(base + '/ordinary');
   assert.deepEqual(new Uint8Array(await streamed.arrayBuffer()), Uint8Array.of(1, 2, 3, 4));

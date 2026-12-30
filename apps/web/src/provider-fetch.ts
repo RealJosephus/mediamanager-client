@@ -30,11 +30,13 @@ export function providerFetch(call: ReturnType<typeof providerChannel>['call']) 
       void cancel();
     }
     signal.addEventListener('abort', abort, { once: true });
+    let received = false;
     try {
       const options: ProviderHttpRequest = { url: request.url, method: request.method, headers: Array.from(request.headers),
         body, redirect: request.redirect, keepalive: request.keepalive, timeoutMs: init?.timeoutMs,
         bufferResponseBytes: init?.bufferResponseBytes, sessionCookies: init?.sessionCookies };
       const meta = await call<ProviderHttpResponse>('fetch', id, options);
+      received = true;
       if (signal.aborted) throw Error('aborted');
       if (meta.empty || meta.bufferedBody) finish();
       const stream = !active ? null : new ReadableStream<Uint8Array<ArrayBuffer>>({
@@ -54,7 +56,10 @@ export function providerFetch(call: ReturnType<typeof providerChannel>['call']) 
       if (stream) originals.set(response, { id, finish, body: response.body });
       return response;
     } catch (error) {
-      void cancel();
+      // The host releases a rejected fetch before replying. Only a successful
+      // handoff can leave a body behind if Response construction then fails.
+      if (received) void cancel();
+      else finish();
       if (signal.aborted) throw Error('aborted');
       throw error;
     }
