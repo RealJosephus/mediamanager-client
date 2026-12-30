@@ -88,7 +88,7 @@ export async function checkEmptySetup(browser, base) {
 
 // A fresh browser must recover the position from the server. No local
 // session, previous page state or cached player can supply the answer.
-export async function resumeMovie(browser, url, password, user, movie, ticks, step, play = true) {
+export async function resumeMovie(browser, url, password, user, movie, ticks, step, play = true, inspectDetails) {
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(20000);
   const control = name => page.getByRole('button', { name, exact: true });
@@ -117,6 +117,7 @@ export async function resumeMovie(browser, url, password, user, movie, ticks, st
     const seconds = ticks / 10_000_000;
     const label = Math.floor(seconds / 60) + ':' + String(Math.floor(seconds) % 60).padStart(2, '0');
     assert.equal(await resume.innerText(), 'Resume at ' + label);
+    if (inspectDetails) await inspectDetails(page);
     await setupScreen(page, step + '-progress', 'Resume restored media', '.detail-sheet[open] .detail-start');
     if (!play) return ticks;
     await resume.click();

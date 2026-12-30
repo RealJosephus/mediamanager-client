@@ -60,6 +60,7 @@ test('an Emby movie keeps its NFO, poster and playback position through the wiza
 const filmTitle = 'Crête & Soleil';
 const plot = 'A winter walk above the lake.';
 const startingTicks = 120 * 10_000_000;
+const returningTicks = 150 * 10_000_000;
 async function createFilm(movies) {
   const folder = join(movies, 'Winter (2026)');
   await mkdir(folder, { recursive: true });
@@ -69,16 +70,20 @@ async function createFilm(movies) {
     '-cpu-used', '5', '-b:v', '128k', '-g', '12', '-c:a', 'libopus', film]);
   await writeFile(nfo, '\ufeff<?xml version="1.0" encoding="UTF-8"?>\r\n<movie><title>Crête &amp; Soleil</title>' +
     '<year>2026</year><plot>' + plot + '</plot><lockdata>true</lockdata><extra keep="true">private</extra></movie>\r\n');
-  return [film, nfo];
+  const captions = join(folder, 'Winter (2026).eng.srt');
+  await writeFile(captions, '1\r\n00:01:59,000 --> 00:02:06,000\r\nAbove the lake.\r\n');
+  return [film, nfo, captions];
 }
 async function movieItem(request, user) {
   for (let attempt = 0; attempt < 75; attempt++) {
     const response = await request('Items?' + new URLSearchParams({ UserId: user.Id, Recursive: 'true',
-      IncludeItemTypes: 'Movie', Fields: 'Overview,Path,MediaSources', EnableUserData: 'true' }));
+      IncludeItemTypes: 'Movie', Fields: 'Overview,Path,MediaSources,MediaStreams', EnableUserData: 'true' }));
     const { Items } = await response.json();
     const film = Items.find(item => item.Name === filmTitle && item.MediaSources?.some(source => source.RunTimeTicks > startingTicks));
     if (film) {
       assert.equal(film.Overview, plot);
+      assert.ok([...(film.MediaStreams ?? []), ...film.MediaSources.flatMap(source => source.MediaStreams ?? [])]
+        .some(stream => stream.Type === 'Subtitle' && stream.IsExternal), 'Missing external subtitle');
       return film;
     }
     if (attempt === 74) assert.fail('Movie scan returned ' + JSON.stringify(Items.map(({ Name, Path }) => ({ Name, Path }))));
@@ -92,6 +97,18 @@ async function posterPixels(request, film) {
   assert.equal(pixels.length, 240 * 360 * 3);
   return pixels;
 }
+function makePoster(reversed = false) {
+  return execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=240x360',
+    ...reversed ? ['-vf', 'hflip'] : [], '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1']);
+}
+async function setEmbyPosition(request, user, item, ticks) {
+  const play = { ItemId: item.Id, MediaSourceId: item.MediaSources[0].Id, PlaySessionId: randomUUID(),
+    PlayMethod: 'DirectPlay', CanSeek: true, IsPaused: false };
+  await request('Sessions/Playing', { ...play, PositionTicks: 0 });
+  await request('Sessions/Playing/Progress', { ...play, PositionTicks: ticks });
+  await request('Sessions/Playing/Stopped', { ...play, PositionTicks: ticks });
+  assert.equal((await movieItem(request, user)).UserData.PlaybackPositionTicks, ticks);
+}
 async function seedLibrary(request, user, movies) {
   await request('Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: movies }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
@@ -99,15 +116,8 @@ async function seedLibrary(request, user, movies) {
   });
   await request('Library/Refresh', {});
   const item = await movieItem(request, user);
-  const poster = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=240x360',
-    '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1']);
-  await request('Items/' + item.Id + '/Images/Primary', poster);
-  const play = { ItemId: item.Id, MediaSourceId: item.MediaSources[0].Id, PlaySessionId: randomUUID(),
-    PlayMethod: 'DirectPlay', CanSeek: true, IsPaused: false };
-  await request('Sessions/Playing', { ...play, PositionTicks: 0 });
-  await request('Sessions/Playing/Progress', { ...play, PositionTicks: startingTicks });
-  await request('Sessions/Playing/Stopped', { ...play, PositionTicks: startingTicks });
-  assert.equal((await movieItem(request, user)).UserData.PlaybackPositionTicks, startingTicks);
+  await request('Items/' + item.Id + '/Images/Primary', makePoster());
+  await setEmbyPosition(request, user, item, startingTicks);
   return { id: item.Id, poster: await posterPixels(request, item) };
 }
 
@@ -126,8 +136,7 @@ async function roundTrip(t, populated) {
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
   const movies = populated ? join(workspace, 'movies') : undefined;
   const resources = populated ? await createFilm(movies) : [];
-  const prefix = populated ? 'emby-movie' : 'emby';
-  let sourceMovie, played;
+  let sourceMovie, played, managerId, updatedPoster;
   await mkdir(original);
   const name = 'Owner', oldPassword = randomUUID(), readerPassword = randomUUID();
   const serverSettings = { ServerName: 'Cinema & TV', UICulture: 'de-DE',
@@ -170,7 +179,9 @@ async function roundTrip(t, populated) {
   const initial = await sourceHashes();
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
     MEDIAMANAGER_INSTANCE: media };
-  async function importInBrowser(base) {
+  async function importInBrowser(base, again = false) {
+    const prefix = again ? 'emby-return' : populated ? 'emby-movie' : 'emby';
+    const destination = again ? 'Second import' : 'Browser import';
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
@@ -187,14 +198,14 @@ async function roundTrip(t, populated) {
       await steps.getByRole('button', { name: /Source.*Emby.*Native installation/ }).click();
       await page.getByRole('option', { name: 'Docker container' }).click();
       await button('Continue').click();
-      await steps.getByLabel('New folder', { exact: true }).fill('Browser import');
+      await steps.getByLabel('New folder', { exact: true }).fill(destination);
       await steps.getByRole('switch', { name: 'The other server is stopped' }).click();
       await setupScreen(page, prefix + '-source');
       await button('Review').click();
       await steps.getByRole('heading', { name: /^(Media folders|Review migration)$/ }).waitFor();
       if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) await button('Review').click();
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
-      assert.match(await steps.innerText(), /original Emby account/);
+      assert.match(await steps.innerText(), again ? /previous MediaManager password/ : /original Emby account/);
       assert.match(await steps.innerText(), /SQLite · /);
       assert.match(await steps.innerText(), /Metadata · /);
       assert.match(await steps.innerText(), /Convert references and preserve original files/);
@@ -202,8 +213,8 @@ async function roundTrip(t, populated) {
       await setupScreen(page, prefix + '-review');
       await steps.locator('details summary').click();
       const details = await steps.innerText();
-      assert.ok(details.includes(join(original, 'metadata')));
-      assert.ok(details.includes(join(workspace, 'Browser import/data/metadata')));
+      assert.ok(details.includes(join(again ? returned : original, 'metadata')));
+      assert.ok(details.includes(join(workspace, destination, 'data/metadata')));
       if (populated) assert.match(details, /Metadata files · [1-9]\d*/);
       await setupScreen(page, prefix + '-folders');
       await steps.locator('details summary').click();
@@ -212,7 +223,7 @@ async function roundTrip(t, populated) {
       try { await button('Switch and sign in').waitFor({ timeout: 60000 }); }
       catch (error) {
         await setupScreen(page, prefix + '-interrupted');
-        const report = await readFile(join(workspace, 'Browser import/.mediamanager-exchange/report.json'), 'utf8').catch(() => undefined);
+        const report = await readFile(join(workspace, destination, '.mediamanager-exchange/report.json'), 'utf8').catch(() => undefined);
         if (report) t.diagnostic(JSON.stringify(JSON.parse(report).issues.map(({ status, field, reason }) => ({ status, field, reason }))));
         throw error;
       }
@@ -222,7 +233,7 @@ async function roundTrip(t, populated) {
       const login = page.getByRole('button', { name: 'Sign in', exact: true });
       await login.waitFor({ timeout: 40000 });
       const target = JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8'));
-      assert.equal(target.instancePath, join(workspace, 'Browser import'));
+      assert.equal(target.instancePath, join(workspace, destination));
       assert.match(target.postgresSchema, /^media_[a-f0-9]{32}$/);
       t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({
         connectionString: environment.MEDIAMANAGER_POSTGRES, schema: target.postgresSchema })));
@@ -247,22 +258,42 @@ async function roundTrip(t, populated) {
         };
         const item = await movieItem(request, result.User);
         assert.equal(item.Path, resources[0]);
-        assert.ok((await posterPixels(request, item)).equals(sourceMovie.poster), 'The imported poster changed');
+        assert.ok((await posterPixels(request, item)).equals(again ? updatedPoster : sourceMovie.poster), 'The imported poster changed');
+        if (again) {
+          assert.equal(result.ServerId, managerId);
+          assert.equal(item.UserData.IsFavorite, true);
+        } else managerId = result.ServerId;
         environment.MEDIAMANAGER_INSTANCE = target.instancePath;
         environment.MEDIAMANAGER_POSTGRES_SCHEMA = target.postgresSchema;
         environment.MEDIAMANAGER_STORAGE = target.storageConfigurationPath;
         await page.close();
-        played = await resumeMovie(browser, base, oldPassword, result.User, item, startingTicks, prefix);
+        played = await resumeMovie(browser, base, oldPassword, result.User, item, again ? returningTicks : startingTicks,
+          prefix, true, async tab => {
+            const sheet = tab.locator('.detail-sheet[open]');
+            await tab.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
+            if (!again) await sheet.getByRole('button', { name: 'Favorite', exact: true }).click();
+            await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
+          });
+        if (!again) {
+          const replaced = await fetch(base + '/Items/' + item.Id + '/Images/Primary', { method: 'POST',
+            headers: { Authorization: 'MediaBrowser Token="' + result.AccessToken + '"', 'Content-Type': 'image/png' },
+            body: makePoster(true).toString('base64') });
+          assert.ok(replaced.ok, 'Poster update returned ' + replaced.status);
+          updatedPoster = await posterPixels(request, item);
+          assert.ok(!updatedPoster.equals(sourceMovie.poster));
+        }
       }
       assert.deepEqual(await sourceHashes(), initial);
     } finally { await browser.close(); }
   }
   async function perform(direction, folder) {
     const inbound = direction === 'from-emby';
+    const again = inbound && folder === 'again';
     const selected = { ...environment, MEDIAMANAGER_MIGRATION_WORKSPACE: workspace,
-      MEDIAMANAGER_MIGRATION_EMBY: original };
+      MEDIAMANAGER_MIGRATION_EMBY: again ? returned : original };
     if (inbound) {
-      selected.MEDIAMANAGER_INSTANCE = join(workspace, 'setup');
+      delete selected.MEDIAMANAGER_STORAGE;
+      selected.MEDIAMANAGER_INSTANCE = join(workspace, again ? 'setup-again' : 'setup');
       selected.MEDIAMANAGER_POSTGRES_SCHEMA = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
       await prepareInstance(['--new', selected.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES',
         '--schema', selected.MEDIAMANAGER_POSTGRES_SCHEMA], selected);
@@ -280,7 +311,7 @@ async function roundTrip(t, populated) {
     }
     let flow, ticket;
     try {
-      if (inbound && populated) return await importInBrowser(server.base);
+      if (inbound && populated) return await importInBrowser(server.base, again);
       const login = !inbound && await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: oldPassword })).json();
       const storage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', randomUUID());
       if (login) await storage.set('session', JSON.stringify({ address: server.base, login }));
@@ -439,8 +470,10 @@ async function roundTrip(t, populated) {
       const item = await movieItem(request, user);
       assert.equal(item.Id, sourceMovie.id);
       assert.equal(item.Path, resources[0]);
-      assert.ok((await posterPixels(request, item)).equals(sourceMovie.poster), 'The returned poster changed');
+      assert.ok((await posterPixels(request, item)).equals(updatedPoster), 'The returned poster changed');
+      assert.equal(item.UserData.IsFavorite, true);
       assert.ok(played > startingTicks && Math.abs(played - item.UserData.PlaybackPositionTicks) < 10_000_000);
+      await setEmbyPosition(request, user, item, returningTicks);
     }
     assert.ok((await (await request('Users')).json()).some(row => row.Name === 'Reader' && !row.Policy.IsAdministrator));
     const reader = await request('Users/AuthenticateByName', { Username: 'Reader', Pw: readerPassword });
@@ -449,6 +482,8 @@ async function roundTrip(t, populated) {
     checkPlayback(reader);
   }, movies);
   if (populated) {
+    await perform('from-emby', 'again');
+    assert.ok(played > returningTicks);
     assert.deepEqual(await sourceHashes(), initial);
     return;
   }
