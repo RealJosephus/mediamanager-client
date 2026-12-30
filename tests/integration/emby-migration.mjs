@@ -18,11 +18,11 @@ const image = 'emby/embyserver:latest';
 function docker(...args) {
   return execFileSync('docker', args, { timeout: 120000, encoding: 'utf8' }).trim();
 }
-async function withEmby(folder, run, movies, artwork) {
+async function withEmby(folder, run, movies, artwork, mount = '/config/metadata') {
   const name = 'exchange-' + randomUUID();
   docker('run', '-d', '--rm', '--name', name, '-p', '127.0.0.1::8096', '--mount', 'type=bind,source=' + folder + ',target=/config',
     ...movies ? ['--mount', 'type=bind,source=' + movies + ',target=' + movies + ',readonly'] : [],
-    ...artwork ? ['--mount', 'type=bind,source=' + artwork + ',target=/config/metadata'] : [],
+    ...artwork ? ['--mount', 'type=bind,source=' + artwork + ',target=' + mount] : [],
     '--env', 'UID=' + process.getuid(), '--env', 'GID=' + process.getgid(), image);
   try {
     const root = 'http://' + docker('port', name, '8096/tcp') + '/emby/';
@@ -137,8 +137,8 @@ async function roundTrip(t, populated) {
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
   const movies = populated ? join(workspace, 'movies') : undefined;
-  const artwork = populated ? join(workspace, 'artwork') : undefined;
-  if (artwork) await mkdir(artwork);
+  const artwork = populated ? join(workspace, 'artwork/metadata') : undefined;
+  if (artwork) await mkdir(artwork, { recursive: true });
   const resources = populated ? await createFilm(movies) : [];
   let sourceMovie, played, managerId, updatedPoster;
   await mkdir(original);
@@ -202,9 +202,12 @@ async function roundTrip(t, populated) {
       await steps.getByRole('button', { name: /Source.*Emby.*Native installation/ }).click();
       await page.getByRole('option', { name: 'Docker container' }).click();
       await button('Continue').click();
+      const reuse = steps.getByRole('switch', { name: 'Reuse the original metadata folder' });
+      assert.equal(await reuse.getAttribute('aria-checked'), 'true');
+      if (!populated) await reuse.click(); // Also cover an explicitly independent installation.
       if (artwork && !again) {
         await steps.getByRole('switch', { name: 'My metadata is in a separate folder' }).click();
-        await steps.getByRole('textbox', { name: 'Metadata folder in the workspace' }).fill('artwork');
+        await steps.getByRole('textbox', { name: 'Metadata folder in the workspace' }).fill('artwork/metadata');
         await setupScreen(page, 'emby-movie-volume');
       }
       await steps.getByLabel('New folder', { exact: true }).fill(destination);
@@ -217,14 +220,20 @@ async function roundTrip(t, populated) {
       assert.match(await steps.innerText(), again ? /previous MediaManager password/ : /original Emby account/);
       assert.match(await steps.innerText(), /SQLite · /);
       assert.match(await steps.innerText(), /Metadata · /);
-      assert.match(await steps.innerText(), /Convert references and preserve original files/);
-      assert.match(await steps.innerText(), /Includes the Emby databases and metadata kept for return/);
+      if (populated) {
+        assert.match(await steps.innerText(), /Reuse the original metadata folder/);
+        assert.match(await steps.innerText(), /Estimated database and metadata copies · 0 B/);
+        assert.doesNotMatch(await steps.innerText(), /working copy/);
+      } else {
+        assert.match(await steps.innerText(), /Convert references and preserve original files/);
+        assert.match(await steps.innerText(), /Includes the Emby databases and metadata kept for return/);
+      }
       assert.equal(await steps.locator('input[type=password]').count(), 0);
       await setupScreen(page, prefix + '-review');
       await steps.locator('details summary').click();
       const details = await steps.innerText();
-      assert.ok(details.includes(again ? join(returned, 'metadata') : artwork ?? join(original, 'metadata')));
-      assert.ok(details.includes(join(workspace, destination, 'data/metadata')));
+      assert.ok(details.includes(artwork ?? join(original, 'metadata')));
+      assert.equal(details.includes(join(workspace, destination, 'data/metadata')), !populated);
       if (populated) {
         assert.match(details, /Metadata files · [1-9]\d*/);
         assert.match(details, /(?:PNG|JPE?G|WEBP) × [1-9]\d*/);
@@ -232,6 +241,7 @@ async function roundTrip(t, populated) {
       }
       await metadataScreen(page, prefix);
       await steps.locator('details summary').click();
+      if (populated) await steps.getByRole('switch', { name: /allow only one server/ }).click();
       await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
       await button('Start migration').click();
       try { await button('Switch and sign in').waitFor({ timeout: 60000 }); }
@@ -242,6 +252,12 @@ async function roundTrip(t, populated) {
         throw error;
       }
       await setupScreen(page, prefix + '-switch');
+      if (populated) {
+        const { exists } = await read('src/migration/emby/files.js');
+        assert.equal(await exists(join(workspace, destination, '.mediamanager-exchange/origin')), false);
+        assert.equal(await exists(join(workspace, destination, 'data/metadata')), false);
+        assert.equal(await exists(join(workspace, destination, 'data/data/jellyfin.db')), false);
+      }
       assert.ok((await steps.innerText()).includes(new URL(base).port));
       await button('Switch and sign in').click();
       const login = page.getByRole('button', { name: 'Sign in', exact: true });
@@ -387,8 +403,8 @@ async function roundTrip(t, populated) {
         assert.equal(await storage.get('session'), null);
       }
       await submit({ source: inbound ? 'docker' : 'host', target: inbound ? 'host' : 'docker' });
-      assert.equal(page.schema.sections[0].fields.some(f => f.id === 'stopped'), inbound);
-      await submit({ name: folder, ...inbound && { stopped: true } });
+      assert.equal(page.schema.sections[0].fields.some(f => f.id === 'stopped'), inbound || populated);
+      await submit({ name: folder, ...inbound && { reuse: false }, ...(inbound || populated) && { stopped: true } });
       if (page.title === 'Media folders') await submit({});
       assert.equal(page.title, 'Review migration', page.description);
       if (inbound) {
@@ -396,7 +412,11 @@ async function roundTrip(t, populated) {
         assert.ok(!fields.some(field => ['ownerLogin', 'owner', 'password', 'repeat', 'username'].includes(field.id)));
         assert.match(page.description, /original Emby account/);
       }
-      await submit({ confirm: true });
+      if (populated) {
+        assert.match(page.description, /Reuse the original metadata folder/);
+        assert.match(page.description, /After handover/);
+      }
+      await submit({ confirm: true, ...populated && { exclusive: true } });
       for (let attempt = 0; attempt < 240 && page.title === 'Migration in progress'; attempt++) {
         await sleep(250);
         await submit({});
@@ -430,6 +450,14 @@ async function roundTrip(t, populated) {
       t.diagnostic(JSON.stringify({ direction, categories, records: report.sourceRecords, changes: report.changes,
         issueCounts: report.issueCounts, loginReviews: report.loginReviews }));
       if (!inbound) {
+        if (populated) {
+          assert.match(page.description, /MediaManager has stopped writing/);
+          assert.doesNotMatch(page.description, /MEDIAMANAGER_MIGRATION_PREVIOUS_SCHEMA/);
+          assert.equal((await fetch(server.base + '/System/Info/Public')).status, 503);
+          const { exists } = await read('src/migration/emby/files.js');
+          assert.equal(await exists(join(returned, 'metadata')), false);
+          assert.equal(await exists(join(returned, '.mediamanager-exchange/origin/data/data/jellyfin.db')), false);
+        }
         assert.equal(report.issues.length, 0, 'A managed library must return without manual steps.');
         assert.equal(page.title, 'Verification complete', page.description);
         assert.match(page.description, /keep their Emby passwords and access rules/);
@@ -501,7 +529,7 @@ async function roundTrip(t, populated) {
     assert.equal(reader.Id, readerId);
     assert.equal(reader.Policy.IsAdministrator, false);
     checkPlayback(reader);
-  }, movies);
+  }, movies, artwork, artwork);
   if (populated) {
     await perform('from-emby', 'again');
     assert.ok(played > returningTicks);

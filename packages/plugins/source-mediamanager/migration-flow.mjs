@@ -185,6 +185,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (problem === 'confirm') return tr('Check the migration details and confirm before continuing.');
     if (problem === 'exists' || problem === 'name' || problem === 'overlap') return tr('Choose an unused folder name outside the source.');
     if (problem === 'template' || problem === 'accounts') return tr('Provide a stopped Emby template with matching accounts.');
+    if (problem === 'original-catalog') return tr('Select the original Emby data folder. Keep its databases unchanged.');
+    if (problem === 'handoff-artwork') return tr('Mount the writable Emby artwork folder named metadata and try again.');
+    if (problem === 'handoff') return tr('Use the same migration mode as before. Check the original database and metadata mounts.');
+    if (problem === 'previous-schema') return tr('Reconnect the previous MediaManager database on this server.') +
+      '\nMEDIAMANAGER_MIGRATION_PREVIOUS_SCHEMA';
     if (problem === 'changed') return tr('The source or plan changed. Review it again.');
     if (problem === 'source') return tr('Choose one source under the workspace or set it on the server.');
     return tr('Check the server permissions, space and original files before retrying.');
@@ -265,6 +270,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       if (affected.length <= 2048) actions += '\n' + affected;
     }
     const lines = [
+      result.handedOff ? tr('MediaManager has stopped writing. Stop its service before starting the other server. Keep the original data and database.') : '',
+      result.handedOff ? tr('Metadata') + '\n' + clean(result.metadata) : '',
+      result.handedOff && result.reconnect && direction === 'to-emby' ? reason('previous-schema') + '\n' + clean(result.schema) : '',
       actions,
       signIn(result.restoredServerId),
       pendingLogins(result.pendingLogins),
@@ -421,20 +429,23 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (remote) fields.push(toggle('transfer', 'I approve sending the private database to this SSH receiver.'));
     if (reused) fields.push(toggle('exclusive', 'I will keep this folder and allow only one server to write to it.'));
     if (empty) fields.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
-    fields.push(toggle('confirm', 'I approve a brief outage and writing to the new destination.'));
+    fields.push(toggle('confirm', reused && returning ? 'Stop MediaManager and hand over this folder.' :
+      'I approve a brief outage and writing to the new destination.'));
     const folders = (storage?.folders ?? []).map(mediaPath);
     const copies = plan.estimatedCopyBytes;
     if (copies !== undefined && (!route.inbound || typeof copies !== 'string' || !/^\d{1,24}$/u.test(copies) ||
       typeof plan.copySpaceWarning !== 'boolean')) throw Error('response');
     const copyEstimate = copies === undefined ? '' : [
       tr('Estimated database and metadata copies') + ' · ' + capacity(copies),
-      direction === 'from-emby' && tr('Includes the Emby databases and metadata kept for return, plus a working copy of the metadata.'),
+      direction === 'from-emby' && !reused && tr('Includes the Emby databases and metadata kept for return, plus a working copy of the metadata.'),
+      reused && tr('Keep the original data folder and database. Both servers use the same artwork, one at a time.'),
       tr('Allow extra space for PostgreSQL, temporary files and other server data.'),
     ].filter(Boolean).join('\n');
     const copyWarning = plan.copySpaceWarning === true
       ? tr('The copies may fill this drive. Check copy-on-write support or choose a larger drive.') : '';
     const database = plan.databaseBytes ? ['SQLite', capacity(plan.databaseBytes),
-      plan.databaseMode === 'reserved-source' ? tr('Read in place') : plan.databaseMode === 'independent-copy' ? tr('Independent copy') : '']
+      plan.databaseMode === 'reserved-source' || plan.databaseMode === 'retained-source' ? tr('Read in place') :
+        plan.databaseMode === 'independent-copy' ? tr('Independent copy') : '']
       .filter(Boolean).join(' · ') : '';
     const artwork = plan.metadata || plan.metadataOutput ? [
       [tr('Metadata'), plan.metadataBytes && capacity(plan.metadataBytes)].filter(Boolean).join(' · '),
@@ -466,7 +477,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         ? tr('These Emby administrators keep their roles. A new password applies only to the selected account.') + '\n' +
           original.map(a => '• ' + clean(a.name)).join('\n') : '',
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
-      tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
+      reused && returning ? tr('After handover, only this result will be available. Keep the metadata mounted at the same path.')
+        : tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ];
     const summary = firstRun ? [
       [problem, copyWarning, tr('Source') + ' · ' + product, clean(plan.source), tr('New folder'), clean(plan.output)].filter(Boolean).join('\n'),
@@ -520,7 +532,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   }
   /** @param {ReturnType<typeof migrationRoute>} route
    * @param {{workspace:string,receiver?:string,template?:boolean,templatePath?:string,installations?:string[],suggestedName?:string,
-   *   canMapMetadata?:boolean,metadataPath?:string}} settings
+   *   canMapMetadata?:boolean,metadataPath?:string,canHandoff?:boolean,originalCatalog?:boolean}} settings
    * @param {string[]} tips @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function paths(route, settings, tips, problem = '', prior = {}) {
     /** @type {Field[]} */
@@ -531,6 +543,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.'),
       defaultValue: prior.receiver === true });
     const template = direction === 'to-emby' && settings.template === true;
+    const original = template && settings.originalCatalog === true;
+    const handoff = settings.canHandoff === true && !route.remote && !fresh && !route.account;
+    if (original && !handoff) return show(2, 'Review on the server', [reason('handoff')]);
     const chooseTemplate = template && !settings.templatePath;
     const pathField = chooseTemplate ? 'templateFolder' : 'source';
     const sources = route.inbound || chooseTemplate ? settings.installations ?? [] : [];
@@ -567,18 +582,21 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (fresh) fields.push({ id: 'port', kind: 'text', label: 'HTTP', required: true, defaultValue: String(prior.port ?? '8096') });
     if (route.canCompact) fields.push({ ...toggle('compact', 'Save space by reading the original database in place'),
       description: tr('Use a stopped local database. PostgreSQL still needs space. Your media can stay mounted.'),
-      defaultValue: prior.compact === undefined ? route.canReuse : prior.compact === true });
-    if (route.inbound && route.canReuse) fields.push({ ...toggle('reuse', 'Reuse the original metadata folder'),
-      description: tr('Changes to this folder also affect the old server. To keep a separate rollback copy, leave this off.'),
-      defaultValue: prior.reuse === true });
+      defaultValue: prior.compact === undefined ? handoff || route.canReuse : prior.compact === true });
+    if (!original && (handoff || route.inbound && route.canReuse)) fields.push({ ...toggle('reuse', 'Reuse the original metadata folder'),
+      description: handoff ? tr('Keep the original data folder and database. Both servers use the same artwork, one at a time.')
+        : tr('Changes to this folder also affect the old server. To keep a separate rollback copy, leave this off.'),
+      defaultValue: prior.reuse === undefined ? handoff : prior.reuse === true });
     const external = route.inbound || template;
     if (external) fields.push({ ...toggle('stopped', 'The other server is stopped'), defaultValue: prior.stopped === true });
-    const preparation = template ? [tr('Create the matching users in Emby, then stop it. MediaManager reads this folder and writes the result to a new one.'),
+    const preparation = template ? [tr(original ? 'Select the original Emby data folder. Keep its databases unchanged.'
+      : 'Create the matching users in Emby, then stop it. MediaManager reads this folder and writes the result to a new one.'),
       settings.templatePath ? tr('Emby program data folder') + '\n' + clean(settings.templatePath) : ''] : [];
     const fixedArtwork = route.inbound && settings.metadataPath ? tr('Metadata') + '\n' + clean(settings.metadataPath) : '';
     return show(2, 'Folders', [problem, clean(settings.workspace), fixedArtwork, ...tips, ...preparation], fields, 'Review', async (values, signal) => {
       if (external && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
       const { installation, separateMetadata, metadataFolder, ...input } = values;
+      if (original) input.reuse = true;
       if (mapArtwork && separateMetadata === true) {
         if (typeof metadataFolder !== 'string' || !metadataFolder.trim()) return paths(route, settings, tips, reason('artwork'), values);
         input.metadataFolder = metadataFolder;
@@ -638,7 +656,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     }
     const tips = [heading,
       route.inbound && route.readVolume ? tr('Stop the source container. Use its persistent data volume, including separate configuration mounts.') : '',
-      route.writeVolume ? tr('Bind the new folder to the destination container. Keep its old volume disconnected.') : '',
+      route.writeVolume ? tr('Mount the new data folder in the destination container. Keep any reused metadata mounted at the same path.') : '',
       values.location === 'transfer' ? tr('Stage a stopped copy on the receiving host. A database-only transfer can read PostgreSQL there.') : '',
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : ''].filter(Boolean);
     if (values.location === 'ssh') tips.push(tr('Verify the SSH host key first. Forward only to your own computer.') +

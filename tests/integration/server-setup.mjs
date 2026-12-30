@@ -1322,6 +1322,8 @@ test('production setup from the client survives a stopped database export and a 
       } else await steps.getByLabel('New folder', { exact: true }).fill(name);
       assert.equal(await steps.getByLabel('New PostgreSQL schema').count(), 0);
       const stopped = steps.getByRole('switch', { name: 'The other server is stopped' });
+      if (!receiver)
+        assert.equal(await steps.getByRole('switch', { name: 'Reuse the original metadata folder' }).getAttribute('aria-checked'), 'true');
       if (topic === 'from-jellyfin') {
         assert.equal(await steps.getByRole('switch', { name: /Save space by reading/ }).getAttribute('aria-checked'), 'true');
         await stopped.click();
@@ -1334,7 +1336,8 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, 'jellyfin-review');
         await steps.locator('details summary').click();
         assert.match(await steps.innerText(), /Metadata files · \d+/);
-        assert.ok((await steps.innerText()).includes(join(work, name, 'instance/data/metadata')));
+        assert.ok((await steps.innerText()).includes(join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata')));
+        assert.match(await steps.innerText(), /Estimated database and metadata copies · 0 B/);
         await metadataScreen(page, 'jellyfin');
       }
       if (topic === 'from-jellyfin') assert.ok((await steps.innerText()).includes(movies));
@@ -1348,9 +1351,18 @@ test('production setup from the client survives a stopped database export and a 
         await assert.rejects(readFile(receiver.output), { code: 'ENOENT' });
         await steps.getByRole('switch', { name: /I approve sending/ }).click();
       }
-      await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
+      if (!receiver) {
+        if (!inbound) await setupScreen(page, 'jellyfin-return-review');
+        await steps.getByRole('switch', { name: /allow only one server/ }).click();
+      }
+      await steps.getByRole('switch', { name: !receiver && !inbound ? /Stop MediaManager and hand over/ : /I approve a brief outage/ }).click();
       await button('Start migration').click();
-      await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 });
+      try { await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 }); }
+      catch (error) {
+        t.diagnostic(JSON.stringify({ topic, name, operations, step: (await steps.innerText()).slice(0, 750) }));
+        await setupScreen(page, 'jellyfin-interrupted-' + name, 'Migration interrupted', '.connection-steps');
+        throw error;
+      }
       assert.equal(operations.filter(action => action === 'execute').length, 1);
       assert.ok(operations.slice(operations.indexOf('execute') + 1).includes('status'));
       assert.ok(!operations.includes('activate'));
@@ -1414,14 +1426,19 @@ test('production setup from the client survives a stopped database export and a 
         assert.equal(login.User.Policy.IsAdministrator, true);
         return next;
       }
+      assert.match(await steps.innerText(), /MediaManager has stopped writing/);
+      assert.equal((await fetch(base + '/System/Info/Public')).status, 503);
+      await setupScreen(page, 'jellyfin-return-complete');
       await button('Done').click();
-      await button('Review on this server').waitFor();
       return join(work, name, 'instance');
     } finally {
       await page.close();
       await close();
     }
   }
+  // Run the independent transfer before handing off the local installation.
+  const receiver = await receiverFixture(t, seed.serverId);
+  await guided('to-jellyfin', 'ssh', undefined, receiver);
   const native = await guided('to-jellyfin', 'native');
   // Inspect the persisted identity before a scan can replace the record.
   // Its configuration moved with the instance. Its media did not move.
@@ -1435,8 +1452,6 @@ test('production setup from the client survives a stopped database export and a 
     archiveId = records[0].Id;
     assert.ok(archiveId);
   } finally { sqlite.close(); }
-  const receiver = await receiverFixture(t, seed.serverId);
-  await guided('to-jellyfin', 'ssh', undefined, receiver);
   const third = await guided('from-jellyfin', 'third', native);
   environment.MEDIAMANAGER_INSTANCE = third.instancePath;
   await assert.rejects(readFile(join(environment.MEDIAMANAGER_INSTANCE, 'data/data/jellyfin.db')), { code: 'ENOENT' });
