@@ -276,6 +276,12 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
     for (const field of ['containers', 'videoCodecs', 'audioCodecs', 'audioLayouts', 'subtitleCodecs', 'videoRanges']) {
       const options = choices[field];
       assert.ok(Array.isArray(options), field);
+      if (emby && field === 'containers') {
+        assert.ok(options.some(row => row.value === 'mp4'), 'MP4 must be selectable for the scanned AAC film');
+        const mp4 = await browse({ containers: ['mp4'] });
+        assert.ok(mp4.includes(monoTitle) && !mp4.includes(title));
+        if (studioTitle !== monoTitle) assert.ok(mp4.includes(studioTitle), 'container filtering also includes silent MP4 files');
+      }
       if (emby && field === 'audioLayouts') {
         assert.ok(options.some(row => row.value === 'mono'));
         const mono = await browse({ audioLayouts: ['mono'] });
