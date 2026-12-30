@@ -713,12 +713,16 @@ async function blankSetup(t, later) {
     await openServerManager(page);
     await control('Media libraries').click();
     await control('Connect a folder').waitFor();
+    const create = page.getByRole('heading', { name: 'Add a library', exact: true });
+    await create.waitFor();
+    await page.getByText(/If your folder is missing, choose Connect a folder/).waitFor();
+    assert.equal(await control('Scan all libraries').count(), 0);
     await setupScreen(page, 'empty-libraries', 'Media libraries');
     await control('Connect a folder').click();
     await page.getByLabel('Server folder', { exact: true }).fill(media);
     await control('Check access and connect read-only').click();
     await confirm('Check access and connect read-only').click();
-    await control('Add a library').click();
+    await create.waitFor();
     await page.getByLabel('Library name', { exact: true }).fill('After login');
     await control('Browse directories').click();
     await page.getByRole('button', { name: /^Open directory/ }).click();
@@ -727,6 +731,7 @@ async function blankSetup(t, later) {
     await control('Add library').click();
     await confirm('Add library').click();
     await control('After login').waitFor();
+    await control('Library scans').waitFor();
     assert.equal(writes.filter(path => path === '/Storage/Management').length, 1);
     assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
     return;

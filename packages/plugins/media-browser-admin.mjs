@@ -60,6 +60,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
  *   pages?: {
  *     link(tr: Translate): import('../plugin-sdk/src/index.ts').UiSchemaOption,
  *     libraryLinks?(tr: Translate, locale: string): import('../plugin-sdk/src/index.ts').UiSchemaOption[],
+ *     firstLibraryHelp?(locale: string): string,
  *     owns(page: string): boolean,
  *     load(page: string, tr: Translate, locale: string): Promise<AdminState>,
  *     act(id: string, values: AdminState['values'], baseline: AdminState['baselineSnapshot'], tr: Translate): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
@@ -632,7 +633,7 @@ export function adminOperations(request, root, options = {}) {
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
     if (manager.owns(page)) return manager.load(page);
     if (libraries.owns(page)) {
-      const state = await libraries.load(page, review);
+      const state = await libraries.load(page, review, page === 'libraries' ? extension?.pages?.firstLibraryHelp?.(locale) : undefined);
       if (page !== 'libraries' || !extension?.pages?.libraryLinks) return state;
       return { ...state, pages: [...(state.pages ?? []), ...extension.pages.libraryLinks(tr, locale)] };
     }

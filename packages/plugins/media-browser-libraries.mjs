@@ -165,29 +165,29 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
       ? tr(status) : status || tr('Unknown')) + progress;
   }
 
-  /** @param {Folder[]} rows @returns {State} */
-  function index(rows) {
+  /** @param {Folder[]} rows @param {string} [firstLibraryHelp] @returns {State} */
+  function index(rows, firstLibraryHelp) {
     /** @type {Record<string, unknown>} */
     const values = { libraryName: '', collection: 'movies', libraryPath: '', scanAfterCreate: true };
     /** @type {Section[]} */
-    const sections = [
-      { id: 'scan', title: tr('Library scans'), fields: [
-        action('scanLibraries', tr('Scan all libraries'), tr('Scan all media libraries on this server?')),
-        ...rows.flatMap((folder, i) => {
-          if (!folder.RefreshStatus && typeof folder.RefreshProgress !== 'number') return [];
-          const id = 'scanStatus:' + i;
-          values[id] = scanStatus(folder);
-          return [{ id, label: folder.Name, kind: /** @type {const} */ ('status-card') }];
-        }),
-      ] },
-      { id: 'createLibrary', title: tr('Add a library'), fields: [
-        { id: 'libraryName', kind: 'text', label: tr('Library name'), required: true },
-        { id: 'collection', kind: 'select', label: tr('Content type'), required: true, options: types.map(({ value, label }) => ({ value, label: tr(label) })) },
-        { id: 'libraryPath', kind: 'directory-picker', label: tr('Media folder'), required: true },
-        { id: 'scanAfterCreate', kind: 'switch', label: tr('Scan after adding') },
-        action('createLibrary', tr('Add library'), tr('Create this library using the selected folder on the server?')),
-      ] },
-    ];
+    const sections = [];
+    if (rows.length) sections.push({ id: 'scan', title: tr('Library scans'), fields: [
+      action('scanLibraries', tr('Scan all libraries'), tr('Scan all media libraries on this server?')),
+      ...rows.flatMap((folder, i) => {
+        if (!folder.RefreshStatus && typeof folder.RefreshProgress !== 'number') return [];
+        const id = 'scanStatus:' + i;
+        values[id] = scanStatus(folder);
+        return [{ id, label: folder.Name, kind: /** @type {const} */ ('status-card') }];
+      }),
+    ] });
+    sections.push({ id: 'createLibrary', title: tr('Add a library'), fields: [
+      { id: 'libraryName', kind: 'text', label: tr('Library name'), required: true },
+      { id: 'collection', kind: 'select', label: tr('Content type'), required: true, options: types.map(({ value, label }) => ({ value, label: tr(label) })) },
+      { id: 'libraryPath', kind: 'directory-picker', label: tr('Media folder'), required: true,
+        ...!rows.length && firstLibraryHelp && { description: firstLibraryHelp } },
+      { id: 'scanAfterCreate', kind: 'switch', label: tr('Scan after adding') },
+      action('createLibrary', tr('Add library'), tr('Create this library using the selected folder on the server?')),
+    ] });
     for (const [i, folder] of rows.entries()) {
       values['locations:' + i] = paths(folder).join('\n') || tr('No media folders');
       values['rename:' + i] = folder.Name;
@@ -202,10 +202,10 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
       baselineSnapshot: { page: 'libraries', rows } };
   }
 
-  /** @param {string} page @param {Review} [snapshot] @returns {Promise<State>} */
-  async function load(page, snapshot) {
+  /** @param {string} page @param {Review} [snapshot] @param {string} [firstLibraryHelp] @returns {Promise<State>} */
+  async function load(page, snapshot, firstLibraryHelp) {
     const rows = await folders(snapshot);
-    if (page === 'libraries') return index(rows);
+    if (page === 'libraries') return index(rows, firstLibraryHelp);
     if (page.endsWith(':refresh')) return (await refreshForm(page, rows)).state;
     const root = page.split(':type:')[0];
     const folder = rows.find(row => folderPage(row) === root);
@@ -278,6 +278,7 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
     }
     const root = baseline.page === 'libraries';
     if (root && operation === 'scanLibraries') {
+      if (!Array.isArray(baseline.rows) || !baseline.rows.length) throw Error('forbidden');
       await request('Library/Refresh', { method: 'POST' });
       return { outcome: 'completed', message: tr('Library scan requested.') };
     }

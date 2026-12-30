@@ -74,6 +74,7 @@ export function storageManagement(read) {
   }
   return {
     link: tr => ({ value: index, label: tr('Storage connections') }),
+    firstLibraryHelp: locale => localize(access, locale)('If your folder is missing, choose Connect a folder for a local disk or Storage connections for a network service.'),
     libraryLinks: (tr, locale) => [
       { value: quick, label: localize(access, locale)('Connect a folder') },
       { value: index, label: tr('Storage connections') },

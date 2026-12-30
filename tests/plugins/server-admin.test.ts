@@ -1986,6 +1986,30 @@ test('library overrides preserve inherited settings, explicit zeroes and unrelat
   assert.equal(writes.length, 3);
 });
 
+test('empty library settings open creation with the folder connections provided by the source', async () => {
+  for (const withStorage of [false, true]) {
+    let populated = false;
+    const request = async (path: string) => {
+      assert.equal(path, 'Library/VirtualFolders');
+      return Response.json(populated ? [{ Name: 'Films', ItemId: id, Locations: ['/films'] }] : []);
+    };
+    const session = adminOperations(request, address, withStorage ? { extension: storageAdmin(request) } : {});
+    const view = await session.loadAdminState('libraries');
+    assert.ok(validateUiSchema(view.schema).valid);
+    assert.deepEqual(view.schema.sections.map(section => section.id), ['createLibrary']);
+    const help = view.schema.sections[0]!.fields.find(field => field.id === 'libraryPath')!.description;
+    if (withStorage) {
+      assert.match(help!, /Connect a folder.*Storage connections/);
+      assert.deepEqual(view.pages?.map(page => page.label), ['Connect a folder', 'Storage connections']);
+    } else assert.equal(help, undefined);
+    await assert.rejects(session.performAdminAction('scanLibraries', {}, view.baselineSnapshot), /forbidden/);
+    populated = true;
+    const after = await session.loadAdminState('libraries');
+    assert.equal(after.schema.sections[0]!.id, 'scan');
+    assert.equal(after.schema.sections[1]!.fields.find(field => field.id === 'libraryPath')!.description, undefined);
+  }
+});
+
 test('library saves keep path permissions and unrelated option changes, and reject replaced libraries', async () => {
   const folder = { Name: 'Home & Music', ItemId: id, Locations: ['/audio'], CollectionType: 'music',
     LibraryOptions: { PathInfos: [{ Path: '/audio', Extension: 'preserve' }], EnableRealtimeMonitor: false, Age: 10 } };
