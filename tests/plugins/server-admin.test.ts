@@ -6,6 +6,7 @@ import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { accountApprovals } from '../../packages/plugins/quick-connect.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
+import { managedRestore } from '../../packages/plugins/source-mediamanager/backup-restore.mjs';
 import { nodePackages, packageGuard } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
 import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
 import { libraryEditor } from '../../packages/plugins/source-mediamanager/library-admin.mjs';
@@ -2996,6 +2997,55 @@ test('overview grants bind backup contents and restore confirmation to the issui
   assert.equal(next.values.archive, 'new & verified.zip');
   assert.doesNotMatch(JSON.stringify(next), /private|internal-list-tag/);
   assert.equal((await a.loadAdminState()).values.archive, archive);
+});
+
+test('only the committed backup operation on the selected server confirms an interrupted restore', async () => {
+  const operation = 'afc63e92-de02-4627-92ec-d02c6500e01e';
+  const other = '91d2bff4-105f-4326-be7d-9ec0e0a594fe';
+  const manifest = { Path: '/private/data.zip', ServerVersion: '13.0.0', BackupEngineVersion: '1.0',
+    DateCreated: '2026-03-01T10:00:00Z', Options: { Database: true, Metadata: false, Subtitles: false, Trickplay: false } };
+  const ids = new Set<string>();
+  const cases = ['legacy', 'normal', 'lost', 'wrong-server', 'other-operation', 'other-request', 'rollback', 'old-server', 'refused'];
+  await Promise.all(cases.map(async phase => {
+    let writes = 0, checks = 0, client = '';
+    const request: import('../../packages/plugins/media-browser-admin.mjs').AdminRequest = async (path, init) => {
+      if (path === 'System/Configuration') return Response.json({ ServerName: 'Home' });
+      if (path === 'Backup') return Response.json([manifest], { headers: { ETag: '"reviewed"' } });
+      if (path === 'Backup/Restore') {
+        writes++;
+        assert.equal(init?.method, 'POST');
+        assert.equal(new Headers(init?.headers).get('if-match'), '"reviewed"');
+        const body = JSON.parse(String(init?.body));
+        client = body.MediaManagerRequestId;
+        assert.match(client, /^[a-f0-9]{32}$/);
+        ids.add(client);
+        assert.deepEqual(body, { ArchiveFileName: 'data.zip', MediaManagerRequestId: client });
+        if (phase === 'refused') throw Object.assign(Error('request'), { status: 412 });
+        if (['lost', 'old-server', 'rollback'].includes(phase)) throw Error('request');
+        return new Response(null, { status: 204, headers: { 'X-MediaManager-Restore': operation } });
+      }
+      assert.equal(path, 'Backup/Restore/Status');
+      checks++;
+      if (checks > 1) throw Error('unauthorized');
+      return Response.json({ ServerId: phase === 'wrong-server' ? 'different' : 'home',
+        LastCommitted: ['other-operation', 'rollback'].includes(phase) ? other : operation,
+        ...!['legacy', 'old-server'].includes(phase) && { LastRequestId:
+          ['rollback', 'other-request'].includes(phase) ? '0'.repeat(32) : client } });
+    };
+    const admin = adminOperations(request, address, { backups: 'required', restoreArchive: managedRestore(request, 'home') });
+    const form = await admin.loadAdminState();
+    const submit = () => admin.performAdminAction('restoreBackup', { archive: 'data.zip' }, form.baselineSnapshot);
+    const result = await submit();
+    const success = ['normal', 'legacy', 'lost'].includes(phase);
+    assert.equal(result.outcome, success ? 'completed' : 'blocked', phase);
+    assert.equal(result.messageCode, success ? 'backup.restored' :
+      phase === 'refused' ? 'backup.conflict' : 'backup.restore_unconfirmed', phase);
+    assert.doesNotMatch(JSON.stringify(result), new RegExp(client + '|private|' + operation));
+    await assert.rejects(submit(), /configuration-changed/);
+    assert.equal(writes, 1);
+    assert.equal(checks, phase === 'refused' ? 0 : ['rollback', 'old-server'].includes(phase) ? 2 : 1);
+  }));
+  assert.equal(ids.size, cases.length);
 });
 
 test('a successful backup POST needs a new, matching saved manifest and never repeats a write', async () => {

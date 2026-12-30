@@ -1989,7 +1989,10 @@ test('administrator API keys manage backups, viewer templates and plugin release
   assert.doesNotMatch(approval, /new-backup\.zip|private/);
   await page.getByRole('alertdialog').getByRole('button', { name: 'Restore backup' }).click();
   await page.getByRole('alert').filter({ hasText: /backup conflicts/ }).waitFor();
-  assert.deepEqual(restoreRequests, [{ ArchiveFileName: 'older-backup.zip' }]);
+  const correlation = restoreRequests[0]?.MediaManagerRequestId;
+  assert.match(correlation, /^[0-9a-f]{32}$/);
+  assert.deepEqual(restoreRequests, [{ ArchiveFileName: 'older-backup.zip', MediaManagerRequestId: correlation }]);
+  assert.equal(requests.includes('/Backup/Restore/Status'), false);
   await page.getByRole('button', { name: 'API keys', exact: true }).click();
   await page.getByRole('button', { name: 'Kitchen receiver', exact: true }).click();
   await page.getByRole('button', { name: 'Show API key' }).click();

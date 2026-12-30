@@ -28,9 +28,9 @@ function manifest(entry) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{backups?: 'required' | 'optional' | 'none', restoreResult?:(response:Response)=>Promise<boolean>,
+ * @param {{backups?: 'required' | 'optional' | 'none', restoreArchive?:(name:string, headers?:HeadersInit)=>Promise<boolean>,
  *   backupHelp?:(translate: typeof tr, savedName?:string)=>{title:string, text:string}}} options */
-export function backupAdmin(tr, request, { backups = 'optional', restoreResult, backupHelp }) {
+export function backupAdmin(tr, request, { backups = 'optional', restoreArchive, backupHelp }) {
   /** @type {Archive | undefined} */
   let created;
   async function load() {
@@ -149,6 +149,13 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreResult, 
       }
       else if (id === 'restoreBackup' && typeof values.archive === 'string') {
         headers = await restoreHeaders(values.archive, baseline);
+        if (restoreArchive) {
+          consume?.();
+          if (await restoreArchive(values.archive, headers)) return { outcome: 'completed', messageCode: 'backup.restored',
+            message: 'Restore complete. The server restarted and confirmed the restored data.', refresh: true };
+          return { outcome: 'blocked', messageCode: 'backup.restore_unconfirmed', refresh: false,
+            message: 'Restore could not be confirmed. Reconnect and check your library before trying again.' };
+        }
         payload = { ArchiveFileName: values.archive };
       }
       else throw new Error('forbidden');
@@ -158,15 +165,7 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreResult, 
       if (create) {
         if (!await verifyCreation(response, payload, baseline)) return { outcome: 'blocked', messageCode: 'backup.unverified',
           refresh: true, message: 'Could not verify the saved backup. Check the archive list before trying again.' };
-      } else {
-        await response.body?.cancel();
-        if (restoreResult) {
-          if (await restoreResult(response)) return { outcome: 'completed', messageCode: 'backup.restored',
-            message: 'Restore complete. The server restarted and confirmed the restored data.', refresh: true };
-          return { outcome: 'blocked', messageCode: 'backup.restore_unconfirmed', refresh: false,
-            message: 'Restore could not be confirmed. Reconnect and check your library before trying again.' };
-        }
-      }
+      } else await response.body?.cancel();
     } catch (error) {
       const { status, reason } = /** @type {{ status?: number, reason?: string }} */ (error);
       if (!create && status === 404) throw new Error('configuration-changed');

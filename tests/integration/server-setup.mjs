@@ -1181,10 +1181,30 @@ async function blankSetup(t, later) {
   assert.match(await review.innerText(), /Database/);
   assert.doesNotMatch(await review.innerText(), /Subtitles|Timeline previews/);
   await setupScreen(page, 'backup-confirm', 'Restore backup');
+  let operation, correlation, readbacks = 0;
+  await page.route(address => address.pathname === '/Backup/Restore', async route => {
+    correlation = route.request().postDataJSON().MediaManagerRequestId;
+    assert.match(correlation, /^[0-9a-f]{32}$/);
+    const response = await route.fetch();
+    assert.equal(response.status(), 204);
+    operation = response.headers()['x-mediamanager-restore'];
+    assert.ok(operation);
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  await page.route(address => address.pathname === '/Backup/Restore/Status', async route => {
+    assert.equal(route.request().method(), 'GET');
+    if (++readbacks === 1) await route.abort('connectionrefused');
+    else await route.continue();
+  });
   await confirm('Restore backup').click();
   await page.getByText('Restore complete. The server restarted and confirmed the restored data.', { exact: true })
     .waitFor({ timeout: 95000 });
   assert.equal(writes.filter(path => path === '/Backup/Restore').length, 1);
+  assert.ok(readbacks >= 2);
+  const committed = await (await fetch(url + '/Backup/Restore/Status', { headers })).json();
+  assert.equal(committed.ServerId, ServerId);
+  assert.equal(committed.LastCommitted, operation);
+  assert.equal(committed.LastRequestId, correlation);
   assert.deepEqual(await accounts(), ['Owner']);
   assert.equal((await selected()).instancePath, target.instancePath);
   await setupScreen(page, 'backup-restored', 'Restore complete');
