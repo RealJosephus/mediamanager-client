@@ -144,17 +144,23 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
       { SortBy: 'PremiereDate,SortName', SortOrder: 'Ascending,Ascending' };
     const scoped = await read({ ...scope, ...order, ...parent }, viewerRoute);
     t.diagnostic(JSON.stringify({ sort, scoped: project(scoped.Items) }));
-    assert.deepEqual(groups(scoped.Items), families, sort);
+    // The 4.11.0.28 server chooses different representatives in premiere
+    // order and excludes the alternate file from that duplicate count.
+    // Compare each page to the server's *ordered* grid, including its IDs.
+    const expectedFamilies = sort === 'release' && version === '4.11.0.28'
+      ? ['matched', 'translated'] : families;
+    assert.deepEqual(groups(scoped.Items), expectedFamilies, sort);
     assert.equal(scoped.TotalRecordCount, scoped.Items.length);
     const ids = new Set();
     let offset = 0;
     do {
       const page = await source.libraryPage(revision, { viewId: view.id, tab: 'videos', sort, offset, limit: 2, filters: { duplicates: true } });
+      assert.deepEqual(page.entries.map(row => row.id), scoped.Items.slice(offset, offset + 2).map(row => row.Id), sort);
       for (const row of page.entries) {
         assert.ok(!ids.has(row.id));
         ids.add(row.id);
       }
-      assert.ok(page.next == null || page.next > offset && page.next <= scoped.TotalRecordCount);
+      assert.equal(page.next, ids.size < scoped.TotalRecordCount ? ids.size : null);
       offset = page.next;
     } while (offset != null);
     assert.deepEqual([...ids], scoped.Items.map(row => row.Id), sort);

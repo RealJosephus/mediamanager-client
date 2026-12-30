@@ -203,8 +203,8 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, nul
   }
   if (filters.duplicates) {
     if (!view.duplicateTabs?.includes(tab)) throw new Error('request');
-    // Emby applies IsMissing before counting alternate files. Changing the
-    // sort must not remove a multi-version movie from the duplicate grid.
+    // The server selects duplicate representatives for each sort order.
+    // Keep that grid free of the normal release shelf's availability filter.
     params.delete('IsMissing');
     params.set('IsDuplicate', 'true');
     params.set('GroupItemsIntoCollections', 'false');
