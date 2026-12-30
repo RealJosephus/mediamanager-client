@@ -769,6 +769,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     const scheduleInFlight = holdRead('LiveTv/Programs');
     await button('Refresh').click();
     await scheduleInFlight.received();
+    assert.equal(await broadcast.count(), 0, 'Unconfirmed listings cannot be selected during a refresh');
     const beforePlayer = requests.length;
     await button('Watch live').click();
     await button('Stop playback').waitFor();
@@ -776,6 +777,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(await button('Back').count(), 0);
     await page.locator('.stage').getByText('7 · Studio TV', { exact: true }).first().waitFor();
     await page.locator('.live-summary .live-elapsed').waitFor();
+    const playing = await page.locator('.live-summary strong').innerText();
+    assert.ok([item.Name, 'Bulletin'].includes(playing));
+    const played = await page.locator('.live-summary .live-elapsed i').evaluate(node => parseFloat(node.style.width));
+    assert.ok(played >= 0 && played < 100);
+    if (playing === item.Name) assert.ok(played >= 50 && played < 65);
     const stage = await page.locator('.live-guide .stage').boundingBox();
     assert.equal(stage.x, 0);
     assert.equal(stage.width, 320);

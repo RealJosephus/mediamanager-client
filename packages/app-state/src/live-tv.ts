@@ -220,6 +220,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const retryChannels = useRef<readonly SourceChannelEntry[] | undefined>(undefined);
   const pendingWrite = useRef(false), mounted = useRef(true);
   const { startIso, endIso } = guideWindow(anchor, !!channel);
+  const scheduleScope = useMemo(() => Symbol(), [api, slotId, channel, section, linkedId, startIso, endIso]);
+  const [interrupted, setInterrupted] = useState<{ scope: symbol; rows: readonly SourceEpgProgram[] }>();
   const formats = useMemo(() => {
     const cycle = hourCycle === 'auto' ? {} : { hourCycle, hour12: hourCycle === 'h12' };
     return {
@@ -342,6 +344,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       // An airing may have been opened from the previous page while a
       // background refresh was in flight. Its own read is independent.
       pageRead.current = recordingRevision;
+      setInterrupted(undefined);
       setLoading(false);
     });
   }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision,
@@ -618,7 +621,12 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       ...program.timerId ? [{ label: 'library:customizeTimer' as const, series: false }] : [],
       ...program.seriesTimerId ? [{ label: 'library:customizeSeries' as const, series: true }] : [],
     ].map(item => ({ ...item, open: () => customize(item.series, true) })),
-    airing: (id: string) => byChannel.get(id)?.filter(current) ?? [],
+    airing: (id: string) => {
+      if (!foreground && loading && !error && channel?.id === id && interrupted?.scope === scheduleScope) {
+        return interrupted.rows.filter(current);
+      }
+      return byChannel.get(id)?.filter(current) ?? [];
+    },
     startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, fields, canSave, submission,
     calendar, dateError, retryDates: () => retryDates(value => value + 1),
     selectDate: (value: string) => {
@@ -639,7 +647,15 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     notice, clock, move, back, now: () => { setClock(Date.now()); setSelectedTime(undefined); },
     // Returning from playback mounts the list before the read effect runs. Don't
     // restore focus to a stale recording that will disappear during refresh.
-    refresh: () => { setLoading(true); setNotice(undefined); setRevision(value => value + 1); },
+    refresh: () => {
+      // Refresh clears actionable listings. If playback interrupts the read,
+      // its caption can still follow the last confirmed schedule for this channel.
+      if (!loading) {
+        const rows = channel && !error && byChannel.get(channel.id);
+        setInterrupted(rows ? { scope: scheduleScope, rows } : undefined);
+      }
+      setLoading(true); setNotice(undefined); setRevision(value => value + 1);
+    },
     // Keep the guide and the retry control in place. If only listings failed, the channels are still usable.
     retry: () => {
       if (loading || !error) return;
