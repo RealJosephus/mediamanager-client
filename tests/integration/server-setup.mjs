@@ -1086,10 +1086,14 @@ test('production setup from the client survives a stopped database export and a 
       } else assert.equal(await stopped.count(), 0);
       await button('Review').click();
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
-      if (inbound) await setupScreen(page, 'jellyfin-review');
+      if (inbound) {
+        await setupScreen(page, 'jellyfin-review');
+        await steps.locator('details summary').click();
+      }
       if (topic === 'from-jellyfin') assert.ok((await steps.innerText()).includes(movies));
       assert.ok((await steps.innerText()).includes(seed.serverId));
       assert.ok(!(await steps.innerText()).includes(environment.MEDIAMANAGER_POSTGRES));
+      if (inbound) await steps.locator('details summary').click();
       await assert.rejects(readFile(join(work, name, 'instance/config/system.xml')), { code: 'ENOENT' });
       if (receiver) {
         const plan = await steps.innerText();

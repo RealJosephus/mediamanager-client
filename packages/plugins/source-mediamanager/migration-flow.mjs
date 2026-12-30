@@ -20,7 +20,12 @@ function clean(value) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, '\uFFFD');
 }
 /** @param {string} bytes */
-function capacity(bytes) { return (Number(bytes) / 1073741824).toFixed(2) + ' GiB'; }
+function capacity(bytes) {
+  const size = Number(bytes);
+  if (size >= 2 ** 30) return (size / 2 ** 30).toFixed(2) + ' GiB';
+  if (size >= 2 ** 20) return (size / 2 ** 20).toFixed(2) + ' MiB';
+  return size >= 1024 ? (size / 1024).toFixed(1) + ' KiB' : size + ' B';
+}
 
 // Only the sealed report on the server contains identifiers, paths and
 // evidence. Render a fixed vocabulary, even for an untrusted response.
@@ -405,7 +410,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (empty) fields.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
     fields.push(toggle('confirm', 'I approve a brief outage and writing to the new destination.'));
     const folders = (storage?.folders ?? []).map(mediaPath);
-    return show(3, 'Review migration', [
+    const details = [
       problem, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
       plan.template ? 'Emby\n' + clean(plan.template) : '',
       pendingLogins(plan.pendingLogins),
@@ -422,7 +427,16 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
           original.map(a => '• ' + clean(a.name)).join('\n') : '',
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
       tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
-    ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
+    ];
+    const summary = firstRun ? [
+      [problem, tr('Source') + ' · ' + product, clean(plan.source), tr('New folder'), clean(plan.output)].filter(Boolean).join('\n'),
+      [tr('Available space') + ' · ' + capacity(plan.availableBytes),
+        folders.length && tr('Media folders') + ' · ' + folders.length,
+        reused && tr('Reuse the original metadata folder'), storage && !storage.ready && tr('Resolve all issues and mount original paths before scanning.'),
+        ...storage?.folders.filter(folder => folder.status !== 'readable').map(mediaPath) ?? []].filter(Boolean).join('\n'),
+      signIn(plan.restoredServerId),
+    ] : details;
+    const decision = show(3, 'Review migration', summary, fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
       if (remote && !values.transfer) return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
       if (!values.confirm || reused && !values.exclusive || empty && !values.allowEmpty)
         return review(route, id, plan, reason('confirm'), values);
@@ -459,6 +473,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         return outcome(await status(signal));
       }
     });
+    if (!firstRun || !decision.schema) return decision;
+    const text = details.filter(Boolean).join('\n\n');
+    if (text.length > 8192) return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
+    return { ...decision, details: { label: tr('Server details'), text } };
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {{workspace:string,receiver?:string,template?:boolean,templatePath?:string,installations?:string[],suggestedName?:string}} settings
    * @param {string[]} tips @param {string} [problem] @param {Values} [prior] @returns {Page} */
@@ -612,7 +630,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
           return outcome(started);
         });
         return { ...decision, choiceButtons: true, details: { label: tr('Server details'),
-          text: 'ID · ' + clean(data.serverId) + '\n' + (data.bytes / 1048576).toFixed(1) + ' MiB' } };
+          text: 'ID · ' + clean(data.serverId) + '\n' + capacity(String(data.bytes)) } };
       }), details: { label: tr('Server details'), text: 'MEDIAMANAGER_RECOVERY_ARCHIVE\nMEDIAMANAGER_RECOVERY_STORAGE\nMEDIAMANAGER_RECOVERY_KEY' } };
   }
   const page = recovering ? backup() : show(0, 'Deployment', [clean(context.address),

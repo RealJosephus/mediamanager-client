@@ -7,10 +7,12 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
 import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { beginConnectionFlow } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { migrationServer } from './migration-server.mjs';
+import { setupScreen } from './setup-screens.mjs';
 
 const image = 'emby/embyserver:latest';
 function docker(...args) {
@@ -104,6 +106,62 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   const initial = await sourceHashes();
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
     MEDIAMANAGER_INSTANCE: media };
+  async function importInBrowser(base) {
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
+      page.setDefaultTimeout(15000);
+      const steps = page.locator('.connection-steps');
+      const button = name => steps.getByRole('button', { name, exact: true });
+      const operations = [];
+      page.on('request', request => {
+        if (new URL(request.url()).pathname === '/Startup/Import' && request.method() === 'POST')
+          operations.push(request.postDataJSON().action);
+      });
+      await page.goto(base);
+      await button('Import from Emby').click();
+      await steps.getByRole('button', { name: /Source.*Emby.*Native installation/ }).click();
+      await page.getByRole('option', { name: 'Docker container' }).click();
+      await button('Continue').click();
+      await steps.getByLabel('New folder', { exact: true }).fill('Browser import');
+      await steps.getByRole('switch', { name: 'The other server is stopped' }).click();
+      await setupScreen(page, 'emby-source');
+      await button('Review').click();
+      await steps.getByRole('heading', { name: /^(Media folders|Review migration)$/ }).waitFor();
+      if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) await button('Review').click();
+      await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
+      assert.match(await steps.innerText(), /original Emby account/);
+      assert.equal(await steps.locator('input[type=password]').count(), 0);
+      await setupScreen(page, 'emby-review');
+      await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
+      await button('Start migration').click();
+      await button('Switch and sign in').waitFor({ timeout: 60000 });
+      await setupScreen(page, 'emby-switch');
+      assert.ok((await steps.innerText()).includes(new URL(base).port));
+      await button('Switch and sign in').click();
+      const login = page.getByRole('button', { name: 'Sign in', exact: true });
+      await login.waitFor({ timeout: 40000 });
+      const target = JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8'));
+      assert.equal(target.instancePath, join(workspace, 'Browser import'));
+      assert.match(target.postgresSchema, /^media_[a-f0-9]{32}$/);
+      t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({
+        connectionString: environment.MEDIAMANAGER_POSTGRES, schema: target.postgresSchema })));
+      assert.equal(operations.filter(action => action === 'execute').length, 1);
+      assert.equal(operations.filter(action => action === 'activate').length, 1);
+      const secret = page.getByLabel('Password', { exact: true });
+      assert.equal(await secret.inputValue(), '');
+      await page.getByLabel('Username', { exact: true }).fill(name);
+      await secret.fill(oldPassword);
+      const [response] = await Promise.all([page.waitForResponse(item =>
+        new URL(item.url()).pathname === '/Users/AuthenticateByName' && item.request().method() === 'POST'), login.click()]);
+      assert.equal(response.status(), 200);
+      const result = await response.json();
+      assert.equal(result.User.Name, name);
+      assert.equal(result.User.Policy.IsAdministrator, true);
+      assert.equal(result.ServerId, (await (await fetch(base + '/System/Info/Public')).json()).Id);
+      assert.deepEqual(await sourceHashes(), initial);
+    } finally { await browser.close(); }
+  }
   async function perform(direction, folder) {
     const inbound = direction === 'from-emby';
     const selected = { ...environment, MEDIAMANAGER_MIGRATION_WORKSPACE: workspace,
@@ -216,6 +274,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         assert.match(page.description, /current server is unchanged/);
         assert.equal(JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8')).instancePath,
           selected.MEDIAMANAGER_INSTANCE);
+        await importInBrowser(server.base);
       }
       const fields = new Set(['type', 'system root', 'ParentId', 'identity', 'Data', 'Images', 'ProviderIds',
         'LockedFields', 'user/key', 'PhysicalFolders', 'Chapters3.MarkerType', 'Chapters3.MarkerMetadata']);

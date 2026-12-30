@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { localize } from '../../packages/plugins/localize.mjs';
 import labels from '../../packages/plugins/media-browser-labels.mjs';
 import access from '../../packages/plugins/access-labels.mjs';
 import migration from '../../packages/plugins/source-mediamanager/migration-labels.mjs';
 
-const screens = [];
 const revision = cwd => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
 
 // Only capture explicitly selected steps of the disposable server. Keep the
@@ -24,11 +23,17 @@ export async function setupScreen(page, step, adminTitle) {
   const file = step + '.png';
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: join(output, file), animations: 'disabled', caret: 'hide' });
+  // The setup and Emby suites run serially in separate Node processes.
+  const manifest = join(output, 'screens.json');
+  const previous = await readFile(manifest, 'utf8').then(JSON.parse, error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  const identity = { client: revision(process.cwd()), server: revision(process.env.MEDIAMANAGER_SERVER_ROOT),
+    run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
+  const screens = previous && Object.entries(identity).every(([key, value]) => previous[key] === value)
+    ? previous.screens.filter(row => row.file !== file) : [];
   screens.push({ file, locale, viewport, title: adminTitle ?? await form.locator('h3').first().innerText() });
-  await writeFile(join(output, 'screens.json'), JSON.stringify({
-    client: revision(process.cwd()), server: revision(process.env.MEDIAMANAGER_SERVER_ROOT),
-    run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, screens,
-  }, null, 2) + '\n');
+  await writeFile(manifest, JSON.stringify({ ...identity, screens }, null, 2) + '\n');
 }
 
 // Visit the unclaimed server before the live import. Looking around, backing
