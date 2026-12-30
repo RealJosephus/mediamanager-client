@@ -619,6 +619,13 @@ test('all guide translations cover the same offline instructions and command exa
   assert.match(guide.steps.stream.example, /db:send .*--expect-server-id ID" \| npm --silent run db:receive .*--expect-server-id ID$/);
 });
 
+async function openServerManager(page) {
+  await librarySettings(page, 1).click();
+  // The empty library has a second shortcut behind the settings dialog.
+  await page.getByRole('region', { name: 'Sources', exact: true })
+    .getByRole('button', { name: 'Manage server', exact: true }).click();
+}
+
 test('a blank server connects a folder, reopens it and restores its backup on a new installation',
   { timeout: 360000 }, t => blankSetup(t, false));
 test('the administrator can skip the first library and connect a folder after signing in',
@@ -680,8 +687,7 @@ async function blankSetup(t, later) {
     await page.getByLabel('Username', { exact: true }).fill('Owner');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await control('Sign in').click();
-    await librarySettings(page, 1).click();
-    await control('Manage server').click();
+    await openServerManager(page);
     await control('Media libraries').click();
     await control('Connect a folder').waitFor();
     await setupScreen(page, 'empty-libraries', 'Media libraries');
@@ -794,8 +800,7 @@ async function blankSetup(t, later) {
   await creator.getByLabel('Username', { exact: true }).fill('Owner');
   await creator.getByLabel('Password', { exact: true }).fill(password);
   await press('Sign in');
-  await librarySettings(creator, 1).click();
-  await press('Manage server');
+  await openServerManager(creator);
   await press('Settings section Server settings');
   await creator.getByRole('option', { name: 'Create a backup' }).click();
   await creator.setViewportSize({ width: 1280, height: 800 });
@@ -963,9 +968,8 @@ async function blankSetup(t, later) {
   assert.equal((await selected()).instancePath, target.instancePath);
   const afterMove = await resumeMovie(browser, url, password, User, movie, savedTicks, 'new-disk');
   // The next snapshot must carry the position just written by the player.
-  await librarySettings(page, 1).click();
+  await openServerManager(page);
   const control = name => page.getByRole('button', { name, exact: true });
-  await control('Manage server').click();
   await control('Settings section Server settings').click();
   await page.getByRole('option', { name: 'Create a backup' }).click();
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -1249,8 +1253,7 @@ test('production setup from the client survives a stopped database export and a 
         await page.getByLabel('Username', { exact: true }).fill(owner);
         await page.getByLabel('Password', { exact: true }).fill(password);
         await button('Sign in').click();
-        await librarySettings(page, 1).click();
-        await button('Manage server').click();
+        await openServerManager(page);
         await button('Create or migrate a server').click();
         await page.locator('[data-topic="' + topic + '"]').click();
         assert.deepEqual(requests, []);
