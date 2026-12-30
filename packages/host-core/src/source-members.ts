@@ -61,6 +61,7 @@ type SignalArguments = {
 export const signalArguments: Readonly<Record<string, number | undefined>> = {
   reviewAccess: 0,
   presentation: 1, fetchPage: 5, libraryPage: 2, libraryFilters: 2,
+  instantMix: 1, playlistDirectory: 2, collectionDirectory: 2, mediaList: 4,
   browseMovies: 5, browseSeries: 4, browseTrending: 3, catalogDetails: 3, matchCatalog: 3,
   browseArtists: 2, browseMusicGenres: 2, browseGenreTracks: 3, browseAlbums: 3,
   browseAudiobooks: 2, browseTracks: 3, albumTracks: 1, browsePhotos: 3,

@@ -427,12 +427,12 @@ export type SourcePlaylistEdit =
   | { type: 'move'; id: string; index: number; entryId: string; itemId: string; to: number }
   | { type: 'remove'; id: string; index: number; entryId: string; itemId: string; confirmAllCopies: boolean };
 export interface SourcePlaylistContract {
-  playlistDirectory(revision: string, offset: number): Promise<SourceCardPage>;
+  playlistDirectory(revision: string, offset: number, signal?: AbortSignal): Promise<SourceCardPage>;
   playlistSettings?(revision: string, id: string, signal?: AbortSignal): Promise<SourcePlaylistSettings>;
   /** Revalidate authority and baseline before saving, then read the result from the source. */
   savePlaylistSettings?(revision: string, change: SourcePlaylistSettingsChange, signal?: AbortSignal): Promise<SourcePlaylistSettings>;
   /** Playback reads can omit edit probes. They retain the same visible order and entry IDs. */
-  mediaList(revision: string, id: string, offset: number, options?: { playback: true }): Promise<SourceMediaList>;
+  mediaList(revision: string, id: string, offset: number, options?: { playback: true }, signal?: AbortSignal): Promise<SourceMediaList>;
   /** Recheck the target before showing a destructive confirmation. Never include a member's media in this action. */
   reviewListDeletion?(revision: string, target: SourceListTarget, signal?: AbortSignal): Promise<SourceListDeletion>;
   /** Reauthorize and consume a matching review before committing, then verify removal. */
@@ -448,6 +448,6 @@ export type SourceCollectionEdit =
   | { type: 'add'; id: string; itemIds: readonly string[] }
   | { type: 'remove'; id: string; itemId: string; index: number };
 export interface SourceCollectionContract {
-  collectionDirectory(revision: string, offset: number): Promise<SourceCardPage>;
+  collectionDirectory(revision: string, offset: number, signal?: AbortSignal): Promise<SourceCardPage>;
   editCollection(revision: string, change: SourceCollectionEdit, signal?: AbortSignal): Promise<{ id: string }>;
 }

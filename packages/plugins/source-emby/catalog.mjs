@@ -699,10 +699,10 @@ export async function connectEmby({ address, username, password, deviceId, versi
     },
     /** @param {string} search @param {number} offset @param {string} [artistId] @param {AbortSignal} [signal] */
     browseTracks: (search, offset, artistId, signal) => trackPage(search, offset, { artistId, signal }),
-    /** @param {string} seed */
-    async instantMix(seed) {
+    /** @param {string} seed @param {AbortSignal} [signal] */
+    async instantMix(seed, signal) {
       if (!token) throw new Error('unauthorized');
-      return readInstantMix(request, userId, isSafePathSegment, seed);
+      return readInstantMix(request, userId, isSafePathSegment, seed, signal);
     },
     /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
     browseAudiobooks: (search, offset, signal) => trackPage(search, offset, { signal }, true),

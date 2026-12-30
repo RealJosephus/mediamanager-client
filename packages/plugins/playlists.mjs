@@ -97,7 +97,11 @@ export function playlistMethods({ userId, variant, native, root, request, check,
     return response;
   }
   /** @param {string} path @param {AbortSignal} [signal] */
-  const get = async (path, signal) => record(await (await send(path, {}, signal)).json());
+  const get = async (path, signal) => {
+    const data = await (await send(path, {}, signal)).json();
+    if (signal?.aborted) throw new Error('forbidden');
+    return record(data);
+  };
   /** @param {string} path @param {AbortSignal} [signal] */
   const restricted = async (path, signal) => {
     try { return await get(path, signal); }
@@ -116,16 +120,16 @@ export function playlistMethods({ userId, variant, native, root, request, check,
     return managesCollections(policy);
   }
 
-  /** @param {string} revision @param {number} offset @param {'Playlist' | 'BoxSet'} type */
-  const directory = async (revision, offset, type) => {
-    if (type === 'BoxSet' && !await collectionGrant(revision)) throw new Error('forbidden');
+  /** @param {string} revision @param {number} offset @param {'Playlist' | 'BoxSet'} type @param {AbortSignal} [signal] */
+  const directory = async (revision, offset, type, signal) => {
+    if (type === 'BoxSet' && !await collectionGrant(revision, signal)) throw new Error('forbidden');
     check(revision);
     const params = pagination(offset);
     params.set('IncludeItemTypes', type);
     if (variant && type === 'BoxSet') params.set('CanEditItems', 'true');
     params.set('Recursive', 'true');
     params.set('SortBy', 'SortName');
-    const page = await get(accountItems + '?' + params);
+    const page = await get(accountItems + '?' + params, signal);
     const state = check(revision);
     return cardPage(page, offset, limit, row => row.Type === type &&
       !(variant && type === 'BoxSet' && row.CanEditItems === false) ? state.map(row) : undefined);
@@ -225,8 +229,11 @@ export function playlistMethods({ userId, variant, native, root, request, check,
     return { list, rows, order: ordered ? members : undefined };
   };
   /** @type {Contract['mediaList']} */
-  const mediaList = async (revision, listId, offset, options) =>
-    (await readMediaList(revision, listId, offset, undefined, options?.playback ? 'playback' : 'display')).list;
+  const mediaList = async (revision, listId, offset, options, signal) => {
+    const page = await readMediaList(revision, listId, offset, signal, options?.playback ? 'playback' : 'display');
+    if (signal?.aborted) throw new Error('forbidden');
+    return page.list;
+  };
 
   // Jellyfin directory rows can grant deletion to an editor who does not
   // own the playlist. Only Emby also uses the explicit CanDelete projection
@@ -727,8 +734,8 @@ export function playlistMethods({ userId, variant, native, root, request, check,
     } finally { writing = false; }
   };
   return {
-    playlistDirectory: (revision, offset) => directory(revision, offset, 'Playlist'),
-    collectionDirectory: (revision, offset) => directory(revision, offset, 'BoxSet'),
+    playlistDirectory: (revision, offset, signal) => directory(revision, offset, 'Playlist', signal),
+    collectionDirectory: (revision, offset, signal) => directory(revision, offset, 'BoxSet', signal),
     mediaList, reviewPlaylistAddition, editPlaylist, editCollection, reviewListDeletion, deleteMediaList,
     ...(!variant ? { playlistSettings, savePlaylistSettings } : {}),
   };

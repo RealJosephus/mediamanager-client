@@ -219,6 +219,14 @@ Apply `updatePresentation` as a patch. Read the latest document and compare affe
 
 The host serializes home and preference writes per account. Both methods receive an optional `AbortSignal` as argument three. Forward it to reads and writes, check it after awaits and before every side effect, including device storage. A lock, disconnect or account change can revoke an operation even when the account returns before a read completes. Never resume a revoked write. If a previous step was already committed, re-read it on the next presentation.
 
+## Playlist reads and instant mixes
+
+`playlistDirectory`, `collectionDirectory`, `mediaList` and `instantMix` take
+an optional final abort signal. Keep it through each permission check and
+membership page, including playback reviews. Preparing an instant mix or a
+receiver queue is read-only. Cancelling it must leave the existing queue,
+playback and independent list edits intact.
+
 ## Removing a playlist or collection
 
 Set `canDelete` on a list only when the account can delete that list itself. Membership editing and sharing are independent permissions. Omit the flag on playback reads. The host offers this action when the source provides both methods below.

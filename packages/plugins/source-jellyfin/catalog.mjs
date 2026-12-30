@@ -541,10 +541,10 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     },
     /** @param {string} search @param {number} offset @param {string} [artistId] @param {AbortSignal} [signal] */
     browseTracks: (search, offset, artistId, signal) => trackPage(search, offset, { artistId, signal }),
-    /** @param {string} seed */
-    async instantMix(seed) {
+    /** @param {string} seed @param {AbortSignal} [signal] */
+    async instantMix(seed, signal) {
       if (!token) throw new Error('unauthorized');
-      return readInstantMix(request, userId, id => guid.test(id), seed);
+      return readInstantMix(request, userId, id => guid.test(id), seed, signal);
     },
     /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
     browseAudiobooks: (search, offset, signal) => trackPage(search, offset, { signal }, true),

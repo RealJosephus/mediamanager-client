@@ -188,6 +188,17 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   const [focus, restore] = useState(selected);
   const retryAt = useRef<{ index?: number; playlist?: string }>({});
   const generation = useRef(0), writing = useRef(false);
+  const reader = useRef<AbortController>(undefined);
+  function retireRead() {
+    ++generation.current;
+    reader.current?.abort();
+    reader.current = undefined;
+  }
+  function beginRead() {
+    retireRead();
+    reader.current = new AbortController();
+    return { serial: generation.current, signal: reader.current.signal };
+  }
   const presentation = account.presentationState;
   const loading = presentation === 'refreshing' || reading !== undefined;
   const disabled = busy || saving || loading || !!presentation;
@@ -210,7 +221,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     },
   } : undefined;
   async function load(offset = 0, target?: number, playlist?: string, retrying = false) {
-    const serial = ++generation.current;
+    const { serial, signal } = beginRead();
     setMixNotice(undefined);
     retryAt.current = { index: target, playlist };
     pending(offset);
@@ -220,15 +231,15 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
       do {
         let nextPage: number | null;
         if (id) {
-          const page = await client.mediaList(slot, revision, id, start);
+          const page = await client.mediaList(slot, revision, id, start, undefined, signal);
           if (serial !== generation.current) return;
           checkNextPage(page.next, start);
           members = mergeMembers(members, page, start);
           set(members);
           nextPage = page.next;
         } else {
-          const page = route.collection ? await client.collectionDirectory(slot, revision, start)
-            : await client.playlistDirectory(slot, revision, start);
+          const page = route.collection ? await client.collectionDirectory(slot, revision, start, signal)
+            : await client.playlistDirectory(slot, revision, start, signal);
           if (serial !== generation.current) return;
           checkNextPage(page.next, start);
           const visible = route.collection && itemIds ? page.entries.filter(card => !itemIds.includes(card.id)) : page.entries;
@@ -265,7 +276,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
       return;
     }
     void load(0, selected, route.selectedId);
-    return () => { ++generation.current; };
+    return retireRead;
   }, [client, slot, revision, id, route.collection, presentation]);
 
   async function edit(command: ListEdit, target?: number) {
@@ -382,7 +393,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     else if (deletion) review(undefined);
     else if (removing) confirm(undefined);
     else if (creating && !saved) { setCreating(false); fail(''); }
-    else { ++generation.current; navigation.back(); }
+    else { retireRead(); navigation.back(); }
   }
   function canPlayVideo(card: SourceMediaCard) {
     return videoPlayback && list?.kind === 'playlist' && account.slot.playable && account.slot.playbackAllowed !== false && videoMember(card);
@@ -404,11 +415,11 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
       slotId: slot, id: castMember.card.id, versionId: castMember.card.versionId,
       media: videoMember(castMember.card) ? 'video' : 'audio',
       title: [list.title, castMember.index + 1, mediaHeading(castMember.card).text].join(' · '),
-      async preparePlaylist(active) {
+      async preparePlaylist(active, signal) {
         const serial = generation.current;
-        const current = () => active() && serial === generation.current;
+        const current = () => active() && !signal?.aborted && serial === generation.current;
         const sequence = await playlistSequence(list, castMember,
-          offset => client.mediaList(slot, revision, list.id, offset, { playback: true }), current,
+          offset => client.mediaList(slot, revision, list.id, offset, { playback: true }, signal), current,
           videoMember(castMember.card) ? 'video' : 'audio');
         if (sequence && current()) return playbackOrder(slot, sequence);
       },
@@ -423,19 +434,19 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     account.slot.capabilities.includes('instantMix');
   function cancelMix() {
     if (mixNotice !== 'library:loading') return;
-    ++generation.current;
+    retireRead();
     pending(undefined);
     setMixNotice(undefined);
   }
   async function startMix() {
     if (!canMix || !list || disabled || editor || removing) return;
-    const serial = ++generation.current;
+    const { serial, signal } = beginRead();
     const current = () => serial === generation.current;
     pending(0);
     setMixNotice('library:loading');
     try {
-      const tracks = await playlistMix(list, offset => client.mediaList(slot, revision, list.id, offset, { playback: true }),
-        seed => client.instantMix(seed, slot), current);
+      const tracks = await playlistMix(list, offset => client.mediaList(slot, revision, list.id, offset, { playback: true }, signal),
+        seed => client.instantMix(seed, slot, signal), current);
       if (!current() || !tracks) return;
       const first = tracks[0];
       if (!first) { setMixNotice('library:mixEmpty'); return; }
@@ -453,13 +464,13 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     } finally { if (current()) pending(undefined); }
   }
   async function playFrom(playlist: SourceMediaList, member: SourceListMember, media: 'audio' | 'video') {
-    const serial = ++generation.current;
+    const { serial, signal } = beginRead();
     retryAt.current = { index: member.index };
     pending(0);
     fail('');
     try {
       const sequence = await playlistSequence(playlist, member,
-        offset => client.mediaList(slot, revision, playlist.id, offset, { playback: true }),
+        offset => client.mediaList(slot, revision, playlist.id, offset, { playback: true }, signal),
         () => serial === generation.current, media);
       if (!sequence || serial !== generation.current) return;
       const card = sequence.cards[sequence.start]!;

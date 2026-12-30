@@ -54,12 +54,12 @@ export async function musicGenres(request, userId, validId, search, offset, limi
 
 /** The server owns the order and whether the seed occurs in the result. Do
  * not fall back to a local shuffle or carry server paths into the queue.
- * @param {(path: string) => Promise<Response>} request @param {string} userId
- * @param {(id: string) => boolean} validId @param {string} seed @returns {Promise<Track[]>} */
-export async function instantMix(request, userId, validId, seed) {
+ * @param {Parameters<typeof readLibraryJson>[0]} request @param {string} userId
+ * @param {(id: string) => boolean} validId @param {string} seed @param {AbortSignal} [signal] @returns {Promise<Track[]>} */
+export async function instantMix(request, userId, validId, seed, signal) {
   if (typeof seed !== 'string' || !validId(seed)) throw new Error('response');
   const query = new URLSearchParams({ UserId: userId, Limit: '200' });
-  const result = await (await request('Items/' + encodeURIComponent(seed) + '/InstantMix?' + query)).json();
+  const result = await readLibraryJson(request, 'Items/' + encodeURIComponent(seed) + '/InstantMix?' + query, signal);
   if (!Array.isArray(result?.Items) || result.Items.length > 200) throw new Error('response');
   const items = /** @type {MusicItem[]} */ (result.Items);
   return items.map(item => {

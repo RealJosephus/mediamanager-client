@@ -1452,7 +1452,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** One source-ordered mix for a track, album, artist, eligible genre or playlist in this account.
    * Return up to 200 tracks, including any seed in its intended position.
    * An empty result leaves the current queue intact. No playback is started here. */
-  instantMix?(seedId: string): Promise<readonly SourceTrackEntry[]>;
+  instantMix?(seedId: string, signal?: AbortSignal): Promise<readonly SourceTrackEntry[]>;
   /** Authorize one queued track without retiring the active stream. Its session ID must be unique.
    * Honor mediaSourceId when a queued occurrence has a saved edition.
    * The first start promotes the reservation. Stop without start cancels it. */

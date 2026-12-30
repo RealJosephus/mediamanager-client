@@ -2197,18 +2197,18 @@ export function createLibraryHub(
       if (!runtime.session.libraryPage) throw new Error('unsupported');
       return readCardPage(runtime, owner, signal => runtime.session.libraryPage!(revision, query, signal));
     },
-    async playlistDirectory(slotId: string, revision: string, offset: number) {
-      return withPersonalAccess(slotId, 'online', () => {
+    async playlistDirectory(slotId: string, revision: string, offset: number, owner?: AbortSignal) {
+      return readLibraryPage(slotId, 'online', owner, signal => {
         const { session } = requirePlayable(slotId);
         if (!session.playlistDirectory) throw new Error('forbidden');
-        return session.playlistDirectory(revision, offset);
+        return session.playlistDirectory(revision, offset, signal);
       });
     },
-    async mediaList(slotId: string, revision: string, id: string, offset: number, options?: { playback: true }) {
-      return withPersonalAccess(slotId, 'online', async () => {
+    async mediaList(slotId: string, revision: string, id: string, offset: number, options?: { playback: true }, owner?: AbortSignal) {
+      return readLibraryPage(slotId, 'online', owner, async signal => {
         const { session } = requirePlayable(slotId);
         if (!session.mediaList) throw new Error('forbidden');
-        const page = await session.mediaList(revision, id, offset, options);
+        const page = await session.mediaList(revision, id, offset, options, signal);
         if (page.id !== id) throw new Error('configuration-changed');
         if (page.canDelete && (options?.playback || !session.reviewListDeletion || !session.deleteMediaList)) {
           return { ...page, canDelete: false };
@@ -2281,11 +2281,11 @@ export function createLibraryHub(
         return session.editPlaylist(revision, change, signal);
       });
     },
-    async collectionDirectory(slotId: string, revision: string, offset: number) {
-      return withPersonalAccess(slotId, 'online', () => {
+    async collectionDirectory(slotId: string, revision: string, offset: number, owner?: AbortSignal) {
+      return readLibraryPage(slotId, 'online', owner, signal => {
         const { session } = requirePlayable(slotId);
         if (!session.collectionDirectory) throw new Error('forbidden');
-        return session.collectionDirectory(revision, offset);
+        return session.collectionDirectory(revision, offset, signal);
       });
     },
     async editCollection(slotId: string, revision: string, change: SourceCollectionEdit) {
@@ -3208,10 +3208,11 @@ export function createLibraryHub(
       return readLibraryPage(slotId, 'online', owner, signal => session.albumTracks!(albumId, signal));
     },
 
-    async instantMix(seedId: string, slotId: string): Promise<readonly SourceTrackEntry[]> {
+    async instantMix(seedId: string, slotId: string, owner?: AbortSignal): Promise<readonly SourceTrackEntry[]> {
+      owner?.throwIfAborted();
       const session = musicSession(slotId);
       if (!runtimes.get(slotId)?.slot.capabilities.includes('instantMix') || !session.instantMix) throw new Error('unsupported');
-      const tracks = await withPersonalAccess(slotId, 'online', () => session.instantMix!(seedId));
+      const tracks = await readLibraryPage(slotId, 'online', owner, signal => session.instantMix!(seedId, signal));
       if (!Array.isArray(tracks) || tracks.length > 200 || tracks.some(track =>
         !track || typeof track.id !== 'string' || !track.id.trim() || typeof track.title !== 'string' || !track.title.trim()
         || !Number.isFinite(track.duration) || track.duration < 0 || !Number.isFinite(track.position) || track.position < 0

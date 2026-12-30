@@ -99,6 +99,7 @@ for (const { name, connect } of sources) {
       signal => session.browseAlbums!('Echo', 0, id(2), signal),
       signal => session.browseTracks!('Echo', 0, id(2), signal),
       signal => session.albumTracks!(id(5), signal),
+      signal => session.instantMix!(id(4), signal),
       signal => session.browsePhotos!('Echo', 0, id(3), signal),
       signal => session.browseAudiobooks!('Echo', 0, signal),
     ];

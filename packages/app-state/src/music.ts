@@ -69,7 +69,7 @@ interface MusicDestination {
 /** A receiver can only resolve items from its own account. A mixed local queue
  * still supports sending the selected track without exposing its neighbours. */
 export function musicDestination(slot: ConnectionSlot, item: CastingTrack, resume: number, versionId?: string,
-  order?: { entries: readonly QueuedTrack[]; index: number; unchanged(): boolean | Promise<boolean> }): MusicDestination {
+  order?: { entries: readonly QueuedTrack[]; index: number; unchanged(signal?: AbortSignal): boolean | Promise<boolean> }): MusicDestination {
   if (!slot.playable || slot.isApiKeyAdmin || !slot.capabilities.includes('audioCasting') ||
       item.queueSlot && item.queueSlot !== slot.slotId) throw Error('forbidden');
   const selection: DeviceMedia = { slotId: slot.slotId, id: item.id, title: item.title, media: 'audio', versionId };
@@ -80,10 +80,10 @@ export function musicDestination(slot: ConnectionSlot, item: CastingTrack, resum
       throw Error('configuration-changed');
     }
     selection.allowIndividualPlayback = true;
-    selection.preparePlaylist = async active => {
-      if (!active()) return;
-      if (!await order.unchanged()) throw Error('configuration-changed');
-      if (!active()) return;
+    selection.preparePlaylist = async (active, signal) => {
+      if (!active() || signal?.aborted) return;
+      if (!await order.unchanged(signal)) throw Error('configuration-changed');
+      if (!active() || signal?.aborted) return;
       return { slotId: slot.slotId, index, entries: entries.map((entry, i) => ({
         id: entry.track.id, versionId: i === index ? versionId : entry.mediaSourceId,
       })) };
@@ -230,9 +230,9 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
       : shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
     ...browse, slot, entries, queueView, discHeading, emptyState, searchLabel: searchLabel[route.shelf],
     count: queue.entries.length, current, isCurrent, visibleTracks, discs, discNumber,
-    async reviewAlbum() {
+    async reviewAlbum(signal?: AbortSignal) {
       if (!route.album) return false;
-      const tracks = albumOrder(await api.albumTracks(route.album.id, slot.slotId))
+      const tracks = albumOrder(await api.albumTracks(route.album.id, slot.slotId, signal))
         .filter(track => discNumber === undefined || (track.discNumber ?? 1) === discNumber);
       return tracks.length === visibleTracks.length && tracks.every((track, i) => track.id === visibleTracks[i]?.id);
     },
@@ -246,7 +246,8 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
       if (queue.ready) controls.flush(); else void controls.restore();
     },
     chooseDisc(number?: number) { setDiscChoice({ route, number }); },
-    readMix: !editing && slot.capabilities.includes('instantMix') ? (id: string) => api.instantMix(id, slot.slotId) : undefined,
+    readMix: !editing && slot.capabilities.includes('instantMix')
+      ? (id: string, signal: AbortSignal) => api.instantMix(id, slot.slotId, signal) : undefined,
     playMix(item: MusicItem, tracks: readonly SourceTrackEntry[], scrollTop?: number) {
       enqueue(tracks, 0);
       push({ shelf: 'queue', search: '' }, item, scrollTop);
@@ -283,33 +284,34 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
  * changing the queue invalidates any earlier request for a replacement. */
 export function useMusicMix(library: ReturnType<typeof useMusicLibrary>) {
   const { controls, readMix, playMix } = library;
-  const sequence = useRef(0);
+  const pending = useRef<AbortController>(undefined);
   const [notice, setNotice] = useState<{ item: MusicItem; message: 'library:loading' | 'library:mixEmpty' | 'library:mixFailed' }>();
   const queue = controls.snapshot();
   useLayoutEffect(() => {
     setNotice(undefined);
-    return () => { sequence.current++; };
+    return () => pending.current?.abort();
   }, [controls, queue.entries, queue.current, queue.attached, library.slot.slotId, library.route, library.discNumber, !!readMix]);
   function cancel() {
-    sequence.current++;
+    pending.current?.abort();
     setNotice(undefined);
   }
   async function start(item: MusicItem, scrollTop?: number) {
     if (!readMix || !available(item)) return;
-    const serial = ++sequence.current;
+    pending.current?.abort();
+    const owner = pending.current = new AbortController();
     function current() {
       const now = controls.snapshot();
-      return serial === sequence.current && now.entries === queue.entries && now.current === queue.current && now.attached === queue.attached;
+      return !owner.signal.aborted && now.entries === queue.entries && now.current === queue.current && now.attached === queue.attached;
     }
     setNotice({ item, message: 'library:loading' });
     try {
-      const tracks = await readMix(item.id);
+      const tracks = await readMix(item.id, owner.signal);
       if (!current()) return;
       if (!tracks.length) setNotice({ item, message: 'library:mixEmpty' });
       else playMix(item, tracks, scrollTop);
     } catch {
       if (current()) setNotice({ item, message: 'library:mixFailed' });
-    }
+    } finally { if (pending.current === owner) pending.current = undefined; }
   }
   function available(item: MusicItem) {
     return !!readMix && !library.queueView && !(item.kind === 'track' && item.isAudiobook) &&

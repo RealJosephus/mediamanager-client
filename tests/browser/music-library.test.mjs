@@ -32,8 +32,25 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-casting', 'pla
   const film = { Id: '9'.repeat(32), Type: 'Movie', Name: 'Listening room', RunTimeTicks: 600_000_000 };
   const { intro, main, reports, reads, opened, discReads, lyricReads } = fixture;
   const artistPages = [], firstAppend = Promise.withResolvers();
-  const mixRequests = [], delayed = Promise.withResolvers(), received = Promise.withResolvers();
-  t.after(() => delayed.resolve());
+  const mixRequests = [];
+  function unfinishedPage(name) {
+    const received = Promise.withResolvers(), closed = Promise.withResolvers();
+    return {
+      received: received.promise,
+      hold(res) {
+        res.once('close', () => closed.resolve(res.writableFinished));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('{"Items":[');
+        received.resolve();
+      },
+      async verifyClosed() {
+        const timeout = new Promise((_, reject) => AbortSignal.timeout(10000).addEventListener('abort',
+          () => reject(Error(name + ' response was still open after cancellation')), { once: true }));
+        assert.equal(await Promise.race([closed.promise, timeout]), false);
+      },
+    };
+  }
+  const mix = unfinishedPage('Instant mix'), review = unfinishedPage('Playlist review');
   const tailRequests = [];
   if (quality) fixture.transcode = (wave, rate, ticks) => execFileSync('ffmpeg', [
     '-v', 'error', '-i', 'pipe:0', '-ss', String(ticks / 1e7), '-vn', '-ar', '44100', '-c:a', 'libmp3lame',
@@ -95,11 +112,7 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-casting', 'pla
             mixRequests.push(path.split('/')[2]);
             if (scenario !== 'genre-mix' && mixRequests.length === 1) return json({ Items: [], TotalRecordCount: 0 });
             if (mixRequests.length === 2) return json({}, 503);
-            if (mixRequests.length === 3) {
-              received.resolve();
-              await delayed.promise;
-              return json({ Items: [{ Id: intro, Type: 'Audio', Name: 'Cancelled' }], TotalRecordCount: 1 });
-            }
+            if (mixRequests.length === 3) return mix.hold(res);
             return json({ Items: [
               { Id: main, Type: 'Audio', Name: 'Finale', RunTimeTicks: 200000000, IndexNumber: 2 },
               { Id: intro, Type: 'Audio', Name: 'Prelude', RunTimeTicks: 7000000, IndexNumber: 1 },
@@ -121,6 +134,7 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-casting', 'pla
             if (path === '/emby/Playlists/' + playlist.Id + '/Items') {
               const offset = Number(params.get('StartIndex'));
               pages.push(offset);
+              if (scenario === 'playlist-mix' && mixRequests.length === 4) return review.hold(res);
               const tracks = Array.from({ length: 42 }, (_, index) => {
                 const Id = index % 5 === 4 ? intro : main;
                 return { Id, MediaSourceId: Id, PlaylistItemId: 'p' + String(index).padStart(32, '0'), Type: 'Audio', Name: 'Encore ' + (index + 1),
@@ -200,18 +214,21 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-casting', 'pla
       await start.click();
       await sheet.getByText(/Your queue is unchanged/).waitFor();
       await start.click();
-      await received.promise;
+      await mix.received;
       await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await mix.verifyClosed();
+      assert.deepEqual(opened, []);
+      await start.click();
+      await review.received;
+      await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await review.verifyClosed();
       assert.deepEqual(opened, []);
       await start.click();
       await page.waitForFunction(() => document.querySelector('.music-item[aria-current] strong')?.textContent === 'Finale'
         && document.querySelector('audio')?.currentTime > 0);
-      const late = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/InstantMix'));
-      delayed.resolve();
-      await (await late).finished();
       await button('Pause').click();
-      assert.deepEqual(mixRequests, Array(4).fill(playlist.Id));
-      assert.deepEqual(pages, [0, 0]);
+      assert.deepEqual(mixRequests, Array(5).fill(playlist.Id));
+      assert.deepEqual(pages, [0, 0, 0]);
       assert.equal(grants, 1);
       assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Finale', 'Prelude']);
       await page.setViewportSize({ width: 1280, height: 720 });
@@ -301,17 +318,15 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-casting', 'pla
     await notice.getByRole('button', { name: 'Retry' }).click();
     await notice.getByText(/Your queue is unchanged/).waitFor();
     await notice.getByRole('button', { name: 'Retry' }).click();
-    await received.promise;
+    await mix.received;
     await notice.getByRole('button', { name: 'Cancel' }).click();
+    await mix.verifyClosed();
     await notice.waitFor({ state: 'detached' });
     assert.deepEqual(opened, []);
     assert.equal(await button('Queue (2)').getAttribute('aria-pressed'), 'false');
     await run();
     await page.waitForFunction(() => document.querySelector('.music-item[aria-current] strong')?.textContent === 'Finale'
       && document.querySelector('audio')?.currentTime > 0);
-    const late = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/InstantMix'));
-    delayed.resolve();
-    await (await late).finished();
     await button('Pause').click();
     assert.deepEqual(mixRequests, [main, main, main, main]);
     assert.equal(opened[0], main);

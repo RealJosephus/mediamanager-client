@@ -9,7 +9,7 @@ import type { Preselection } from './video.ts';
 export type PlaybackController = Pick<ReturnType<typeof createLibraryHub>,
   'playbackDevices' | 'playOnDevice' | 'previewOnDevice' | 'enqueueOnDevice' | 'controlDevice' | 'readDeviceQueue' | 'editDeviceQueue'>;
 type DeviceSelection = DeviceItem & {
-  preparePlaylist?(current: () => boolean): Promise<VideoPlaylist | undefined>;
+  preparePlaylist?(current: () => boolean, signal?: AbortSignal): Promise<VideoPlaylist | undefined>;
   /** A track can be sent independently of its album or queue. */
   allowIndividualPlayback?: boolean;
 };
@@ -48,14 +48,15 @@ export function deviceQueue(current: Playing) {
 }
 
 export async function sendPlaybackRequest(client: PlaybackController, movie: DeviceSelection, tracks: Preselection,
-  device: PlaybackDevice, command: Request, active: () => boolean = () => true) {
+  device: PlaybackDevice, command: Request, active: () => boolean = () => true, signal?: AbortSignal) {
   const slotId = movie.slotId;
   if (!slotId || device.slotId !== slotId) throw Error('forbidden');
   const target = { slotId, id: device.id };
   const item = { id: movie.id, slotId, ...movie.media && { media: movie.media } };
   if (command === 'playlist') {
-    const playlist = await movie.preparePlaylist?.(active);
-    if (!active()) return;
+    if (!active() || signal?.aborted) return;
+    const playlist = await movie.preparePlaylist?.(active, signal);
+    if (!active() || signal?.aborted) return;
     if (!playlist) throw Error('configuration-changed');
     await client.playOnDevice(target, { ...item, versionId: movie.versionId }, 0, tracks, playlist);
     return;
@@ -103,6 +104,10 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
   const [notice, setNotice] = useState<{ sent: string } | 'error' | 'changed'>();
   const generation = useRef(0);
   const sending = useRef(false);
+  const playlistRead = useRef<AbortController>(undefined);
+  useEffect(() => {
+    if (!visible) playlistRead.current?.abort();
+  }, [visible]);
   const readNow = useRef<((manual: boolean) => void) | null>(null);
   const prepare = useRef(beforeUpdate);
   prepare.current = beforeUpdate;
@@ -123,7 +128,7 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
     fail(false);
     setBusy(false);
     sending.current = false;
-    return () => { ++generation.current; };
+    return () => { ++generation.current; playlistRead.current?.abort(); };
   }, [client, slot]);
 
   useEffect(() => {
@@ -193,6 +198,8 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
     if (pending || sending.current || !devices?.includes(device)) return;
     sending.current = true;
     const request = ++generation.current;
+    const read = command === 'playlist' ? new AbortController() : undefined;
+    playlistRead.current = read;
     setBusy(true);
     setNotice(undefined);
     try {
@@ -201,12 +208,13 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
         if (review !== queue || selected.current !== device.id || review.slotId !== slot ||
             review.deviceId !== device.id || review.deviceRevision !== device.playing?.revision) throw Error('configuration-changed');
         await client.editDeviceQueue(review, edit);
-      } else await sendPlaybackRequest(client, movie, tracks, device, command, () => request === generation.current);
-      if (request === generation.current) setNotice({ sent: device.name });
+      } else await sendPlaybackRequest(client, movie, tracks, device, command, () => request === generation.current, read?.signal);
+      if (request === generation.current && !read?.signal.aborted) setNotice({ sent: device.name });
     } catch (reason) {
-      if (request === generation.current) setNotice(reason instanceof Error &&
+      if (request === generation.current && !read?.signal.aborted) setNotice(reason instanceof Error &&
         reason.message === 'configuration-changed' ? 'changed' : 'error');
     } finally {
+      if (playlistRead.current === read) playlistRead.current = undefined;
       if (request === generation.current) {
         sending.current = false;
         setBusy(false);

@@ -29,6 +29,16 @@ test('playlist sends retain the reviewed occurrence and cannot outlive the picke
   const request = sendPlaybackRequest(client, entry, {}, screen, 'playlist', () => active);
   active = false;
   await request;
+  const owner = new AbortController();
+  const waiting = Promise.withResolvers<typeof order>();
+  const pending = sendPlaybackRequest(client, { ...movie, preparePlaylist: async (_current, signal) => {
+    assert.equal(signal, owner.signal);
+    return waiting.promise;
+  } }, {}, screen, 'playlist', () => true, owner.signal);
+  owner.abort();
+  waiting.resolve(order);
+  await pending;
+  await sendPlaybackRequest(client, { ...movie, preparePlaylist: async () => assert.fail() }, {}, screen, 'playlist', () => true, owner.signal);
   await assert.rejects(sendPlaybackRequest(client, movie, {}, screen, 'playlist'), /configuration-changed/);
   await assert.rejects(sendPlaybackRequest(client, entry, {}, screen, 0), /configuration-changed/);
   await assert.rejects(sendPlaybackRequest(client, entry, {}, { ...screen, canPreview: true }, 'preview'), /configuration-changed/);
