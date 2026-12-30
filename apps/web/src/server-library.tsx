@@ -1393,14 +1393,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const nextButton = !playlist && canAdvance && !(playing && group) && <NextEpisodeButton compact={compactEpisodeNav}
     title={nextEpisodeTitle} busy={busy} onNext={() => advance(undefined, playing)} />;
   const seasons = useMemo(() => series ? detailSeasons(series, episodes) : [], [series, episodes]);
+  const detail = !!movie || !!series || !!metadataOnlyItem;
+  const loading = !restored || !error && (!theme.loaded || !localePrefs.uiLocale.loaded);
+  useBackAction('detail', keepLibrary && !loading && foreground && busy && !detail && detailRead.current
+    ? interruptDetailRead : undefined);
   if (!keepLibrary) return null;
-  if (!restored || !error && (!theme.loaded || !localePrefs.uiLocale.loaded)) {
+  if (loading) {
     return <section className="server-library start-shell" aria-busy="true">
       <div className="mm-launch" role="status">MediaManager</div>
     </section>;
   }
-  const detail = !!movie || !!series || !!metadataOnlyItem;
-  useBackAction('detail', foreground && busy && !detail && detailRead.current ? interruptDetailRead : undefined);
   const missingSources = activeMergedEntry?.unavailableSources;
   function retrySources() {
     if (!activeMergedEntry) return;

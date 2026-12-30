@@ -431,6 +431,7 @@ async function launch(localFile, sources = 1) {
   app = spawn(resolve(exe), localFile ? ['--software-gpu', localFile] : ['--software-gpu'], { stdio: 'inherit', env });
   const page = await connectToPlayer(endpoint);
   page.setDefaultTimeout(25000);
+  page.on('pageerror', error => console.error('WebView2 page error:', error.stack ?? error.message));
   if (localFile) {
     const panel = page.locator('.native-stage .danmaku-panel');
     await panel.waitFor({ state: 'attached' });
@@ -508,7 +509,16 @@ async function launch(localFile, sources = 1) {
     await toggle.click();
     await page.locator('.danmaku-overlay').waitFor({ state: 'detached' });
     await closePanel(page);
-    await page.getByRole('button', { name: 'Media library', exact: true }).click();
+    const failure = Promise.withResolvers();
+    page.on('pageerror', failure.reject);
+    try {
+      await Promise.race([failure.promise, (async () => {
+        await page.getByRole('button', { name: 'Media library', exact: true }).click();
+        await page.getByLabel('Server URL').waitFor();
+      })()]);
+    } finally {
+      page.off('pageerror', failure.reject);
+    }
   } else await librarySettings(page, sources).waitFor();
   return page;
 }
