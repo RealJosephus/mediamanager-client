@@ -14,15 +14,23 @@ import embyManifest from '../../packages/plugins/source-emby/manifest.json' with
 
 async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
   const lock = new postgres.Client({ connectionString: process.env.MEDIAMANAGER_TEST_POSTGRES });
+  const observer = new postgres.Client({ connectionString: process.env.MEDIAMANAGER_TEST_POSTGRES });
   const table = postgres.escapeIdentifier(schema) + '."BaseItems"';
   await lock.connect();
+  // The scanned runtime also reads BaseItems for scheduled work. Count the
+  // actual navigation statement used by channels, recommendations and both
+  // recording queries. Observe outside the blocker's transaction snapshot.
   const waiting = async (label, count) => {
     const deadline = Date.now() + 10000;
     for (;;) {
-      const { rows } = await lock.query(`SELECT DISTINCT pid FROM pg_locks WHERE NOT granted
-        AND relation = $1::regclass AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`, [table]);
-      if (rows.length === count) return rows.map(row => row.pid);
-      assert.ok(Date.now() < deadline, label + ': expected ' + count + ' blocked readers, saw ' + rows.length);
+      const { rows } = await observer.query(`SELECT DISTINCT l.pid, l.mode,
+          a.query LIKE '%/* navigation-root-ids */%' AS navigation
+        FROM pg_locks l JOIN pg_stat_activity a ON l.pid = a.pid
+        WHERE NOT l.granted AND l.relation = $1::regclass AND $2 = ANY(pg_blocking_pids(l.pid))`,
+      [table, lock.processID]);
+      const readers = rows.filter(row => row.navigation).map(row => row.pid);
+      if (readers.length === count) return readers;
+      assert.ok(Date.now() < deadline, label + ': expected ' + count + ' blocked navigation readers, locks ' + JSON.stringify(rows));
       await delay(25, undefined, { signal: t.signal });
     }
   };
@@ -31,6 +39,7 @@ async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
   const kept = new AbortController();
   let retained;
   try {
+    await observer.connect();
     await lock.query('BEGIN');
     await lock.query('LOCK TABLE ' + table + ' IN ACCESS EXCLUSIVE MODE');
     retained = hub.liveChannels(slots[0].slotId, 0, false, undefined, kept.signal);
@@ -50,7 +59,8 @@ async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
         const pending = load(owner.signal);
         const cancelled = assert.rejects(pending, reason => owner.signal.aborted && reason === owner.signal.reason);
         try {
-          await Promise.race([waiting(label, readers + 1), premature, cancelled]);
+          const blocked = await Promise.race([waiting(label, readers + 1), premature, cancelled]);
+          assert.ok(blocked.includes(original[0]), label + ' displaced the retained reader');
         } finally { owner.abort(new Error('Left ' + label)); }
         await cancelled;
         assert.deepEqual(await Promise.race([waiting(label, 1), premature]), original, label);
@@ -62,7 +72,7 @@ async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
     for (const { slotId } of slots) assert.ok(Array.isArray((await hub.liveChannels(slotId)).entries));
   } finally {
     kept.abort();
-    await lock.end();
+    await Promise.all([lock.end(), observer.end()]);
     await retained?.catch(() => {});
   }
 }
