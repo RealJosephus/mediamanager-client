@@ -911,6 +911,7 @@ test('Emby ' + version + ' intersects genre and studio scopes before counting, j
 
 test('Emby retrieves every page of scoped choices and intersects HDR with selected dynamic ranges', async () => {
   const offsets: number[] = [];
+  const facets: (string | null)[][] = [];
   const { session, calls } = await fixture(emby, { version: '4.11.0.28', sections: [], pager(path, query) {
     assert.equal(query.get('IncludeItemTypes'), 'Movie');
     assert.equal(query.get('ParentId'), b);
@@ -935,15 +936,19 @@ test('Emby retrieves every page of scoped choices and intersects HDR with select
     const page = mediaMenu(path, query);
     if (page) return page;
     assert.equal(path, 'Users/' + user + '/Items');
-    assert.equal(query.get('GenreIds'), '72');
-    assert.equal(query.get('StudioIds'), '83');
+    assert.equal(query.get('UserId'), user);
+    facets.push(['GenreIds', 'StudioIds', 'Ids', 'ExtendedVideoTypes'].map(name => query.get(name)));
     assert.equal(query.get('TagIds'), '11,211');
     assert.equal(query.get('OfficialRatings'), 'PG');
     assert.equal(query.get('VideoCodecs'), 'hevc,h264');
     assert.equal(query.get('AudioLanguages'), 'fra');
     assert.equal(query.get('SubtitleLanguages'), 'jpn');
     assert.equal(query.has('IsHDR'), false);
-    return Response.json({ Items: [], TotalRecordCount: 0 });
+    const selected = query.has('Ids');
+    assert.equal(query.get('EnableImages'), String(selected));
+    const items = selected ? [{ Id: '301', Type: 'Movie', Name: 'Night train' }]
+      : [{ Id: '301' }, { Id: query.has('GenreIds') ? '302' : '303' }];
+    return Response.json({ Items: items, TotalRecordCount: items.length });
   } });
   const { revision } = await session.presentation!({ television: false });
   const scope = { viewId: b, tab: 'videos' as const };
@@ -955,10 +960,18 @@ test('Emby retrieves every page of scoped choices and intersects HDR with select
   const selected = { tags: ['11', '211'], genres: ['72'], studios: filters.studios!.map(row => row.value), ratings: ['PG'], hdr: true,
     videoCodecs: filters.videoCodecs!.map(row => row.value), audioLanguages: filters.audioLanguages!.map(row => row.value),
     subtitleLanguages: filters.subtitleLanguages!.map(row => row.value) };
-  await session.libraryPage!(revision, { ...request, filters: selected });
-  assert.equal(calls.at(-1)?.query.get('ExtendedVideoTypes'), 'DolbyVision,Hdr10,Hdr10Plus,HyperLogGamma');
-  await session.libraryPage!(revision, { ...request, filters: { ...selected, videoRanges: filters.videoRanges!.map(row => row.value) } });
-  assert.equal(calls.at(-1)?.query.get('ExtendedVideoTypes'), 'Hdr10');
+  for (const [options, types] of [
+    [selected, 'DolbyVision,Hdr10,Hdr10Plus,HyperLogGamma'],
+    [{ ...selected, videoRanges: filters.videoRanges!.map(row => row.value) }, 'Hdr10'],
+  ] as const) {
+    const result = await session.libraryPage!(revision, { ...request, filters: options });
+    assert.deepEqual(result.entries.map(row => row.id), ['301']);
+    assert.equal(result.total, 1);
+    assert.equal(result.next, null);
+    assert.deepEqual(facets.splice(0), [
+      [null, '83', null, types], ['72', null, null, types], [null, '83', '301', types],
+    ]);
+  }
   const before = calls.length;
   assert.deepEqual(await session.libraryPage!(revision, { ...request, filters: { ...selected, videoRanges: ['None'] } }),
     { entries: [], next: null });
