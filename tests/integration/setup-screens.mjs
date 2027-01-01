@@ -8,6 +8,7 @@ import { localize } from '../../packages/plugins/localize.mjs';
 import labels from '../../packages/plugins/media-browser-labels.mjs';
 import access from '../../packages/plugins/access-labels.mjs';
 import migration from '../../packages/plugins/source-mediamanager/migration-labels.mjs';
+import arabic from '../../packages/i18n/src/ar-EG/home.json' with { type: 'json' };
 
 const revision = cwd => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
 
@@ -64,7 +65,12 @@ export async function metadataScreen(page, source) {
 // Visit the unclaimed server before the live import. Looking around, backing
 // out or opening a source must never provision a user or change the library.
 export async function checkEmptySetup(browser, base) {
-  const locale = 'zh-CN';
+  await visitSetup(browser, base, 'zh-CN');
+  await visitSetup(browser, base, 'ar-EG');
+}
+
+async function visitSetup(browser, base, locale) {
+  const rtl = locale === 'ar-EG';
   const tr = localize({ ...labels, ...access, ...migration }, locale);
   const page = await browser.newPage({ locale, viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(15000);
@@ -81,10 +87,26 @@ export async function checkEmptySetup(browser, base) {
   try {
     await page.goto(base);
     await button('Set up a new server').waitFor();
+    if (rtl) {
+      // Go through the normal settings page and persist the theme across
+      // startup. This exercises the same navigation as the setup pages.
+      await form.locator('.library-page-head .navigate').click();
+      await page.locator('.mm-connect-wizard:not(.connection-steps) .library-page-head .navigate').click();
+      await page.locator('.mm-start-hub').getByRole('button', { name: arabic.settings, exact: true }).click();
+      const settings = page.locator('.mm-settings-modal');
+      await settings.getByRole('button', { name: arabic.display }).click();
+      await settings.getByRole('radio', { name: arabic.settingsLight, exact: true }).check();
+      await page.locator('html[data-theme=light]').waitFor();
+      await page.keyboard.press('Escape');
+      await settings.waitFor({ state: 'detached' });
+      await page.reload();
+      await page.locator('html[lang=ar-EG][dir=rtl][data-theme=light] .connection-steps').waitFor();
+      await button('Set up a new server').waitFor();
+    }
     for (const product of ['Jellyfin', 'Emby']) await button('Import from ' + product).waitFor();
     for (const [name, width, height] of [['first-run', 1280, 800], ['first-run-phone', 360, 640]]) {
       await page.setViewportSize({ width, height });
-      await setupScreen(page, name);
+      await setupScreen(page, name + (rtl ? '-rtl-light' : ''));
       assert.ok(await form.evaluate(node => {
         const area = node.querySelector('.connection-body').getBoundingClientRect();
         const actions = node.querySelectorAll('.connection-choices .guide-row');
@@ -93,10 +115,18 @@ export async function checkEmptySetup(browser, base) {
           actions.length === 4 && Array.from(actions).every(action => {
             const rect = action.getBoundingClientRect(), start = last;
             last = rect.bottom;
-            return rect.top >= start - 1 && rect.left >= 0 && rect.right <= innerWidth + 1 &&
+            const arrow = action.lastElementChild;
+            const transform = getComputedStyle(arrow).transform;
+            const mirror = transform === 'none' ? 1 : new DOMMatrix(transform).a;
+            return (getComputedStyle(node).direction === 'rtl' ? mirror < 0 : mirror > 0) &&
+              action.scrollWidth <= action.clientWidth + 1 && rect.top >= start - 1 && rect.left >= 0 && rect.right <= innerWidth + 1 &&
               rect.height >= 44 && rect.bottom <= Math.min(area.bottom, innerHeight) + 1;
           });
       }), 'All four actions use the standard single-column guide and fit on the first screen');
+    }
+    if (rtl) {
+      assert.deepEqual(mutations, []);
+      return;
     }
     await page.setViewportSize({ width: 1280, height: 800 });
     await button('Set up a new server').click();

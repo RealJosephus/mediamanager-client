@@ -556,7 +556,6 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
   padding-inline: var(--mm-space-md); border-radius: var(--mm-radius-sm); overflow-wrap: anywhere;
 }
 .server-login .connection-assist:is(:hover, :focus-visible) { color: var(--mm-ink); background: var(--mm-surface-3); }
-.mm-connect-wizard .guide-row:dir(rtl) > svg:last-child { transform: scaleX(-1); }
 .connection-details p { padding: 12px; background: var(--mm-surface-2); border-radius: var(--mm-radius-sm); }
 .connection-summary { display: grid; min-width: 0; gap: 10px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .connection-summary > div {

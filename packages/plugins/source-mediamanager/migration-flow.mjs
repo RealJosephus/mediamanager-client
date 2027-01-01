@@ -581,18 +581,27 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     const artworkDetails = [artwork, clean(plan.metadata), !reused && plan.metadataOutput && '→ ' + clean(plan.metadataOutput),
       plan.metadataFiles !== undefined && tr('Metadata files') + ' · ' + plan.metadataFiles,
       byFormat.length && tr('File extensions') + '\n' + byFormat.join(' · ')].filter(Boolean).join('\n');
+    /** @type {Block} */
+    const destination = { kind: 'path', label: remote ? 'SSH · ' + clean(remote) : tr('New folder'), text: clean(plan.output) };
+    /** @type {Block} */
+    const available = { kind: 'fact', label: tr('Available space'), text: capacity(plan.availableBytes) };
+    const issues = [warning(problem), warning(copyWarning)];
+    const mounts = !plan.wholeInstance && storage && !storage.ready
+      ? warning(tr('Resolve all issues and mount original paths before scanning.')) : '';
+    /** @type {(string|Block)[]} */
     const details = [
-      problem, copyWarning, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
-      plan.template ? 'Emby\n' + clean(plan.template) : '',
-      pendingLogins(plan.pendingLogins),
-      plan.wholeInstance ? tr('Full Jellyfin installation') + '\n' + tr('Media stays on its mounts. Only files from the same transfer can be reused.')
-        : remote ? tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.') : '',
+      ...issues,
+      plan.source ? { kind: 'path', label: tr('Source'), text: clean(plan.source) + '\nID · ' + clean(plan.serverId) } : '',
+      plan.template ? { kind: 'path', label: 'Emby', text: clean(plan.template) } : '',
+      warning(pendingLogins(plan.pendingLogins)),
+      plan.wholeInstance ? { kind: 'note', label: tr('Full Jellyfin installation'),
+        text: tr('Media stays on its mounts. Only files from the same transfer can be reused.') }
+        : remote ? warning(tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.')) : '',
       plan.resuming ? tr('The receiver will check the existing files before resuming.') : '',
-      (remote ? 'SSH · ' + clean(remote) : tr('New folder')) + '\n' + clean(plan.output),
-      [tr('Available space') + ' · ' + capacity(plan.availableBytes), retainedDetails, database, artworkDetails, temporary].filter(Boolean).join('\n'),
-      firstRun ? '' : copyEstimate,
+      destination, available, retainedDetails, database, artworkDetails, temporary,
+      !firstRun && copyEstimate ? { kind: 'note', text: copyEstimate } : '',
       route.inbound && (firstRun || !copyEstimate) ? tr('PostgreSQL needs additional space for the imported data, indexes and logs.') : '',
-      folders.join('\n'), !plan.wholeInstance && storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
+      folders.length ? { kind: 'path', label: tr('Media folders'), text: folders.join('\n') } : '', mounts,
       signIn(plan.restoredServerId),
       onlyAdmin && !current && !original.length ? tr('Administrator') + ' · ' + clean(onlyAdmin.name) : '',
       direction === 'from-emby' && admins.length > 1 && original.length
@@ -605,12 +614,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     ];
     /** @type {(string|Block)[]} */
     const summary = firstRun ? [
-      warning(problem), warning(copyWarning),
+      ...issues,
       { kind: 'path', label: tr('Source') + ' · ' + product, text: clean(plan.source) },
-      { kind: 'path', label: tr('New folder'), text: clean(plan.output) },
-      { kind: 'fact', label: tr('Available space'), text: capacity(plan.availableBytes) },
+      destination, available,
       ...folders.length ? [/** @type {Block} */ ({ kind: 'fact', label: tr('Media folders'), text: String(folders.length) })] : [],
-      storage && !storage.ready ? warning(tr('Resolve all issues and mount original paths before scanning.')) : '',
+      mounts,
       ...storage?.folders.filter(folder => folder.status !== 'readable').map(folder => warning(mediaPath(folder))) ?? [],
       retainedDetails, database, [artwork, reused && clean(plan.metadata)].filter(Boolean).join('\n'),
       copyEstimate ? { kind: 'note', text: copyEstimate } : '', temporary,
@@ -658,7 +666,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       }
     });
     if (!firstRun || !decision.schema) return decision;
-    const text = details.filter(Boolean).join('\n\n');
+    const text = connectionCopy(...details).description;
     if (text.length > 8192) return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
     return { ...decision, details: { label: tr('Server details'), text } };
   }

@@ -725,9 +725,18 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
     const review = await flow.submit({ receiver: true }, signal);
     assert.match(review.description, /SSH · remote-library/);
     assert.match(review.description, /10.00 GiB/);
+    assert.deepEqual(review.blocks.filter(block => block.kind === 'path' || block.kind === 'fact'), [
+      { kind: 'path', label: 'Source', text: '/source\nID · ' + serverId },
+      { kind: 'path', label: 'SSH · remote-library', text: output },
+      { kind: 'fact', label: 'Available space', text: '10.00 GiB' },
+    ]);
+    assert.ok(review.blocks.some(block => block.kind === 'warning' && block.text.includes('only the database')));
+    assert.equal(review.blocks.map(block => (block.label ? block.label + '\n' : '') + block.text).join('\n\n'), review.description);
     assert.equal(review.description.includes('2 · These Emby users'), location === 'ssh');
     const approve = { confirm: true };
-    assert.match((await flow.submit(approve, signal)).description, /Confirm the SSH destination/);
+    const unconfirmed = await flow.submit(approve, signal);
+    assert.equal(unconfirmed.blocks[0].kind, 'warning');
+    assert.match(unconfirmed.blocks[0].text, /Confirm the SSH destination/);
     assert.equal(sent, false);
     assert.equal((await flow.submit({ ...approve, transfer: true }, signal)).title, 'Migration in progress');
     const result = await flow.submit({}, signal);
@@ -1566,7 +1575,16 @@ test('production setup from the client survives a stopped database export and a 
         await field('Add folder').fill(extras);
         await button('Continue').click();
         await button('Set up administrator').waitFor();
+        const draftRows = steps.locator('.connection-summary [data-kind=fact]');
+        assert.deepEqual(await draftRows.locator('bdi').allTextContents(), ['+ Archive', '+ Television']);
+        assert.deepEqual(await draftRows.locator('span').allTextContents(), ['Movies', 'Shows']);
+        assert.ok(!(await steps.innerText()).includes(movies));
         await setupScreen(page, 'library-drafts');
+        const folders = steps.locator('.connection-details summary');
+        await folders.click();
+        const paths = await steps.locator('.connection-details p').innerText();
+        for (const path of [films, extras, series]) assert.ok(paths.includes(path));
+        await folders.click();
         await button('Set up administrator').click();
         await steps.getByRole('heading', { name: 'Set up administrator' }).waitFor();
         for (const [name, width, height] of [['administrator-review-desktop', 1280, 800], ['administrator-review', 360, 640]]) {

@@ -141,8 +141,17 @@ for (const [family, begin, version, minimal] of [
   const duplicate = await session.submit({ libraryName: 'movies', libraryPath: '/series', collection: 'tvshows', scanAfterCreate: false });
   assert.match(duplicate.description!, /already exists/);
   assert.equal(session.inputs().libraryPath, '/series');
-  await session.submit({ libraryName: 'Shows' });
-  await session.submit({ action: 'edit' });
+  const drafts = await session.submit({ libraryName: 'Shows' });
+  assert.deepEqual(drafts.blocks?.filter(block => block.kind === 'fact'), [
+    { kind: 'fact', label: '+ Movies', text: 'Movies' }, { kind: 'fact', label: '+ Shows', text: 'Shows' },
+  ]);
+  assert.doesNotMatch(drafts.description!, /\/films|\/series/);
+  assert.match(drafts.details!.text, /Movies.*\/films/);
+  assert.match(drafts.details!.text, /Shows.*\/series/);
+  const edit = await session.submit({ action: 'edit' });
+  assert.equal(edit.backChoice, 'cancel');
+  assert.deepEqual(edit.choiceHints?.slice(0, 2).map(hint => hint.description), ['Movies', 'Shows']);
+  assert.equal(edit.details?.text, drafts.details?.text);
   await session.submit({ action: '0' });
   assert.equal(session.inputs().libraryName, 'Movies');
   assert.match((await session.submit({ extra: '/films' })).description!, /already in this library/);
@@ -242,7 +251,9 @@ test('a lost library response preserves the other draft and a reopened server sk
   }
   await session.submit();
   const interrupted = await session.submit({ username: 'Admin', password: 'private', confirm: 'private' });
-  assert.match(interrupted.description!, /\nFilms\n\+ Series/);
+  assert.match(interrupted.description!, /\nFilms\s+\+ Series/);
+  assert.match(interrupted.details!.text, /\+ Series.*\/Series/);
+  assert.doesNotMatch(interrupted.details!.text, /\/Films/);
   assert.doesNotMatch(JSON.stringify(interrupted), /private/);
   const reopened = driver(await manager(ctx));
   assert.equal(reopened.page.title, 'Continue server setup');

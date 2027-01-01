@@ -133,16 +133,20 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       return libraryPage(resuming ? tr('Continue setup. Saved libraries are listed first. Only entries marked + still need to be created.') : undefined);
     });
   }
-  const summary = () => [...existing, ...additions.map(entry => '+ ' + entry.name + ' · ' +
-    tr(libraryTypes.find(type => type.value === entry.collectionType)?.label ?? entry.collectionType) + ' · ' +
-    entry.paths.join('\n  '))].join('\n');
+  /** @param {ReturnType<typeof newLibrary>} entry */
+  const contentType = entry => tr(libraryTypes.find(type => type.value === entry.collectionType)?.label ?? entry.collectionType);
+  const draftFolders = () => additions.map(entry => '+ ' + entry.name + ' · ' + contentType(entry) +
+    ' · ' + entry.paths.join('\n  ')).join('\n\n');
+  const folderDetails = () => additions.length ? { details: { label: tr('Media folders'), text: draftFolders() } } : {};
   /** @param {string} [message] @returns {Page} */
   function libraryPage(message) {
     const empty = noMounts && !additions.length;
     const copy = connectionCopy(message && { kind: 'note', text: message },
+      !!existing.length && { kind: 'fact', label: tr('Media libraries'), text: existing.join('\n') },
+      ...additions.map(entry => ({ kind: /** @type {const} */ ('fact'), label: '+ ' + entry.name, text: contentType(entry) })),
       empty ? tr('No media folders are mounted. Create the administrator first, then connect a folder here. You can also use Storage connections after signing in.')
-        : summary() ? { kind: 'path', text: summary() } : tr('No media folders'),
-      !empty && tr('New libraries will be created when you finish setup.'));
+        : !existing.length && !additions.length && tr('No media folders'),
+      !!additions.length && !authenticated && !message && tr('New libraries will be created when you finish setup.'));
     const options = [
         ...storage && (noMounts || authenticated) ? [{ value: 'connect', label: tr(authenticated ? 'Connect a folder' : 'Add a library') }] : [],
         ...noMounts ? [] : [{ value: 'browse', label: tr('Browse server folders') },
@@ -159,7 +163,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       account: { icon: authenticated ? 'check' : 'user', primary: !!(additions.length || existing.length || keepAdministrator) } };
     return stage(authenticated ? 2 : 1)({ choiceButtons: true, ...!authenticated && { backChoice: 'settings' },
       choiceHints: options.map(option => hints[option.value] ?? { icon: 'folder' }),
-      ...form(tr('Media libraries'), copy.description, tr('Continue'), [choice(tr('Action'), 'account', options)]), ...copy
+      ...form(tr('Media libraries'), copy.description, tr('Continue'), [choice(tr('Action'), 'account', options)]), ...copy, ...folderDetails()
     }, async ({ action }, signal) => {
       if (action === 'settings' && !authenticated) return preferences();
       if (action === 'manual' && !noMounts) return addFolder();
@@ -178,8 +182,13 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @returns {Page} */
   function manage() {
     const buttons = additions.length < 6 && additions.every(item => item.name.length <= 128);
-    return stage(authenticated ? 2 : 1)({ choiceButtons: buttons, ...buttons && { backChoice: 'cancel' },
-      ...form(tr('Edit or remove a library'), summary(), tr('Continue'), [
+    const copy = connectionCopy(connectionIdentity(String(settings.ServerName || target)));
+    return stage(authenticated ? 2 : 1)({ choiceButtons: buttons, blocks: copy.blocks, ...folderDetails(),
+      ...buttons && { backChoice: 'cancel', choiceHints: [
+        ...additions.map(entry => ({ icon: /** @type {const} */ ('library'), description: contentType(entry) })),
+        { icon: 'library' },
+      ] },
+      ...form(tr('Edit or remove a library'), copy.description, tr('Continue'), [
       choice(tr('Library name'), '0', [...additions.map(({ name }, i) => ({ value: String(i), label: name })),
         { value: 'cancel', label: tr('Back to libraries') }]),
     ]) }, async ({ action }) => {
@@ -303,7 +312,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     const finish = configured ? tr('Keep the existing administrator and finish')
       : tr(connect ? 'Create administrator and connect a folder' : 'Create administrator and finish');
     return stage(2)({ formButtons: true, blocks: copy.blocks, details: { label: tr('Server details'),
-      text: [target, ...details, summary(), tr('Some changes may already be saved if setup is interrupted.')].filter(Boolean).join('\n') },
+      text: [target, ...details, ...existing, draftFolders(), tr('Some changes may already be saved if setup is interrupted.')].filter(Boolean).join('\n') },
       ...form(tr(configured ? 'Review server setup' : 'Set up administrator'), copy.description, finish, [
       choice(tr('Action'), 'finish', [
         { value: 'finish', label: finish },
