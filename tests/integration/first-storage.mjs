@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { libraryCard, librarySettings } from '../browser/library-controls.mjs';
+import { videoBack } from '../browser/playback-controls.mjs';
 import { setupScreen } from './setup-screens.mjs';
 
 async function clip(root, name, color) {
@@ -10,6 +12,55 @@ async function clip(root, name, color) {
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':size=320x180:rate=5',
     '-t', '12', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '5', file]);
   return readFile(file);
+}
+
+// Use a clean browser after the container is recreated. A successful
+// static download alone does not exercise playback negotiation or reporting.
+async function playFromLibrary(browser, base, user, password, item, source) {
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const post = path => page.waitForResponse(response => response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === path);
+  try {
+    await page.goto(base);
+    await page.getByLabel('Username', { exact: true }).fill(user.Name);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    const [signin] = await Promise.all([post('/Users/AuthenticateByName'), button('Sign in').click()]);
+    assert.equal(signin.status(), 200);
+    assert.equal((await signin.json()).User.Id, user.Id);
+    await librarySettings(page, 1).waitFor();
+    await button('Library').click();
+    await button('All movies').click();
+    await libraryCard(page, item.Name).click();
+    const [started] = await Promise.all([post('/Sessions/Playing'), button('Start playback').click()]);
+    assert.ok(started.ok());
+    const play = started.request().postDataJSON();
+    assert.equal(play.ItemId, item.Id);
+    assert.ok(play.PlaySessionId);
+    await page.waitForFunction(() => {
+      const video = document.querySelector('.surface video');
+      return video && !video.paused && !video.seeking && video.readyState >= 2 && video.currentTime > 0.6;
+    });
+    await button('Pause').press('Enter');
+    await button('Play').waitFor();
+    const { rgb, seconds } = await page.locator('.surface video').evaluate(video => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d');
+      context.drawImage(video, 0, 0, 1, 1);
+      return { rgb: [...context.getImageData(0, 0, 1, 1).data], seconds: video.currentTime };
+    });
+    const [red, green, blue] = rgb;
+    assert.ok(source === 'local' ? red > 210 && green > 120 && green < 200 && blue < 40
+      : red < 40 && green < 40 && blue > 210, source + ' frame ' + rgb);
+    await setupScreen(page, 'first-storage-' + source, 'Play ' + item.Name, '.surface video');
+    const [stopped] = await Promise.all([post('/Sessions/Playing/Stopped'), videoBack(page).click()]);
+    assert.ok(stopped.ok());
+    const stop = stopped.request().postDataJSON();
+    assert.equal(stop.ItemId, item.Id);
+    assert.equal(stop.PlaySessionId, play.PlaySessionId);
+    assert.ok(stop.PositionTicks > 0 && Math.abs(stop.PositionTicks / 10_000_000 - seconds) < 1);
+  } finally { await page.close(); }
 }
 
 export async function verifyFirstStorage({ page, steps, button, field, writes, administrator, password, dav, container, base, restart }) {
@@ -142,12 +193,13 @@ export async function verifyFirstStorage({ page, steps, button, field, writes, a
   const library = (await read('/Library/VirtualFolders', AccessToken)).find(row => row.Name === 'Two roots');
   assert.deepEqual(library?.Locations.sort(), [movieTarget, remote].sort());
   const { Items } = await read('/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path', AccessToken);
-  for (const [file, bytes] of [[join(movieTarget, local), diskBytes], [join(remote, network), networkBytes]]) {
+  for (const [file, bytes, source] of [[join(movieTarget, local), diskBytes, 'local'], [join(remote, network), networkBytes, 'webdav']]) {
     const item = Items.find(row => row.Path === file);
     assert.ok(item?.Id, file);
     const stream = await fetch(base + '/Videos/' + item.Id + '/stream?Static=true',
       { headers: { Authorization: 'MediaBrowser Token="' + AccessToken + '"' } });
     assert.equal(stream.status, 200);
     assert.deepEqual(Buffer.from(await stream.arrayBuffer()), bytes);
+    await playFromLibrary(page.context().browser(), base, User, password, item, source);
   }
 }
