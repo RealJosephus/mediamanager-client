@@ -408,10 +408,12 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (loginOnly) return show(4, 'Account review required', lines);
     if (!target || !okay && !followUps || !direction?.startsWith('from-'))
       return show(4, okay ? 'Verification complete' : 'Review on the server', lines);
+    const keep = tr('Keep both instances. Before switching back, save changes made since the switch.');
     const details = [clean(target.serverName) + ' · ' + clean(target.serverId),
       'HTTP · ' + clean(target.httpPort) + (target.httpsPort ? '  HTTPS · ' + clean(target.httpsPort) : '') +
         (target.baseUrl ? '\n' + clean(target.baseUrl) : ''),
-      tr('Previous server settings') + '\n' + clean(target.previous)];
+      tr('Previous server settings') + '\n' + clean(target.previous),
+      tr('To switch back, stop both servers. Use MEDIAMANAGER_TARGET with the previous settings only if the database and artwork still match. Changes are not merged.')];
     const change = { ...toggle('switchServer', 'Restart with the imported server and sign in again'),
       defaultValue: awaitingConsent };
     const network = { ...toggle('remote', 'I approve remote access as configured on the imported server.'),
@@ -429,11 +431,12 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (firstRun && target.remote) lines.unshift(tr('The imported server allows remote connections.'));
     const summary = firstRun ? [problem, retryHint, playback, clean(target.serverName), details[1] ?? '',
       target.remote ? tr('The imported server allows remote connections.') : '', actions, retry ? '' : signIn(result.restoredServerId)]
-      : [problem, playback, ...details, ...lines];
+      : [problem, playback, keep, ...details, ...lines];
     const decision = show(4, heading, firstRun ? [
       warning(problem), warning(retryHint), playback,
       { kind: retry ? 'identity' : 'success', label: clean(target.serverName), text: details[1] ?? '' },
       target.remote ? warning(tr('The imported server allows remote connections.')) : '', actions, retry ? '' : signIn(result.restoredServerId),
+      warning(keep),
     ] : summary, choices,
       'Continue', async (values, signal) => {
         if (firstRun && values.decision !== 'switch' && values.decision !== 'stay') throw Error('invalid-setting');
@@ -463,7 +466,6 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         if (reply && (reply.id !== running || reply.state !== 'switching')) return outcome(data, reason(reply.problem));
         // A probe may reach a different installation after a port or routing
         // change. Do not mix a credential prompt with an identity warning.
-        const keep = tr('Keep both instances. Before switching back, save changes made since the switch.');
         const next = show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
           probe ? '' : signIn(result.restoredServerId), actions, ...details, keep]);
         if (!probe) return next;
