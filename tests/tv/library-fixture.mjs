@@ -267,6 +267,12 @@ const server = createServer(async (req, res) => {
       'Accept-Ranges': 'bytes', ETag: '"original"' }).end(video);
   }
   if (path === 'System/Configuration') return json(200, { ServerName: 'Television' });
+  if (path === 'System/Migrations') {
+    if (req.method !== 'POST' || body?.action !== 'status' || body.direction !== 'from-jellyfin' ||
+        Object.keys(body).length !== 2) return json(400, {});
+    record({ action: body.action, direction: body.direction });
+    return json(200, { state: 'idle', workspace: '/mnt/television/migration', installations: ['jellyfin'] });
+  }
   if (path === 'ScheduledTasks' || path.startsWith('ScheduledTasks/')) {
     const revision = '"' + String(execution).repeat(64) + '"';
     const state = execution === 2 ? { State: 'Running', CurrentProgressPercentage: 37 }

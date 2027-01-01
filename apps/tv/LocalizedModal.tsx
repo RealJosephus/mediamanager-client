@@ -10,6 +10,16 @@ type Props = ComponentProps<typeof NativeModal> & { returnFocus?: RefObject<Focu
 // screen again. Callers keep the draft and navigation state above this host.
 export function LayeredModal({ onRequestClose, ...props }: Props) {
   const [presentation, setPresentation] = useState(0);
+  const previous = useRef(presentation);
+  useEffect(() => {
+    const dismissed = previous.current !== presentation;
+    previous.current = presentation;
+    // On Menu the old controller has already dismissed with visible=true.
+    // Its replacement never opens if the caller just closed the final layer.
+    if (!dismissed || props.visible !== false || !props.returnFocus) return;
+    const frame = requestAnimationFrame(() => props.returnFocus?.current?.requestTVFocus?.());
+    return () => cancelAnimationFrame(frame);
+  }, [presentation, props.visible, props.returnFocus]);
   return <Modal key={presentation} {...props} onRequestClose={event => {
     onRequestClose?.(event);
     if (Platform.OS === 'ios') setPresentation(value => value + 1);

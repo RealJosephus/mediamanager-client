@@ -27,7 +27,7 @@ import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@me
 import { useTransferTest } from '@mediamanager/app-state/transfer-test';
 import { discoveryOrders, useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { deviceApprovalLabel, useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
-import { useConnectionForm, withoutSecrets } from '@mediamanager/app-state/connection-form';
+import { leaveConnectionStep, useConnectionForm, withoutSecrets } from '@mediamanager/app-state/connection-form';
 import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { FlashList } from '@shopify/flash-list';
@@ -1123,10 +1123,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (receiver && receiverPreview) receiverPreview.dismiss();
     else if (receiver) leaveReceiver();
     else if (adminSlot) setAdminSlotId(undefined);
-    else if (assistance.active) {
-      if (assistance.back && !assistance.form?.busy) assistance.submit(assistance.back.values);
-      else assistance.cancel();
-    }
+    else if (assistance.active) leaveConnectionStep(assistance);
     else if (reading) readGuide(guideBack(reading));
     else if (login) {
       deviceSignIn.cancel();
@@ -1547,7 +1544,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         {!assistance.choices && assistancePage?.submitLabel && <Action primary label={assistancePage.submitLabel}
           disabled={assistance.form.busy} press={() => assistance.submit()} />}
         {assistance.back && <Action label={assistance.back.label} disabled={assistance.form.busy}
-          press={() => assistance.submit(assistance.back?.values)} />}
+          press={() => leaveConnectionStep(assistance)} />}
         <Action label={t(assistancePage?.pollIntervalMs ? 'common:close' : assistance.form.busy || assistancePage?.submitLabel ? 'common:cancel' : 'common:done')}
           preferred={!assistancePage?.submitLabel} press={assistance.cancel} />
       </View>

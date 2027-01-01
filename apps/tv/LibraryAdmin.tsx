@@ -1,4 +1,5 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { leaveConnectionStep, useConnectionForm } from '@mediamanager/app-state/connection-form';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { openSharedSockets } from '@mediamanager/app-state/realtime-sockets';
@@ -11,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, ScrollView, TVFocusGuideView, useColorScheme, View } from 'react-native';
 import { LayeredModal, Modal, type FocusButton } from './LocalizedModal';
-import { ConnectionGuide, guideBack, type GuidePosition } from './ConnectionGuide';
+import { ConnectionGuide, connectionReturnLabel, guideBack, type GuidePosition } from './ConnectionGuide';
 import { ScopedTheme } from 'uniwind';
 import { PluginFields } from './PluginFields';
 import { Action, NavigationAction } from './Action';
@@ -30,6 +31,9 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
   const appearance = usePreference(hub, 'admin_theme', systemTheme === 'light' ? 'light' : 'dark');
   const light = appearance.value === 'light';
   const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision, entry, close);
+  // tvOS presents the modal again after Menu. Keep the operation and its
+  // current page above that boundary while the plugin handles the return.
+  const assistance = useConnectionForm();
   const sockets = useMemo(() => openSharedSockets(hub, notice => {
     if (notice.slotId !== slot.slotId) return;
     if (notice.type === 'admin-update' || notice.type === 'connected') admin.invalidateLive();
@@ -52,11 +56,12 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
     if (AppState.currentState === 'background') admin.suspend();
     else if (AppState.currentState !== 'active') admin.dismiss();
     const sub = AppState.addEventListener('change', state => {
+      if (state !== 'active') assistance.clearSecrets();
       if (state === 'background') admin.suspend();
       else if (state !== 'active') admin.dismiss();
     });
     return () => sub.remove();
-  }, [admin.disclosure, admin.dismiss, admin.suspend]);
+  }, [admin.disclosure, admin.dismiss, admin.suspend, assistance.clearSecrets]);
   const { selectedSection, selectSection } = admin;
   const locale = i18n.resolvedLanguage ?? 'en-US';
   const schema = admin.view?.schema;
@@ -72,7 +77,14 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
   const [reading, readGuide] = useState<GuidePosition>();
   const guideButton = useRef<FocusButton>(null);
   const instructions = useMemo(() => guide && localizeConnectionGuide(guide, locale), [guide, locale]);
-  const leaveGuide = () => readGuide(current => current && guideBack(current));
+  const leaveGuide = () => {
+    if (assistance.active) leaveConnectionStep(assistance);
+    else readGuide(current => current && guideBack(current));
+  };
+  const guideTitle = assistance.active ? assistance.form?.page?.title ?? t('library:connectionFlow')
+    : instructions?.topics.find(row => row.id === reading?.topic)?.title ?? instructions?.title;
+  const guideReturn = assistance.active ? connectionReturnLabel(assistance, t)
+    : t('admin:back', { name: reading?.topic && instructions ? instructions.title : t('admin:root') });
   useBackAction('administration', reading ? leaveGuide : exit.back, admin.trail.length + 1);
   const reviewAction = useRef<FocusButton>(null);
   const pendingLink = useRef<FocusButton>(null);
@@ -163,12 +175,12 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
     {instructions && <LayeredModal visible={!!reading} onRequestClose={leaveGuide} returnFocus={guideButton}>
       {reading && <View className="flex-1 gap-4 bg-admin-canvas" style={insets}>
         <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <NavigationAction light={light} label={t('admin:back', { name: reading.topic ? instructions.title : t('admin:root') })} press={leaveGuide} />
+          <NavigationAction light={light} label={guideReturn} press={leaveGuide} />
           <Text accessibilityRole="header" className="flex-1 text-admin-ink text-4xl font-semibold">
-            {instructions.topics.find(row => row.id === reading.topic)?.title ?? instructions.title}
+            {guideTitle}
           </Text>
         </TVFocusGuideView>
-        <ConnectionGuide light={light} guide={instructions} reading={reading} readGuide={readGuide}
+        <ConnectionGuide flow={assistance} light={light} guide={instructions} reading={reading} readGuide={readGuide}
           hub={hub} pluginId={slot.pluginId} slot={slot} revision={admin.view?.revision} locale={locale} />
       </View>}
     </LayeredModal>}

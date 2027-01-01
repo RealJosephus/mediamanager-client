@@ -1802,6 +1802,13 @@ test('administrator API keys manage backups, viewer templates and plugin release
       return json(200, { MovieCount: url.searchParams.has('IsFavorite') ? 42 : 201, EpisodeCount: 0 });
     }
     switch (req.url) {
+      case '/System/Migrations': {
+        assert.equal(req.method, 'POST');
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        assert.deepEqual(JSON.parse(body), { action: 'status', direction: 'to-emby' });
+        return json(200, { state: 'idle', workspace: '/mnt/television/migration' });
+      }
       case '/Repositories?includeNodeDetails=true': {
         const tag = '"' + String(repositoryWrites).padStart(64, '0') + '"';
         if (req.method === 'GET') {
@@ -2024,6 +2031,23 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await exportEmby.click();
   await page.locator('.connection-guide summary', { hasText: 'Manual instructions' }).click();
   await page.locator('.connection-guide code').filter({ hasText: 'emby:export' }).first().waitFor();
+  const launch = page.getByRole('button', { name: 'Review on this server', exact: true });
+  await launch.click();
+  const migration = page.locator('dialog.connection-steps');
+  await migration.getByRole('button', { name: /Destination.*Emby.*Native installation/ }).click();
+  await page.getByRole('option', { name: 'Docker container' }).click();
+  for (const header of [false, true]) {
+    await migration.getByRole('button', { name: 'Continue', exact: true }).click();
+    await migration.getByRole('heading', { name: 'Folders', exact: true }).waitFor();
+    await migration.getByText('/mnt/television/migration', { exact: true }).waitFor();
+    if (header) await migration.getByRole('button', { name: 'Back to deployment' }).click();
+    else await page.keyboard.press('Escape');
+    await migration.getByRole('heading', { name: 'Deployment', exact: true }).waitFor();
+    await migration.getByRole('button', { name: /Destination.*Emby.*Docker container/ }).waitFor();
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Review on this server');
+  assert.equal(requests.filter(path => path === '/System/Migrations').length, 2);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Export to Emby');
   await page.locator('.connection-guide').getByRole('button', { name: 'Done' }).click();

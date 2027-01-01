@@ -45,10 +45,11 @@ export function ConnectionGuide({ guide, locale, topicId, select, close, source,
   useLayoutEffect(() => { cancel(); }, [topicId, cancel]);
   const panel = useRef<HTMLElement>(null);
   const previous = useRef<string>(undefined);
+  const launch = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const node = panel.current;
     if (!node) return;
-    const target = !topicId && previous.current
+    const target = topicId && previous.current === topicId ? launch.current : !topicId && previous.current
       ? Array.from(node.querySelectorAll('button')).find(item => item.dataset.topic === previous.current) : undefined;
     node.closest('.connection-body')?.scrollTo(0, 0);
     if (target) { target.focus(); target.scrollIntoView({ block: 'nearest' }); }
@@ -64,7 +65,7 @@ export function ConnectionGuide({ guide, locale, topicId, select, close, source,
   </ol>;
   return <section className="connection-guide" ref={panel}>
     <h3 tabIndex={-1} dir="auto">{topic?.title ?? title}</h3>
-    {topic?.action && source && slot?.address && revision && <button className="primary" type="button" onClick={() => flow.begin({
+    {topic?.action && source && slot?.address && revision && <button ref={launch} className="primary" type="button" onClick={() => flow.begin({
       beginConnectionFlow: request => source.call('beginConnectionFlow', request),
       submitConnectionFlow: (id, revision, values) => source.call('submitConnectionFlow', id, revision, values),
       cancelConnectionFlow: id => source.call('cancelConnectionFlow', id),

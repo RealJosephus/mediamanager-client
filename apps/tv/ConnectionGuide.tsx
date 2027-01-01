@@ -1,8 +1,7 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import type { localizeConnectionGuide } from '@mediamanager/plugin-sdk';
-import { AppState, View } from 'react-native';
-import { useEffect } from 'react';
-import { useConnectionForm, type ConnectionForm } from '@mediamanager/app-state/connection-form';
+import { View } from 'react-native';
+import { leaveConnectionStep, type ConnectionForm } from '@mediamanager/app-state/connection-form';
 import { createLibraryDeviceId, type openLibrary } from './library';
 import { Text } from './LocalizedText';
 import { Action } from './Action';
@@ -13,6 +12,13 @@ export type GuidePosition = { topic?: string; step: number; previous?: string };
 
 export function guideBack(reading: GuidePosition) {
   return reading.topic ? { step: 0, previous: reading.topic } : undefined;
+}
+
+export function connectionReturnLabel(flow: ConnectionForm, t: ReturnType<typeof useMessages>) {
+  if (flow.form?.busy) return t('common:cancel');
+  if (flow.back) return flow.back.label;
+  const page = flow.form?.page;
+  return t(page?.pollIntervalMs ? 'common:close' : page?.submitLabel ? 'common:cancel' : 'common:done');
 }
 
 export function ConnectionDescription({ flow, light }: { flow: ConnectionForm; light?: boolean }) {
@@ -29,7 +35,8 @@ export function ConnectionDescription({ flow, light }: { flow: ConnectionForm; l
   </>;
 }
 
-export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginId, locale, slot, revision }: {
+export function ConnectionGuide({ flow, light, guide, reading, readGuide, hub, pluginId, locale, slot, revision }: {
+  flow?: ConnectionForm;
   slot?: { address?: string; deviceId: string; slotId: string }; revision?: string;
   hub?: Awaited<ReturnType<typeof openLibrary>> | null; pluginId?: string; locale: string;
   light?: boolean; guide: ReturnType<typeof localizeConnectionGuide>; reading: GuidePosition;
@@ -38,37 +45,31 @@ export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginI
   const t = useMessages();
   const topic = guide.topics.find(row => row.id === reading.topic);
   const instruction = topic?.steps[reading.step];
-  const flow = useConnectionForm(), { form, cancel, clearSecrets } = flow;
-  useEffect(() => { cancel(); }, [topic?.id, cancel]);
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => { if (state !== 'active') clearSecrets(); });
-    return () => subscription.remove();
-  }, [clearSecrets]);
-  if (form) {
-    const { page, busy, error, values, issue } = form;
+  if (flow?.form) {
+    const { page, busy, error, values, issue } = flow.form;
     return <FormScroll key={page?.revision ?? 'pending'}>
-      <TVStatusGroup light={light}>
-        <Text accessibilityLiveRegion="polite" className={light ? 'text-admin-ink text-xl' : 'text-ink text-xl'}>
-          {busy ? t('library:loading') : error ? t(error) : page?.title}
-        </Text>
+      {(busy || error) && <Text accessibilityLiveRegion={error ? 'assertive' : 'polite'}
+        className={light ? 'text-admin-ink text-xl' : 'text-ink text-xl'}>{t(error ?? 'library:loading')}</Text>}
+      {page && <TVStatusGroup light={light}>
         <ConnectionDescription flow={flow} light={light} />
-      </TVStatusGroup>
+      </TVStatusGroup>}
       {flow.choices ? flow.choices.map((choice, index) => <Action key={index} light={light} label={choice.label}
         icon={choice.hint?.icon} description={choice.hint?.description} primary={choice.hint?.primary}
         disabled={busy} press={() => flow.submit(choice.values)} />) : page && flow.inputs && <PluginFields light={light} scope={'guide-' + page.revision} schema={flow.inputs} locale={locale}
         busy={busy} values={values} change={flow.change} validation={{ issue }} />}
-      {page?.details && <Text selectable className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>
-        {page.details.label + '\n' + page.details.text}
-      </Text>}
+      {page?.details && <TVStatusGroup light={light}>
+        <Text selectable className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>
+          {page.details.label + '\n' + page.details.text}
+        </Text>
+      </TVStatusGroup>}
       {!!issue && <Text accessibilityLiveRegion="assertive" className={light ? 'text-admin-ink text-lg' : 'text-ink text-lg'}>{issue.message}</Text>}
       {!flow.choices && page?.submitLabel && <Action primary light={light} label={page.submitLabel} disabled={busy} press={() => flow.submit()} />}
-      {flow.back ? <Action light={light} label={flow.back.label} disabled={busy} press={() => flow.submit(flow.back?.values)} />
-        : <Action light={light} label={t(page?.pollIntervalMs ? 'common:close' : busy || page?.submitLabel ? 'common:cancel' : 'common:done')} press={cancel} />}
+      <Action light={light} label={connectionReturnLabel(flow, t)} press={() => leaveConnectionStep(flow)} />
     </FormScroll>;
   }
   return <FormScroll key={JSON.stringify(reading)}>
     {topic && instruction ? <>
-      {topic.action && pluginId && hub && slot?.address && revision && !reading.step && <Action preferred primary light={light} label={topic.action.label}
+      {topic.action && flow && pluginId && hub && slot?.address && revision && !reading.step && <Action preferred primary light={light} label={topic.action.label}
         press={() => flow.begin(hub, { pluginId, guideTopic: topic.id, address: slot.address!,
           id: createLibraryDeviceId(), deviceId: slot.deviceId, admin: { slotId: slot.slotId, revision } })} />}
       <Text accessibilityLiveRegion="polite" className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>
@@ -82,7 +83,7 @@ export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginI
       <View className="flex-row flex-wrap gap-2">
         {reading.step > 0 && <Action light={light} label={t('home:previous')} press={() => readGuide({ ...reading, step: reading.step - 1 })} />}
         {reading.step + 1 < topic.steps.length && <Action light={light}
-          preferred={!!reading.step || !(topic.action && pluginId && hub && slot?.address && revision)} primary
+          preferred={!!reading.step || !(topic.action && flow && pluginId && hub && slot?.address && revision)} primary
           label={topic.details?.at === reading.step + 1 ? topic.details.label : t('home:next')}
           press={() => readGuide({ ...reading, step: reading.step + 1 })} />}
         <Action light={light} label={t('admin:back', { name: guide.title })} press={() => readGuide(guideBack(reading))} />

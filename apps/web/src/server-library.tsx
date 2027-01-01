@@ -1,7 +1,7 @@
 import { accountChoices, sourceLabels, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
-import { ConnectionModal, ConnectionSteps, hostedSource, leaveConnectionStep, ServerLogin } from './server-login';
+import { ConnectionModal, ConnectionSteps, hostedSource, ServerLogin } from './server-login';
 import { ConnectionGuide } from './connection-guide';
-import { useConnectionForm } from '@mediamanager/app-state/connection-form';
+import { leaveConnectionStep, useConnectionForm } from '@mediamanager/app-state/connection-form';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useAdminTarget } from '@mediamanager/app-state/admin';

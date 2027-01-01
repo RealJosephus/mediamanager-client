@@ -1580,6 +1580,37 @@ def test_playback_plugin_preferences():
     select_button(shader + "On demand", activate=False, scroll=True)
 
 
+def test_migration_navigation():
+    open_saved_library()
+    select_button("Sources")
+    select_button("Manage server", scroll=True)
+    select_button("Create or migrate a server", scroll=True)
+    select_button("Import from Jellyfin")
+    select_button("Review on this server")
+    wait_text("Deployment")
+    source = "Source · Jellyfin · "
+    select_button(source + "Native installation", scroll=True)
+    select_button("Docker container")
+    wait_button(source + "Docker container")
+    for use_header in (False, True):
+        select_button("Continue", scroll=True)
+        wait_text("Folders")
+        wait_text(r"(?s).*/mnt/television/migration.*")
+        navigation_icon("Back to deployment", "migration-folders")
+        if use_header:
+            select_button("Back to deployment", scroll="up")
+        else:
+            remote("BACK")
+        wait_text("Deployment")
+        wait_button(source + "Docker container")
+    remote("BACK")
+    wait_button("Review on this server")
+    remote("BACK")
+    wait_focus("Import from Jellyfin")
+    remote("BACK")
+    wait_focus("Create or migrate a server")
+
+
 def test_backup_review():
     open_saved_library()
     select_button("Sources")
@@ -2134,7 +2165,7 @@ try:
     # Authenticate once through the remote. Each remaining case cold-launches the release app.
     suite = unittest.TestSuite()
     for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver,
-                  test_playback_plugin_preferences, test_server_files, test_backup_review, test_scheduled_task,
+                  test_playback_plugin_preferences, test_server_files, test_migration_navigation, test_backup_review, test_scheduled_task,
                   test_directory_source, test_home_sections):
         suite.addTest(unittest.FunctionTestCase(run_scenario(check), tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():

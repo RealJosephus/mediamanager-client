@@ -10,6 +10,9 @@ const metadataPath = 'Items/' + '2'.repeat(32);
 assert.ok(requests.some(r => r.method === 'GET' && r.path.endsWith('/' + metadataPath + '/LocalTrailers')));
 const copies = requests.filter(r => r.path === 'Backup/Export');
 assert.ok(copies.length && copies.every(r => r.method === 'GET'), 'Reviewing and cancelling a copy must never submit it');
+assert.deepEqual(requests.filter(r => r.path === 'System/Migrations').map(r => [r.method, r.action, r.direction]), [
+  ['POST', 'status', 'from-jellyfin'], ['POST', 'status', 'from-jellyfin'],
+], 'Both visits must read status. Going back must never submit a review or start the migration.');
 const taskId = '7'.repeat(32);
 const task = 'ScheduledTasks/' + taskId;
 const commands = requests.filter(r => r.path.startsWith('ScheduledTasks/') && r.method !== 'GET');

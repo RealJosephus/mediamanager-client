@@ -326,6 +326,41 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testMigrationNavigation() {
+        continueAfterFailure = false
+        let remote = XCUIRemote.shared
+        openLibrary()
+        selectButton("Sources")
+        selectButton("Manage server")
+        selectButton("Create or migrate a server")
+        selectButton("Import from Jellyfin")
+        selectButton("Review on this server")
+        let source = "Source · Jellyfin · "
+        selectButton(source + "Native installation")
+        selectButton("Docker container", type: .any)
+        let docker = app.buttons[source + "Docker container"]
+        XCTAssertTrue(docker.waitForExistence(timeout: 10), app.debugDescription)
+        for useHeader in [false, true] {
+            selectButton("Continue")
+            XCTAssertTrue(app.staticTexts["Folders"].waitForExistence(timeout: 10), app.debugDescription)
+            let path = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '/mnt/television/migration'"))
+            XCTAssertTrue(path.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+            checkNavigationIcon("Back to deployment")
+            if useHeader { selectButton("Back to deployment") }
+            else { remote.press(.menu) }
+            XCTAssertTrue(app.staticTexts["Deployment"].waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue(docker.waitForExistence(timeout: 10), app.debugDescription)
+        }
+        remote.press(.menu)
+        XCTAssertTrue(app.buttons["Review on this server"].waitForExistence(timeout: 10), app.debugDescription)
+        remote.press(.menu)
+        XCTAssertTrue(focused("Import from Jellyfin").waitForExistence(timeout: 10), app.debugDescription)
+        remote.press(.menu)
+        XCTAssertTrue(focused("Create or migrate a server").waitForExistence(timeout: 10), app.debugDescription)
+        app.terminate()
+    }
+
+    @MainActor
     func testServerBackupReviewAndCancel() {
         continueAfterFailure = false
         openLibrary()

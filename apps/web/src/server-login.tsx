@@ -1,6 +1,6 @@
 import type { ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import type { ServerMatch } from '@mediamanager/app-state/server-probe';
-import { withoutSecrets, type ConnectionFlowRequest, type ConnectionForm } from '@mediamanager/app-state/connection-form';
+import { leaveConnectionStep, withoutSecrets, type ConnectionFlowRequest, type ConnectionForm } from '@mediamanager/app-state/connection-form';
 import { schemaFieldError, schemaText } from '@mediamanager/app-state/schema-fields';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { MessageKey } from '@mediamanager/i18n';
@@ -334,11 +334,6 @@ function connectionSubtitle(identity: ConnectionForm['identity']) {
     {label && <><bdi>{label}</bdi><span> · </span></>}
     <bdi>{text}</bdi>
   </div>;
-}
-
-export function leaveConnectionStep(flow: ConnectionForm) {
-  if (flow.back && !flow.form?.busy) flow.submit(flow.back.values);
-  else flow.cancel();
 }
 
 // Connection pages replace the current dialog level. Keep the same header,

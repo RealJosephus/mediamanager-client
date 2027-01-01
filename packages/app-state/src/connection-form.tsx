@@ -132,3 +132,9 @@ export function useConnectionForm() {
 }
 
 export type ConnectionForm = ReturnType<typeof useConnectionForm>;
+
+/** Navigation submits only the plugin's back choice, never the editable draft. */
+export function leaveConnectionStep(flow: ConnectionForm) {
+  if (flow.back && !flow.form?.busy) flow.submit(flow.back.values);
+  else flow.cancel();
+}
