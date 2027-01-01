@@ -979,7 +979,13 @@ for (const profile of profiles) {
         assert.equal(owner.signal.aborted, false);
       } else owner.abort();
       finish.resolve();
-      await assert.rejects(opening, error => error instanceof Error && error.name === 'AbortError');
+      await assert.rejects(opening, error => {
+        if (phase === 'profile-lock' || phase === 'release') {
+          return !owner.signal.aborted && error instanceof Error && error.message === 'request'
+            && error.cause instanceof Error && error.cause.name === 'AbortError';
+        }
+        return owner.signal.aborted && error === owner.signal.reason;
+      }, phase);
       await hub.release();
       assert.equal(opens, Number(phase === 'opening' || phase === 'release'), phase);
       assert.deepEqual(closed, phase === 'offer' || phase === 'profile-lock' ? [] : [liveId], phase);

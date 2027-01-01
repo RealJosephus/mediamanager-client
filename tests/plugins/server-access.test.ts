@@ -176,7 +176,20 @@ test('a replaced setup target or a changed configuration invalidates the entire 
     await flow.submit({ libraryName: 'Movies', libraryPath: '/films' });
     await flow.submit();
     changed = true;
-    await assert.rejects(flow.submit({ password: 'new', confirm: 'new' }), /configuration-changed/);
+    const submission = flow.submit({ password: 'discarded-password', confirm: 'discarded-password' });
+    if (change === 'library') {
+      const conflict = await submission;
+      assert.match(conflict.description!, /already exists/);
+      assert.equal(flow.inputs().libraryName, 'Movies');
+      assert.equal(flow.inputs().libraryPath, '/films');
+      assert.equal(flow.inputs().collection, 'movies');
+      assert.doesNotMatch(JSON.stringify(conflict), /discarded-password/);
+      await flow.submit({ libraryName: 'Renamed' });
+      await flow.submit();
+      assert.equal(flow.inputs().password ?? '', '');
+      assert.equal(flow.inputs().confirm ?? '', '');
+      assert.match(flow.page.description!, /Renamed/);
+    } else await assert.rejects(submission, /configuration-changed/, change);
     assert.deepEqual(writes, []);
   }
 });
