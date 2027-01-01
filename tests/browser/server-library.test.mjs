@@ -806,12 +806,27 @@ for (const engine of [chromium, webkit, firefox]) {
     const address = page.getByLabel('Server URL');
     const assist = button('Set up or recover access');
     const password = page.getByLabel('Password', { exact: true });
+    const target = steps.locator('.library-page-head .connection-target bdi');
+    async function checkRecoveryTarget() {
+      assert.deepEqual(await target.allTextContents(), [serverName, api + '/base']);
+      assert.ok(await target.first().evaluate(node => node.scrollWidth > node.clientWidth && node.clientHeight < 32),
+        'A long alias stays on one line while the recovery form remains reachable');
+      assert.ok(await target.last().evaluate(node => {
+        const bounds = node.getBoundingClientRect();
+        const header = node.closest('header').getBoundingClientRect();
+        const alias = node.parentElement.querySelector('bdi').getBoundingClientRect();
+        return bounds.width > 0 && node.scrollWidth <= node.clientWidth + 1 &&
+          bounds.left >= header.left && bounds.right <= header.right + 1 &&
+          bounds.top >= alias.bottom - 1 && bounds.bottom <= header.bottom + 1;
+      }), 'The full mounted endpoint stays readable below a long alias in a narrow header');
+    }
     await page.goto(player);
     await button('Media library').click();
     await address.fill(api + '/base');
     await password.fill('never-forward');
     await assist.click();
     await steps.getByRole('heading', { name: 'Account recovery' }).waitFor();
+    await checkRecoveryTarget();
     await steps.getByRole('button', { name: 'Cancel' }).click();
     assert.equal(await address.inputValue(), api + '/base');
     assert.equal(await password.inputValue(), '');
@@ -825,23 +840,14 @@ for (const engine of [chromium, webkit, firefox]) {
     await username.fill('Viewer');
     await button('Continue').click();
     await steps.getByText(file, { exact: false }).waitFor();
-    const target = steps.locator('.library-page-head .connection-target bdi');
-    assert.deepEqual(await target.allTextContents(), [serverName, api + '/base']);
-    assert.ok(await target.first().evaluate(node => node.scrollWidth > node.clientWidth && node.clientHeight < 32),
-      'A long alias stays on one line while the recovery form remains reachable');
-    assert.ok(await target.last().evaluate(node => {
-      const bounds = node.getBoundingClientRect();
-      const header = node.closest('header').getBoundingClientRect();
-      return bounds.width > 0 && node.scrollWidth <= node.clientWidth + 1 &&
-        bounds.left >= header.left && bounds.right <= header.right + 1;
-    }), 'The mounted endpoint stays readable beside a long server name');
+    await checkRecoveryTarget();
     const code = steps.getByLabel('Recovery code', { exact: true });
     assert.equal(await code.getAttribute('type'), 'password');
     assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     await code.fill('wrong');
     await button('Reset password').click();
     await steps.getByText(/rejected or expired/).waitFor();
-    assert.deepEqual(await target.allTextContents(), [serverName, api + '/base']);
+    await checkRecoveryTarget();
     assert.equal(await code.inputValue(), '');
     await code.fill('A8BC-3456');
     await button('Reset password').click();

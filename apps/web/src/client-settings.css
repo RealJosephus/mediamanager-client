@@ -415,6 +415,7 @@ dialog.modal.mm-connect-wizard > .library-page-head {
   flex: none; margin: 0; padding: 12px var(--connect-padding) 8px; background: inherit;
 }
 .mm-connect-wizard .library-page-head .navigate { margin-inline-start: -10px; }
+.mm-connect-wizard .library-page-title:has(> .connection-target) { container: connection-heading / inline-size; }
 .mm-connect-wizard .library-page-title > .connection-target {
   display: flex; align-items: baseline; gap: 5px; font-size: 13px; color: var(--mm-ink-secondary);
 }
@@ -426,6 +427,15 @@ dialog.modal.mm-connect-wizard > .library-page-head {
   flex: none; max-width: 100%; overflow-x: auto; scrollbar-width: none; user-select: text; -webkit-user-select: text;
 }
 .connection-target bdi:not(:only-child):last-child { max-width: calc(100% - 6ch); }
+/* Use the space left by navigation and busy indicators. A long alias
+   must not consume the end of the address, particularly its base path. */
+@container connection-heading (max-width: 300px) {
+  .mm-connect-wizard .library-page-title > .connection-target {
+    flex-direction: column; align-items: stretch; gap: 0;
+  }
+  .connection-target > span { display: none; }
+  .connection-target bdi:not(:only-child):last-child { max-width: 100%; }
+}
 .mm-connect-wizard .library-page-head .secondary { min-height: var(--tap-target); padding-inline: 12px; }
 .mm-connect-wizard .connection-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 12px;
