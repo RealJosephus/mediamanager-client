@@ -42,10 +42,11 @@ export async function setupScreen(page, step, adminTitle, surface) {
 
 // Keep the initial folder picker and the expanded review as separate frames.
 // On phones the file count can be a full screen below the disclosure.
-export async function metadataScreen(page, source) {
+export async function metadataScreen(page, source, separate = false) {
   await reviewLine(page, source + '-metadata', 'Metadata files · ');
   await reviewLine(page, source + '-storage', 'Storage on this server');
   await reviewLine(page, source + '-volume', 'Size on disk');
+  if (separate) await reviewLine(page, source + '-second-volume', 'Storage volume 2');
 }
 
 async function reviewLine(page, name, label) {

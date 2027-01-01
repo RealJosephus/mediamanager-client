@@ -40,6 +40,7 @@ export async function watchHandoff(work, artwork, name, receiver) {
   const pg = new Client({ connectionString: process.env.MEDIAMANAGER_TEST_POSTGRES });
   await pg.connect();
   const devices = new Map(), samples = [];
+  const externalArtwork = !artwork.startsWith(work + sep);
   let started, writing, failure;
   // Read relation sizes at the boundaries only. Avoid taking table locks
   // during the conversion, when new schemas may be under construction.
@@ -90,6 +91,7 @@ export async function watchHandoff(work, artwork, name, receiver) {
       }
     }
     await visit(root);
+    if (!destination && externalArtwork) await visit(artwork);
     return volumes;
   }
   async function sample(boundary = false) {
@@ -117,6 +119,17 @@ export async function watchHandoff(work, artwork, name, receiver) {
         samples }, null, 2) + '\n');
       if (completed) {
         assert.ok(Object.keys(samples[0].schemas).length);
+        if (externalArtwork) {
+          for (const { volumes } of [samples[0], samples.at(-1)]) {
+            const disks = Object.values(volumes);
+            assert.equal(disks.length, 2);
+            const photos = disks.find(disk => disk.logical.activeArtwork > 0);
+            const catalogs = disks.find(disk => disk.logical.installationCatalogs > 0);
+            assert.ok(photos && catalogs && photos !== catalogs);
+            assert.equal(photos.logical.installationCatalogs, undefined);
+            assert.equal(catalogs.logical.activeArtwork, undefined);
+          }
+        }
         for (const row of samples) for (const { logical } of Object.values(row.volumes)) {
           assert.equal(logical.extraArtwork ?? 0, 0, 'Another artwork tree appeared during handoff');
           assert.equal(logical.retainedCatalog ?? 0, 0, 'A complete return catalog was copied into the receipt');

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -62,11 +62,13 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   { timeout: 300000 }, t => roundTrip(t, false));
 test('an Emby movie keeps its NFO, poster and playback position through the wizard, playback and return to Emby',
   { timeout: 300000 }, t => roundTrip(t, true));
-test('recreated Emby and MediaManager containers share artwork and remap read-only movies across both handoffs',
+for (const separate of [false, true]) test(separate
+  ? 'recreated containers report a separate volatile artwork volume throughout both Emby handoffs'
+  : 'recreated Emby and MediaManager containers share artwork and remap read-only movies across both handoffs',
   { timeout: 420000 }, async t => {
     const output = process.env.MM_SETUP_SCREENSHOTS;
     if (output) {
-      process.env.MM_SETUP_SCREENSHOTS = join(output, 'docker');
+      process.env.MM_SETUP_SCREENSHOTS = join(output, separate ? 'docker-two-volumes' : 'docker');
       t.after(() => { process.env.MM_SETUP_SCREENSHOTS = output; });
     }
     const runtime = execFileSync('docker', ['build', '--quiet', '-'], {
@@ -78,7 +80,7 @@ test('recreated Emby and MediaManager containers share artwork and remap read-on
     }).trim();
     assert.match(runtime, /^sha256:[a-f0-9]{64}$/);
     t.diagnostic('MediaManager container runtime ' + runtime);
-    await roundTrip(t, true, runtime);
+    await roundTrip(t, true, runtime, separate);
   });
 
 const filmTitle = 'Crête & Soleil';
@@ -146,7 +148,7 @@ async function seedLibrary(request, user, movies) {
   return { id: item.Id, poster: await posterPixels(request, item) };
 }
 
-async function roundTrip(t, populated, runtime) {
+async function roundTrip(t, populated, runtime, separate = false) {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const read = file => import(pathToFileURL(resolve(cwd, file)).href);
@@ -162,10 +164,17 @@ async function roundTrip(t, populated, runtime) {
   const movies = populated ? join(workspace, 'movies') : undefined;
   const artwork = populated ? join(workspace, 'artwork/metadata') : undefined;
   if (artwork) await mkdir(artwork, { recursive: true });
+  // The host directory backs both containers at their own configured path.
+  // Use a real second filesystem without mounting over the runner workspace.
+  const artworkSource = separate ? await realpath(await mkdtemp('/dev/shm/mm-emby-')) : artwork;
+  if (separate) {
+    t.after(() => rm(artworkSource, { recursive: true, force: true }));
+    assert.notEqual((await stat(artworkSource)).dev, (await stat(workspace)).dev);
+  }
   const resources = populated ? await createFilm(movies) : [];
   const mediaPath = runtime ? '/srv/emby-films' : movies;
   const moviePath = populated && mediaPath + resources[0].slice(movies.length);
-  const container = runtime && { image: runtime, movies, artwork, catalogs: [original] };
+  const container = runtime && { image: runtime, movies, artwork, artworkSource, catalogs: [original] };
   let sourceMovie, played, managerId, updatedPoster, reopenedMovie;
   await mkdir(original);
   const name = 'Owner', oldPassword = randomUUID(), readerPassword = randomUUID();
@@ -204,7 +213,7 @@ async function roundTrip(t, populated, runtime) {
     assert.equal(signedIn.Policy.IsAdministrator, false);
     await request('Users/' + readerId + '/Configuration', { ...signedIn.Configuration, ...choices });
     checkPlayback(await (await request('Users/' + readerId)).json());
-  }, movies, artwork, undefined, mediaPath);
+  }, movies, artworkSource, undefined, mediaPath);
   const sourceHashes = () => Promise.all([join(original, 'data/library.db'), join(original, 'data/users.db'), ...resources].map(file => fileHash(file)));
   const initial = await sourceHashes();
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
@@ -304,9 +313,22 @@ async function roundTrip(t, populated, runtime) {
       assert.match(details, /SQLite · File size [^\n]+ · Size on disk /);
       assert.doesNotMatch(details, /MediaManager program folder/);
       if (container) {
-        for (const role of ['Program data', 'Configuration', 'SQLite', 'Metadata', 'New folder'])
+        for (const role of ['Program data', 'Configuration', 'SQLite', 'New folder'])
           assert.ok(details.includes(role + ' · Mounted storage'), details);
-        assert.doesNotMatch(details, /Container filesystem|Temporary memory/);
+        assert.doesNotMatch(details, /Container filesystem/);
+        if (separate) {
+          assert.match(details, /Metadata · Temporary memory/);
+          assert.match(details, /Verify persistent storage before removing the program or container/);
+          const volumes = details.split(/Storage volume \d+\s+Free space · /).slice(1);
+          assert.equal(volumes.length, 2);
+          const catalog = volumes.findIndex(row => row.includes('SQLite · File size'));
+          assert.notEqual(catalog, -1);
+          assert.doesNotMatch(volumes[catalog], /Metadata · File size/);
+          assert.match(volumes[1 - catalog], /Metadata · File size/);
+        } else {
+          assert.match(details, /Metadata · Mounted storage/);
+          assert.doesNotMatch(details, /Temporary memory/);
+        }
       }
       if (container) assert.ok(details.includes(mediaPath + ' → ' + movies));
       assert.ok(details.includes(artwork ?? join(original, 'metadata')));
@@ -317,7 +339,7 @@ async function roundTrip(t, populated, runtime) {
         assert.match(details, /(?:PNG|JPE?G|WEBP) × [1-9]\d*/);
         assert.match(details, /PostgreSQL needs additional space/);
       }
-      await metadataScreen(page, prefix);
+      await metadataScreen(page, prefix, separate);
       await steps.locator('details summary').click();
       if (populated) await steps.getByRole('switch', { name: /allow only one server/ }).click();
       await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
@@ -451,6 +473,10 @@ async function roundTrip(t, populated, runtime) {
       if (container) {
         assert.match(await steps.innerText(), /MediaManager program folder\s+\/server\b/);
         assert.match(await steps.innerText(), /Emby SQLite · Mounted storage/);
+        if (separate) {
+          assert.match(await steps.innerText(), /Metadata · Temporary memory/);
+          assert.match(await steps.innerText(), /Storage volume 2\s+Free space · /);
+        }
       }
       assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB\s+Emby SQLite · [\d.]+ [KMG]iB/);
       assert.match(await steps.innerText(), /PostgreSQL setup databases \(1\) · [\d.]+ [KMG]iB/);
@@ -530,7 +556,7 @@ async function roundTrip(t, populated, runtime) {
           assert.equal(old.instancePath, selected.MEDIAMANAGER_INSTANCE);
           assert.equal(server.info.StartupWizardCompleted, false);
         }
-        const stop = await watchHandoff(workspace, artwork, again ? 'emby-reinstall' : inbound ? 'emby-in' : 'emby-out');
+        const stop = await watchHandoff(workspace, artworkSource, again ? 'emby-reinstall' : inbound ? 'emby-in' : 'emby-out');
         let completed = false;
         try {
           if (inbound) await importInBrowser(server.base, again);
@@ -708,7 +734,7 @@ async function roundTrip(t, populated, runtime) {
     assert.equal(reader.Id, readerId);
     assert.equal(reader.Policy.IsAdministrator, false);
     checkPlayback(reader);
-  }, movies, artwork, artwork, mediaPath);
+  }, movies, artworkSource, artwork, mediaPath);
   if (populated) {
     if (container) container.catalogs.push(returned);
     await perform('from-emby', 'again');
