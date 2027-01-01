@@ -74,6 +74,36 @@ def viewport_assets(web, packages, page_programs=None):
     return output
 
 
+def tv_programs(bundle, metro, packages, images):
+    """Match each Metro registration to its full packaged manifest and isolated image."""
+    assets = {}
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r'manifest: JSON\.parse\(', metro):
+        serialized, end = decoder.raw_decode(metro, match.end())
+        manifest = json.loads(serialized)
+        plugin = manifest["id"]
+        if plugin not in images or plugin in assets or manifest != packages[plugin][1]:
+            raise ValueError(f"Unexpected TV plugin manifest for {plugin}")
+        image = images[plugin]
+        reference = './danmaku/' + hashlib.sha256(image).hexdigest() + '.bundle.js'
+        if (not metro.startswith('), bytecode: () => require("' + reference + '")', end)
+                or f'/{plugin}/{manifest["entry"]}"' in metro):
+            raise ValueError(f"Invalid isolated Metro registration for {plugin}")
+        # Hermes stores a localized JSON string in its entirety as UTF-16.
+        # A standalone ASCII identifier elsewhere in the bundle proves nothing.
+        encoding = "ascii" if serialized.isascii() else "utf-16le"
+        literal = serialized.encode(encoding)
+        if literal not in bundle:
+            raise ValueError(f"Missing packaged TV manifest for {plugin}")
+        if image[:12] != bundle[:12] or base64.b64encode(image) not in bundle:
+            raise ValueError(f"Missing isolated TV bytecode for {plugin}")
+        assets[plugin] = {"encoding": "base64", **measured(image),
+                          "manifestLiteral": {"encoding": encoding, **measured(literal)}}
+    if images.keys() != assets.keys():
+        raise ValueError("TV plugin catalog differs from the compiled inventory")
+    return assets
+
+
 class Payload:
     def __init__(self, path, target, abi, sources):
         self.target = target
@@ -185,12 +215,9 @@ class Payload:
                 raise ValueError(f"{name} is not Hermes bytecode")
             self.tv_bundle = name
             self.native["hermesBundle"] = {"file": name, "version": struct.unpack_from("<I", data, 8)[0], **measured(data)}
-            for plugin, bytecode in self.isolates.items():
-                if bytecode[:12] == data[:12] and base64.b64encode(bytecode) in data:
-                    self.embedded[plugin] = {"in": name, "encoding": "base64", **measured(bytecode)}
-            for plugin, (_, manifest) in self.packages.items():
-                if manifest["slot"] in ("source", "playback-filter", "video-shader") and manifest["id"].encode() not in data:
-                    raise ValueError(f"Missing plugin ID {plugin} in {name}")
+            metro = (ROOT / "apps/tv/.expo/library-assets.js").read_text(encoding="utf-8")
+            for plugin, entry in tv_programs(data, metro, self.packages, self.isolates).items():
+                self.embedded[plugin] = {"in": name, **entry}
 
     def frontend(self, web, product, abi):
         inputs = {f.relative_to(web).as_posix(): record(f, web) for f in sorted(web.rglob("*")) if f.is_file()}
@@ -281,7 +308,6 @@ class Payload:
                 path = "spatial-depth/" + manifest["id"] + "/" + manifest["entry"]
                 if original != manifest or digest(web / path) != digest(directory / manifest["entry"]):
                     raise ValueError(f"The embedded spatial depth provider changed: {path}")
-        metro = (ROOT / "apps/tv/.expo/library-assets.js").read_text(encoding="utf-8") if self.tv_bundle else ""
         for plugin, (directory, manifest) in self.packages.items():
             item = {"version": manifest["version"], "slot": manifest["slot"], "assets": pages.get(plugin, [])}
             for file in sorted(directory.rglob("*")):
@@ -328,10 +354,6 @@ class Payload:
                     missing = {prefix + f for f in ["manifest.json", manifest["entry"], *manifest["assets"]]} - self.files.keys()
                     if missing:
                         raise ValueError(f"Incomplete Quest provider: {sorted(missing)}")
-            if self.tv_bundle and plugin in self.isolates:
-                image = hashlib.sha256(self.isolates[plugin]).hexdigest()
-                if f'/{plugin}/{manifest["entry"]}"' in metro or f'"./danmaku/{image}.bundle.js"' not in metro:
-                    raise ValueError(f"Invalid isolated Metro registration for {plugin}")
             if not item["assets"] and not any(k in item for k in ("compiledModels", "providerBytecode", "workerEntry")):
                 continue
             item["manifest"] = record(directory / "manifest.json", ROOT)

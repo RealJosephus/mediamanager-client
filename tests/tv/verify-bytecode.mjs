@@ -17,6 +17,9 @@ for await (const name of glob("*/manifest.json", { cwd: new URL("../../packages/
   installed.get(manifest.slot).push(manifest.id);
   const provider = catalogs[manifest.slot].find(p => p.manifest.id === manifest.id);
   assert.deepEqual(provider?.manifest, manifest);
+  const literal = JSON.stringify(provider.manifest);
+  assert.ok(bytes.includes(Buffer.from(literal, /^[\x00-\x7f]*$/.test(literal) ? 'ascii' : 'utf16le')),
+    'Missing packaged TV manifest for ' + manifest.id);
   const compiled = await readFile(new URL("../../apps/tv/.expo/danmaku/" + manifest.id + ".hbc", import.meta.url));
   assert.equal(provider.bytecode(), compiled.toString("base64"), "Mismatched TV provider " + manifest.id);
   assert.ok(!bundleModule.includes("/" + relative.replace(/manifest\.json$/, manifest.entry) + '"'), "Plugin entry in the app VM: " + manifest.id);

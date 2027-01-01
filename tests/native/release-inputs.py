@@ -1,4 +1,5 @@
 """Verify that release provenance is tied to a single linked host and its actual bytes."""
+import base64
 import hashlib
 import io
 import json
@@ -16,9 +17,9 @@ sys.path.insert(0, str(TOOLS))
 from cargo_layout import asset_directories, release_fingerprints
 from desktop import msys_git_licenses, upstream_licenses, verify_msys_source
 from native import apple_linked_objects
-from payload import viewport_assets, worker_programs
+from payload import tv_programs, viewport_assets, worker_programs
 from registries import maven_licenses, maven_source_notices
-from sources import Sources, git
+from sources import Sources, fetch_revision, git
 
 
 class ReleaseInputs(unittest.TestCase):
@@ -26,6 +27,81 @@ class ReleaseInputs(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_source_gateway_retry_keeps_the_exact_repository_and_revision(self):
+        failure = subprocess.CalledProcessError(128, "git", stderr=b"The requested URL returned error: 504")
+        url, commit = "https://example.com/fixture", "a" * 40
+        with patch("sources.time.sleep") as sleep, patch("sources.git", side_effect=[failure, b""]) as fetch:
+            fetch_revision(self.root, url, commit)
+            sleep.assert_called_once_with(2)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(fetch.call_args_list[0], fetch.call_args_list[1])
+            self.assertEqual(fetch.call_args.args[-2:], (url, commit))
+        with patch("sources.time.sleep") as sleep, patch("sources.git", side_effect=failure) as fetch:
+            with self.assertRaises(subprocess.CalledProcessError):
+                fetch_revision(self.root, url, commit)
+            self.assertEqual(fetch.call_count, 3)
+            self.assertEqual(sleep.call_count, 2)
+        failure.stderr = b"The requested URL returned error: 404"
+        with patch("sources.git", side_effect=failure) as fetch:
+            with self.assertRaises(subprocess.CalledProcessError):
+                fetch_revision(self.root, url, commit)
+            self.assertEqual(fetch.call_count, 1)
+
+    def test_web_and_native_caption_builds_share_only_the_pinned_git_archive(self):
+        web = json.loads((TOOLS / "components.json").read_bytes())["web-ui"]
+        native = json.loads((TOOLS.parents[1] / "apps/tauri/native-sources.json").read_bytes())
+        self.assertFalse(web.keys() & native.keys())
+        for field in ("repository", "commit"):
+            self.assertEqual(web["zvbi-teletext"][field], native["zvbi"][field])
+        tree = self.root / "tree"
+        tree.mkdir()
+        git(tree, "init", "--quiet")
+        (tree / "Makefile").write_bytes(b"all:\n")
+        (tree / "COPYING").write_bytes(b"Upstream license")
+        git(tree, "add", ".")
+        git(tree, "-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "-qm", "test: package codec")
+        revision = git(tree, "rev-parse", "HEAD").decode().strip()
+        cache = self.root / "cache"
+        cache.mkdir()
+        sources = Sources(self.root / "output", cache)
+        url = "https://example.com/fixture"
+        wasm = sources.add_git("zvbi-teletext", url, revision, repo=tree, recipes=["Makefile"], recurse=False)
+        (tree / "Makefile").write_bytes(b"native:\n")
+        player = sources.add_git("zvbi", url, revision, repo=tree, worktree=True)
+        self.assertEqual(wasm["archive"], player["archive"])
+        self.assertTrue(wasm["licenses"] and wasm["buildRecipes"] and player["patches"])
+        self.assertNotIn("patches", wasm)
+        self.assertNotIn("buildRecipes", player)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            sources.add_git("zvbi", url, revision, repo=tree)
+
+    def test_tv_catalog_binds_localized_and_ascii_manifests_to_their_own_bytecode(self):
+        header = bytes.fromhex("c61fbc03c103191f01000000")
+        packages, images, literals, rows = {}, {}, {}, []
+        bundle = header
+        for plugin, name, encoding in [("local", "Local provider", "ascii"), ("translated", "標準映像", "utf-16le")]:
+            manifest = {"id": plugin, "name": name, "entry": "main.mjs"}
+            packages[plugin] = (self.root, manifest)
+            images[plugin] = header + plugin.encode()
+            serialized = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False)
+            literals[plugin] = serialized.encode(encoding)
+            sha = hashlib.sha256(images[plugin]).hexdigest()
+            rows.append('{ manifest: JSON.parse(' + json.dumps(serialized, ensure_ascii=False)
+                        + '), bytecode: () => require("./danmaku/' + sha + '.bundle.js") }')
+            bundle += literals[plugin] + base64.b64encode(images[plugin])
+        metro = ",\n".join(rows)
+        verified = tv_programs(bundle, metro, packages, images)
+        self.assertEqual(verified["translated"]["manifestLiteral"]["encoding"], "utf-16le")
+        self.assertEqual(verified["local"]["manifestLiteral"]["encoding"], "ascii")
+        with self.assertRaisesRegex(ValueError, "Missing packaged"):
+            tv_programs(bundle.replace(literals["translated"], b"translated"), metro, packages, images)
+        with self.assertRaisesRegex(ValueError, "Invalid isolated"):
+            tv_programs(bundle, metro.replace(sha, "0" * 64), packages, images)
+        with self.assertRaisesRegex(ValueError, "Missing isolated"):
+            tv_programs(bundle.replace(base64.b64encode(images["local"]), b""), metro, packages, images)
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            tv_programs(bundle, rows[0], packages, images)
 
     def test_worker_programs_match_the_built_bytes_and_manifest_set(self):
         data = b"export function connectSource() {}"

@@ -9,6 +9,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -16,8 +17,20 @@ ROOT = Path(__file__).resolve().parents[2]
 LICENSE = re.compile(r"^(?:licen[cs]es?|copying|copyright|notice|patents|ofl|ftl|unlicense|authors|acknowledg[e]?ments)(?:$|[._ -])", re.I)
 
 
-def git(repo, *args):
-    return subprocess.check_output(["git", "-C", repo, *args])
+def git(repo, *args, stderr=None):
+    return subprocess.check_output(["git", "-C", repo, *args], stderr=stderr)
+
+
+def fetch_revision(repo, url, commit):
+    for delay in (2, 4, None):
+        try:
+            git(repo, "fetch", "--quiet", "--depth=1", "--no-tags", url, commit, stderr=subprocess.PIPE)
+            return
+        except subprocess.CalledProcessError as error:
+            print(error.stderr.decode("utf-8", errors="replace"), flush=True)
+            if delay is None or not re.search(rb"returned error: (?:502|503|504)\b", error.stderr):
+                raise
+            time.sleep(delay)
 
 
 def digest(path):
@@ -91,7 +104,7 @@ class Sources:
             repo.mkdir(parents=True)
             git(repo, "init", "--bare", "-q")
         if subprocess.run(["git", "-C", repo, "cat-file", "-e", commit + "^{commit}"], stderr=subprocess.DEVNULL).returncode:
-            git(repo, "fetch", "--quiet", "--depth=1", "--no-tags", url, commit)
+            fetch_revision(repo, url, commit)
         if git(repo, "rev-parse", commit + "^{commit}").decode().strip() != commit:
             raise ValueError(f"Expected a commit object for {url}")
         return repo

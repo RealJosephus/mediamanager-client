@@ -1,6 +1,6 @@
 {
   "web-ui": {
-    "zvbi": {
+    "zvbi-teletext": {
       "repository": "zapping-vbi/zvbi",
       "commit": "a6d4b371440e1e43952b8cb2fab0050f1249e23a",
       "archiveSha256": "fa52c2dae465588b650c8d3b36154320c18887a04fccf32e1baca677517d1e55",
