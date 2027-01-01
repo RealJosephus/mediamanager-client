@@ -18,7 +18,7 @@ import { checkedActionDraftKeys, refreshDraft } from '../../packages/app-state/s
 const address = 'https://library.example/subpath';
 
 test('migration inventory rechecks admin rights and does not retain private accounts, URLs or access secrets', async () => {
-  let allowed = false, details = 0;
+  let allowed = false, details = 0, storageStatus = 200;
   const session = adminOperations(async (path, init) => {
     assert.equal(init?.method ?? 'GET', 'GET');
     if (path.startsWith('System/ActivityLog/Entries?')) {
@@ -26,7 +26,21 @@ test('migration inventory rechecks admin rights and does not retain private acco
       return Response.json({ Items: [{ Name: 'private' }], TotalRecordCount: 1 });
     }
     details++;
-    if (path === 'System/Info') return Response.json({ ServerName: 'Media', Id: 'home', ProgramDataPath: '/config' });
+    if (path === 'System/Info') return Response.json({ ServerName: 'Media', Id: 'home',
+      ProgramDataPath: '/config', InternalMetadataPath: '/config/metadata' });
+    if (path === 'System/Info/Storage') {
+      if (storageStatus !== 200) throw Object.assign(Error('request'), { status: storageStatus });
+      const disk = { DeviceId: '/private', StorageType: 'Fixed', FreeSpace: 1024, UsedSpace: 2048 };
+      return Response.json({
+        ProgramDataFolder: { ...disk, Path: '/config' },
+        InternalMetadataFolder: { ...disk, Path: '/config/metadata' },
+        Libraries: [{ Name: 'private', Folders: [
+          { ...disk, Path: '/movies', DeviceId: 'private/network', StorageType: 'Network' },
+          { ...disk, Path: '/remote?token=private', DeviceId: 'different' },
+          { ...disk, Path: '/not-reviewed', DeviceId: 'other' },
+        ] }],
+      });
+    }
     if (path === 'Users') return Response.json([{ Name: 'private', Policy: { IsAdministrator: true, IsDisabled: false } }]);
     if (path === 'Library/VirtualFolders') return Response.json([{ Locations: ['/movies', 'smb://user:private@host/films',
       '/remote?token=private', 'https://private', '/password=private', 'R:\\Shows'] }]);
@@ -43,7 +57,17 @@ test('migration inventory rechecks admin rights and does not retain private acco
   assert.deepEqual(result.editableFields, []);
   assert.match(String(result.values.accounts), /Administrators · 1/);
   assert.match(String(result.values['library.0']), /movies.*Verify on host.*Shows/s);
-  assert.doesNotMatch(JSON.stringify(result), /private|smb:|password=|token=/);
+  assert.match(String(result.values.overview), /uninstaller.*persistent storage/);
+  assert.match(String(result.values['volume.0']), /Program data.*Internal metadata.*1 KiB.*2 KiB/s);
+  assert.match(String(result.values['volume.1']), /Media library 1/);
+  assert.equal(result.values['volume.2'], undefined);
+  assert.doesNotMatch(JSON.stringify(result), /private|smb:|password=|token=|not-reviewed/);
+  storageStatus = 404;
+  const legacy = await session.loadAdminState('migration-inventory');
+  assert.equal(legacy.values.ProgramData, '/config');
+  assert.equal(legacy.values['volume.0'], undefined);
+  storageStatus = 403;
+  await assert.rejects(session.loadAdminState('migration-inventory'), /request/);
   allowed = false;
   await assert.rejects(session.loadAdminState('migration-inventory'), /forbidden/);
 });

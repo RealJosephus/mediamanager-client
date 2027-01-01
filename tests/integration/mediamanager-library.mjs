@@ -1095,6 +1095,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           const state = await editor.loadAdminState(page, 'form', 'en-US');
           const name = page ?? 'overview';
           assert.ok(reads.slice(first).some(status => status === 200), name + ' needs a successful live read');
+          if (page === 'migration-inventory') {
+            assert.match(String(state.values.overview), /uninstaller.*persistent storage/);
+            assert.ok(Object.entries(state.values).some(([id, value]) => id.startsWith('volume.') && String(value).includes('Program data')));
+          }
           assert.ok(validateUiSchema(state.schema).valid, name + ' must be a standard form');
           assert.equal(state.baselineSnapshot.page, name);
           const links = (state.pages ?? []).map(row => row.value);

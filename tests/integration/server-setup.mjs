@@ -75,8 +75,10 @@ test('deployment asks only for applicable settings and labels both ends of a tra
     }, false, async observed => {
       assert.equal(observed, signal);
       inventories++;
-      return { values: { accounts: 'User accounts · 2', folders: 'Media libraries · 1', 'library.0': '/films', other: 'private' },
-        schema: { sections: [{ fields: [{ id: 'library.0', label: 'Media library 1' }, { id: 'other', label: 'other' }] }] } };
+      return { values: { accounts: 'User accounts · 2', folders: 'Media libraries · 1', overview: 'Review persistent storage',
+        'volume.0': 'Program data\nFree 10 GiB', 'library.0': '/films', other: 'private' },
+        schema: { sections: [{ fields: [{ id: 'library.0', label: 'Media library 1' },
+          { id: 'volume.0', label: 'Storage 1' }, { id: 'other', label: 'other' }] }] } };
     });
     const { schema } = flow.page;
     assert.ok(validateUiSchema(schema).valid);
@@ -99,6 +101,7 @@ test('deployment asks only for applicable settings and labels both ends of a tra
     } else {
       assert.equal(inventories, 1);
       assert.match(info.description, /User accounts · 2.*Media libraries · 1.*\/films/s);
+      assert.match(info.description, /Review persistent storage.*Storage 1.*Free 10 GiB/s);
       assert.doesNotMatch(info.description, /private|other/);
     }
     assert.equal(info.submitLabel, 'Back to deployment');

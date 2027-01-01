@@ -886,10 +886,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         if (!inventory) throw Error('request');
         const { values, schema } = await inventory(signal);
         lines.push(clean(context.address), String(values.accounts), String(values.folders));
+        if (typeof values.overview === 'string') lines.push(values.overview);
         // Reuse only the read-only, scrubbed paths. The full inventory
         // remains available even when it would exceed a connection page.
         const paths = schema.sections.flatMap(section => section.fields)
-          .filter(f => ['ProgramData', 'InternalMetadata'].includes(f.id) || /^library\.\d+$/.test(f.id))
+          .filter(f => ['ProgramData', 'InternalMetadata'].includes(f.id) || /^(library|volume)\.\d+$/.test(f.id))
           .map(f => f.label + '\n' + String(values[f.id])).join('\n\n');
         if (paths && paths.length <= 4800) lines.push(paths);
         lines.push(tr('To export here, choose On the selected server. The host operator will need access to the output folder to start the destination server.'));

@@ -156,8 +156,9 @@ export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnl
       // Check an administrator-only resource before reading the other lists.
       // Do not retain activity entries, accounts, remote URLs or policy objects.
       await events(0, 1);
-      const [server, users, libraries] = await Promise.all([info(), request('Users').then(r => r.json()),
-        request('Library/VirtualFolders').then(r => r.json())]);
+      const server = await info();
+      const [users, libraries, capacity] = await Promise.all([request('Users').then(r => r.json()),
+        request('Library/VirtualFolders').then(r => r.json()), storage()]);
       if (!Array.isArray(users) || !Array.isArray(libraries)) throw Error('response');
       const current = await info();
       if (current.Id !== server.Id || current.Version !== server.Version) throw Error('configuration-changed');
@@ -170,7 +171,8 @@ export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnl
         ? users.filter(user => user.Policy[flag]).length : tr('Unknown');
       /** @type {Record<string, string>} */
       const values = {
-        overview: tr('This is a live inventory. Stop the service and verify these paths on the host before converting files.'),
+        overview: [tr('This is a live inventory. Stop the service and verify these paths on the host before converting files.'),
+          tr('Check what the uninstaller deletes. Keep data and configuration on persistent storage before removing a container.')].join('\n'),
         accounts: [tr('User accounts') + ' · ' + users.length, tr('Administrators') + ' · ' + count('IsAdministrator'),
           tr('Disabled') + ' · ' + count('IsDisabled')].join('\n'),
         folders: tr('Media libraries') + ' · ' + libraries.length,
@@ -181,16 +183,56 @@ export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnl
         { id: 'accounts', kind: 'status-card', label: tr('User accounts') },
         { id: 'folders', kind: 'status-card', label: tr('Media libraries') },
       ];
+      // Only join storage reports to locations already selected for the
+      // inventory. Device IDs can be URLs or private mount names. Use them
+      // only to group observations, never as labels or snapshot fields.
+      /** @type {Map<string, Set<string>>} */
+      const reviewed = new Map();
+      /** @param {unknown} path @param {string} label */
+      function record(path, label) {
+        const approved = physical(path);
+        if (typeof path === 'string' && approved === path) {
+          const names = reviewed.get(path) ?? new Set();
+          names.add(label);
+          reviewed.set(path, names);
+        }
+        return approved;
+      }
       for (const [key, title] of paths) {
         if (!server[key + 'Path']) continue;
         fields.push({ id: key, kind: 'status-card', label: tr(title) });
-        values[key] = physical(server[key + 'Path']);
+        values[key] = record(server[key + 'Path'], tr(title));
       }
       for (const [index, library] of libraries.entries()) {
         const id = 'library.' + index;
+        const label = tr('Media library') + ' ' + (index + 1);
+        /** @type {unknown[]} */
         const locations = Array.isArray(library?.Locations) ? library.Locations : [];
-        fields.push({ id, kind: 'status-card', label: tr('Media library') + ' ' + (index + 1) });
-        values[id] = [...new Set(locations.map(physical))].join('\n') || tr('Verify on host');
+        fields.push({ id, kind: 'status-card', label });
+        values[id] = [...new Set(locations.map(path =>
+          record(path, locations.length > 1 ? label + ' · ' + physical(path) : label)))].join('\n') || tr('Verify on host');
+      }
+      /** @type {Map<string, {drive:string,space:string,names:Set<string>}>} */
+      const devices = new Map();
+      const reports = [...paths.keys()].map(key => capacity?.[key + 'Folder']);
+      for (const library of capacity?.Libraries ?? []) {
+        if (!Array.isArray(library?.Folders)) throw Error('response');
+        for (const folder of library.Folders) reports.push(folder);
+      }
+      for (const row of reports) {
+        const names = reviewed.get(row?.Path);
+        if (!names || typeof row.DeviceId !== 'string' || !row.DeviceId.trim()) continue;
+        const drive = tr(driveLabels.get(row.StorageType) ?? 'Unknown');
+        const space = [row.FreeSpace, row.UsedSpace].every(value => Number.isSafeInteger(value) && value >= 0)
+          ? tr('Free {free} · Used {used}', { free: bytes(tr, row.FreeSpace), used: bytes(tr, row.UsedSpace) }) : tr('Verify on host');
+        const group = devices.get(row.DeviceId) ?? { drive, space, names: new Set() };
+        for (const name of names) group.names.add(name);
+        devices.set(row.DeviceId, group);
+      }
+      for (const [index, device] of [...devices.values()].entries()) {
+        const id = 'volume.' + index;
+        fields.push({ id, kind: 'status-card', label: tr('Storage') + ' ' + (index + 1) + ' · ' + device.drive });
+        values[id] = tr.list([...device.names]) + '\n' + device.space;
       }
       return { schema: { version: 1, sections: [{ id: 'inventory', title: tr('Migration inventory'), fields }] },
         values, editableFields: [], baselineSnapshot: { page } };
