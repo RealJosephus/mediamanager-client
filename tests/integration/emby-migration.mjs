@@ -341,7 +341,51 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   function checkPlayback(user) {
     for (const [key, value] of Object.entries(choices)) assert.equal(user.Configuration[key], value, key);
   }
-  let originalId, account, readerId;
+  // Exercise the two independent boundaries on both original Emby builds.
+  // A reader may see the film without playing it, or have no library grant.
+  const mayBrowse = !runtime;
+  const restrictions = { IsAdministrator: false, EnableMediaPlayback: !mayBrowse,
+    EnableAllFolders: mayBrowse, EnabledFolders: [], EnableContentDownloading: false, EnableContentDeletion: false };
+  let originalId, account, readerId, managerReaderId, managerFilmId;
+  async function checkReaderLibrary(request, reader, filmId) {
+    for (const [key, expected] of Object.entries(restrictions)) {
+      if (key !== 'EnabledFolders') assert.equal(reader.Policy[key], expected, key);
+    }
+    if (!mayBrowse) assert.deepEqual(reader.Policy.EnabledFolders ?? [], []);
+    const response = await request('Items?' + new URLSearchParams({ UserId: reader.Id,
+      IncludeItemTypes: 'Movie', Recursive: 'true', EnableUserData: 'true' }));
+    assert.equal(response.status, 200);
+    const { Items } = await response.json();
+    assert.deepEqual(Items.map(row => row.Id), mayBrowse ? [filmId] : []);
+    if (mayBrowse) {
+      assert.equal(Items[0].Name, filmTitle);
+      assert.equal(Items[0].UserData.IsFavorite, false);
+      assert.equal(Items[0].UserData.PlaybackPositionTicks, 0);
+    }
+  }
+  async function checkManagerReader(url, expectedId) {
+    const client = 'MediaBrowser Client="Review", Device="CI", DeviceId="reader", Version="1"';
+    const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: client },
+      body: JSON.stringify({ Username: 'Reader', Pw: readerPassword }) });
+    assert.equal(login.status, 200);
+    const { User, AccessToken } = await login.json();
+    assert.equal(User.Id, expectedId);
+    assert.equal(User.Policy.IsAdministrator, false);
+    checkPlayback(User);
+    if (!populated) return;
+    const headers = { Authorization: client + ', Token="' + AccessToken + '"' };
+    const request = route => fetch(url + '/' + route, { headers, signal: t.signal });
+    await checkReaderLibrary(request, User, managerFilmId);
+    // A known movie ID must not bypass either restriction, even for the
+    // first byte of a static stream or a playlist before encoding begins.
+    for (const path of ['stream?Static=true', 'master.m3u8?MediaSourceId=' + managerFilmId]) {
+      const response = await fetch(url + '/Videos/' + managerFilmId + '/' + path,
+        { headers: { ...headers, Range: 'bytes=0-0' }, redirect: 'manual', signal: t.signal });
+      await response.body?.cancel();
+      assert.equal(response.status, mayBrowse ? 403 : 404);
+    }
+  }
   await withEmby(original, async (request, info) => {
     originalId = info.Id;
     assert.ok(originalId);
@@ -361,11 +405,13 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     const reader = await (await request('Users/New', { Name: 'Reader' })).json();
     readerId = reader.Id;
     await request('Users/' + reader.Id + '/Password', { NewPw: readerPassword });
+    if (populated) await request('Users/' + reader.Id + '/Policy', { ...reader.Policy, ...restrictions });
     const signedIn = await request('Users/AuthenticateByName', { Username: 'Reader', Pw: readerPassword });
     assert.equal(signedIn.Id, reader.Id);
     assert.equal(signedIn.Policy.IsAdministrator, false);
     await request('Users/' + readerId + '/Configuration', { ...signedIn.Configuration, ...choices });
     checkPlayback(await (await request('Users/' + readerId)).json());
+    if (populated) await checkReaderLibrary(request, signedIn, sourceMovie.id);
   }, deployment);
   const sourceHashes = () => Promise.all([join(original, 'data/library.db'), join(original, 'data/users.db'), ...resources].map(file => fileHash(file)));
   const initial = await sourceHashes();
@@ -552,6 +598,8 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
           return response;
         };
         const item = await movieItem(request, result.User);
+        if (again) assert.equal(item.Id, managerFilmId);
+        else managerFilmId = item.Id;
         assert.equal(item.Path, moviePath);
         await filmMetadata(request, result.User, item, again);
         if (container) {
@@ -883,14 +931,8 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     const reader = (await accounts.json()).find(user => user.Name === 'Reader');
     assert.equal(reader.Policy.IsDisabled, false);
     assert.equal(reader.Policy.IsAdministrator, false);
-    const userLogin = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="reader", Version="1"' },
-      body: JSON.stringify({ Username: 'Reader', Pw: readerPassword }) });
-    assert.equal(userLogin.status, 200);
-    const readerSession = await userLogin.json();
-    assert.equal(readerSession.User.Id, reader.Id);
-    assert.equal(readerSession.User.Policy.IsAdministrator, false);
-    checkPlayback(readerSession.User);
+    managerReaderId = reader.Id;
+    await checkManagerReader(url, managerReaderId);
   } finally { await server.close(); }
   await perform('to-emby', 'returned');
   await withEmby(returned, async (request, info) => {
@@ -917,6 +959,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     assert.equal(reader.Id, readerId);
     assert.equal(reader.Policy.IsAdministrator, false);
     checkPlayback(reader);
+    if (populated) await checkReaderLibrary(request, reader, sourceMovie.id);
   }, deployment, artwork);
   if (populated) {
     if (container) container.catalogs.push(returned);
@@ -928,6 +971,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     try {
       assert.equal(reopened.info.Id, managerId);
       assert.equal(reopened.info.StartupWizardCompleted, true);
+      await checkManagerReader(reopened.base, managerReaderId);
       const browser = await chromium.launch();
       try {
         await resumeMovie(browser, reopened.base, oldPassword, account, reopenedMovie, played, 'emby-reopened', {
