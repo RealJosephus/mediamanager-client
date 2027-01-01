@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -977,6 +977,46 @@ async function openServerManager(page) {
     .getByRole('button', { name: 'Manage server', exact: true }).click();
 }
 
+// Keep the first real scan observable even when the runner can probe the
+// entire library before the browser recovers from the lost response.
+async function firstScanEnvironment(work, env) {
+  const executable = join(work, 'ffprobe');
+  await symlink(execFileSync('which', ['ffprobe'], { encoding: 'utf8' }).trim(), executable + '.real');
+  await writeFile(executable, `#!/bin/sh
+set -eu
+for arg in "$@"; do
+  if [ "$arg" = "-show_streams" ] && [ -f "$0.hold" ]; then
+    touch "$0.started"
+    while [ -f "$0.hold" ]; do
+      kill -0 "$PPID"
+      sleep 0.05
+    done
+    break
+  fi
+done
+exec "$0.real" "$@"
+`, { flag: 'wx', mode: 0o700 });
+  return { ...env, PATH: work + ':' + env.PATH };
+}
+
+async function verifyBusyBackup(base, token) {
+  assert.ok(token);
+  const headers = { Authorization: 'MediaBrowser Token="' + token + '"' };
+  const request = (path, options) => fetch(base + path, { headers, signal: AbortSignal.timeout(5000), ...options });
+  const tasks = await request('/ScheduledTasks');
+  assert.equal(tasks.status, 200);
+  assert.equal((await tasks.json()).find(item => item.Key === 'RefreshLibrary')?.State, 'Running');
+  const rejected = await request('/Backup/Create', { method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ Database: true }) });
+  assert.equal(rejected.status, 500);
+  assert.equal(rejected.headers.get('x-mediamanager-backup'), 'library-scan');
+  assert.match(rejected.headers.get('content-type'), /^text\/plain\b/);
+  assert.equal(await rejected.text(), 'Error processing request.');
+  const listing = await request('/Backup');
+  assert.equal(listing.status, 200);
+  assert.deepEqual(await listing.json(), []);
+}
+
 test('a blank server connects a folder, reopens it and restores its backup on a new installation',
   { timeout: 360000 }, t => blankSetup(t, 'connect'));
 test('the administrator can skip the first library and connect a folder after signing in',
@@ -1028,7 +1068,7 @@ async function blankSetup(t, mode) {
     await mkdir(join(media, 'Features'));
   }
   await prepareInstance(['--new', instance, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', schema], env);
-  running = await migrationServer(t, env);
+  running = await migrationServer(t, mode === 'connect' ? await firstScanEnvironment(work, env) : env);
   const context = await browser.newContext({ locale: 'en-US', viewport: { width: 360, height: 640 } });
   if (mode === 'later') await t.test('closing the administrator form discards unsubmitted credentials in the same profile', async () => {
     const abandoned = await context.newPage();
@@ -1179,7 +1219,10 @@ async function blankSetup(t, mode) {
     assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
     return;
   }
-  await button('Create administrator and connect a folder').click();
+  const [administrator] = await Promise.all([
+    readSubmission(page, running.base, '/Users/AuthenticateByName'),
+    button('Create administrator and connect a folder').click(),
+  ]);
   await steps.getByRole('heading', { name: 'Connect a folder' }).waitFor();
   assert.ok(writes.indexOf('/Users/AuthenticateByName') > writes.indexOf('/Startup/Complete'));
   await setupScreen(page, 'connect-folder');
@@ -1219,20 +1262,33 @@ async function blankSetup(t, mode) {
         route => route.abort('connectionreset'), { times: 1 });
       await route.abort('connectionreset');
     }, { times: 1 });
-  await button('Save changes').click();
-  await button('Check saved changes').waitFor();
-  assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
-  const [inventoryResponse] = await Promise.all([
-    page.waitForResponse(item => {
-      const url = new URL(item.url());
-      return url.pathname === '/Items' && url.searchParams.get('EnableTotalRecordCount') === 'true'
-        && url.searchParams.has('ParentId');
-    }),
-    button('Check saved changes').click(),
-  ]);
-  assert.ok(inventoryResponse.ok());
-  assert.equal(new URL(inventoryResponse.url()).searchParams.get('Filters'), 'IsNotFolder');
-  await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+  const hold = join(work, 'ffprobe.hold');
+  await writeFile(hold, '', { flag: 'wx' });
+  try {
+    await button('Save changes').click();
+    await button('Check saved changes').waitFor();
+    assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
+    const deadline = Date.now() + 15000;
+    while (!(await readdir(work)).includes('ffprobe.started')) {
+      assert.ok(Date.now() < deadline, 'The first library scan did not start probing the movie');
+      await page.waitForTimeout(50);
+    }
+    const [inventoryResponse] = await Promise.all([
+      page.waitForResponse(item => {
+        const url = new URL(item.url());
+        return url.pathname === '/Items' && url.searchParams.get('EnableTotalRecordCount') === 'true'
+          && url.searchParams.has('ParentId');
+      }),
+      button('Check saved changes').click(),
+    ]);
+    assert.ok(inventoryResponse.ok());
+    assert.equal(new URL(inventoryResponse.url()).searchParams.get('Filters'), 'IsNotFolder');
+    await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+    await steps.getByText(/Films · Scan status · Running/).waitFor();
+    assert.equal(await steps.getByText(/Scan complete/).count(), 0);
+    await setupScreen(page, 'first-library-scanning');
+    await verifyBusyBackup(running.base, administrator.AccessToken);
+  } finally { await rm(hold); }
   const found = steps.getByText(/Scan complete · Media found · 1/);
   for (let attempt = 0; attempt < 30 && !await found.count(); attempt++) {
     await page.waitForTimeout(500);
