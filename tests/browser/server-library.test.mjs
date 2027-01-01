@@ -1746,6 +1746,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
     Options: { Database: !i, Metadata: !!i, Subtitles: false, Trickplay: !!i },
   }));
   const restoreRequests = [];
+  let restoreChecks = 0;
   const requests = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -1982,8 +1983,13 @@ test('administrator API keys manage backups, viewer templates and plugin release
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         restoreRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
-        return json(409, {});
+        return json(restoreRequests.length === 1 ? 409 : 504, {});
       }
+      case '/Backup/Restore/Status':
+        assert.equal(req.method, 'GET');
+        if (++restoreChecks === 1) return json(200, { ServerId: 'admin-server',
+          LastCommitted: 'afc63e92-de02-4627-92ec-d02c6500e01e', LastRequestId: restoreRequests[0].MediaManagerRequestId });
+        return json(403, {});
       default: return json(404, {});
     }
   }));
@@ -2075,6 +2081,15 @@ test('administrator API keys manage backups, viewer templates and plugin release
   assert.match(correlation, /^[0-9a-f]{32}$/);
   assert.deepEqual(restoreRequests, [{ ArchiveFileName: 'older-backup.zip', MediaManagerRequestId: correlation }]);
   assert.equal(requests.includes('/Backup/Restore/Status'), false);
+  // A gateway timeout followed by an unrelated receipt and lost access is
+  // ambiguous. Show the warning without silently resubmitting the archive.
+  await page.getByRole('button', { name: 'Restore backup', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Restore backup' }).click();
+  await page.getByRole('alert').filter({ hasText: /Restore could not be confirmed/ }).waitFor();
+  assert.equal(restoreChecks, 2);
+  assert.equal(restoreRequests.length, 2);
+  assert.notEqual(restoreRequests[1].MediaManagerRequestId, correlation);
+  assert.equal(await page.getByText('Restore complete.', { exact: false }).count(), 0);
   await page.getByRole('button', { name: 'API keys', exact: true }).click();
   await page.getByRole('button', { name: 'Kitchen receiver', exact: true }).click();
   await page.getByRole('button', { name: 'Show API key' }).click();

@@ -268,6 +268,7 @@ function createRequest(root, authorization, transport, currentToken = () => '') 
         const problem = await response.json().catch(() => undefined);
         if (problem?.status === 422 && typeof problem.code === 'string' && /^[a-z_]{1,48}$/.test(problem.code)) reason = problem.code;
       }
+      if (!response.bodyUsed) void response.body?.cancel().catch(() => undefined);
       throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'),
         { status: response.status, reason });
     }
