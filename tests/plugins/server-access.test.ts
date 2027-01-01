@@ -48,7 +48,7 @@ function driver(flow: SourceConnectionFlow) {
     return defaultValuesForSchema(page.schema);
   }
   return { get page() { return page; }, inputs, async submit(changes: SourcePluginFieldValues = {}) {
-    const values = pluginInputValues(page.schema, { ...inputs(), ...changes });
+    const values = pluginInputValues(page.schema, { ...page.schema && inputs(), ...changes });
     page = await flow.submit(values, AbortSignal.timeout(2000));
     return page;
   } };
@@ -260,7 +260,8 @@ test('recovering the last setup acknowledgement never replays credentials or fin
   for (state of ['offline', 'replaced', 'different', 'stale', 'done']) {
     assert.equal(session.page.submitLabel, 'Check saved changes');
     assert.doesNotMatch(JSON.stringify(session.page), /private/);
-    assert.deepEqual(session.inputs(), { action: 'check' });
+    assert.equal(session.page.schema, undefined);
+    assert.equal(session.page.choiceButtons, undefined);
     await session.submit();
     assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Startup/Complete']);
   }

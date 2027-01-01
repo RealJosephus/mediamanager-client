@@ -768,7 +768,8 @@ test('a private installation needs its own receiver, explicit file consent and a
     const page = await flow.submit({ location: 'transfer', target: 'docker', source: 'host', storage: 'mount' }, signal);
     assert.ok(validateUiSchema(page.schema).valid);
     assert.equal(defaultValuesForSchema(page.schema).delivery, 'local');
-    const choose = () => flow.submit({ delivery: full ? 'instance' : 'database', name: 'unused' }, signal);
+    const choice = Object.freeze({ delivery: full ? 'instance' : 'database', name: 'unused' });
+    const choose = () => flow.submit(choice, signal);
     if (scenario === 'wrong-plan') { await assert.rejects(choose(), /response/); continue; }
     const review = await choose();
     assert.ok(validateUiSchema(review.schema).valid);
@@ -962,6 +963,7 @@ async function blankSetup(t, mode) {
     await button('Create administrator and finish').click();
     await button('Check saved changes').waitFor();
     assert.equal(await steps.locator('input[type=password]').count(), 0);
+    assert.equal(await steps.getByRole('combobox').count(), 0);
     await setupScreen(page, 'library-check-saved');
     const submitted = writes.slice();
     await button('Check saved changes').click();

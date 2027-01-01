@@ -363,15 +363,10 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** A failed read after a write must not leave the original submit handler or password form active.
    * @param {(signal:AbortSignal) => Promise<Page>} retry @param {boolean} [changed] @returns {Page} */
   function checkSaved(retry, changed = false) {
-    const label = tr('Check saved changes');
-    return stage(2)({ choiceButtons: true, ...form(tr('Continue server setup'), [target,
+    return stage(2)(form(tr('Continue server setup'), [target,
       tr(changed ? 'This connection has changed. Check the saved folders before continuing.'
-        : 'The connection was interrupted. Check what was saved before you continue.')].join('\n'), label, [
-      choice(tr('Action'), 'check', [{ value: 'check', label }]),
-    ]) }, async ({ action }, next) => {
-      if (action !== 'check') throw Error('invalid-setting');
-      return retry(next);
-    });
+        : 'The connection was interrupted. Check what was saved before you continue.')].join('\n'),
+    tr('Check saved changes')), (_, next) => retry(next));
   }
   /** @param {string} submitted @param {AbortSignal} signal @param {boolean} [completed] @returns {Promise<Page>} */
   async function recoverSetup(submitted, signal, completed = false) {

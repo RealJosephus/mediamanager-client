@@ -29,7 +29,7 @@ function manifest(entry) {
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{backups?: 'required' | 'optional' | 'none', restoreArchive?:(name:string, headers?:HeadersInit)=>Promise<boolean>,
- *   backupHelp?:(translate: typeof tr, savedName?:string)=>{title:string, text:string}}} options */
+ *   backupHelp?:(translate: import('./media-browser-admin.mjs').Translate, savedName?:string)=>{title:string, text:string}}} options */
 export function backupAdmin(tr, request, { backups = 'optional', restoreArchive, backupHelp }) {
   /** @type {Archive | undefined} */
   let created;

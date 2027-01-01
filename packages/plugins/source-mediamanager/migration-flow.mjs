@@ -709,19 +709,16 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     const fixedArtwork = route.inbound && settings.metadataPath ? tr('Metadata') + '\n' + clean(settings.metadataPath) : '';
     return show(2, 'Folders', [problem, clean(settings.workspace), fixedArtwork, ...tips, ...preparation], fields, 'Review', async (values, signal) => {
       if (external && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
-      const { installation, separateMetadata, metadataFolder, delivery: choice, receiver: selected, ...input } = values;
+      const { installation, separateMetadata, metadataFolder, delivery: choice, receiver: selected, name, ...input } = values;
       const full = !!instance && choice === 'instance';
       const databaseOnly = !!receiver && (instance ? choice === 'database' : selected === true);
-      if (full || databaseOnly) {
-        input.receiver = full ? 'instance' : true;
-        delete input.name;
-      }
-      if (original) input.reuse = true;
-      if (mapArtwork && separateMetadata === true) {
-        if (typeof metadataFolder !== 'string' || !metadataFolder.trim()) return paths(route, settings, tips, reason('artwork'), values);
-        input.metadataFolder = metadataFolder;
-      }
-      const data = await send({ ...input, ...installation !== undefined && installation !== 'manual' && { installation },
+      const separate = mapArtwork && separateMetadata === true;
+      if (separate && (typeof metadataFolder !== 'string' || !metadataFolder.trim()))
+        return paths(route, settings, tips, reason('artwork'), values);
+      const data = await send({ ...input,
+        ...full || databaseOnly ? { receiver: full ? 'instance' : true } : name !== undefined && { name },
+        ...original && { reuse: true }, ...separate && { metadataFolder },
+        ...installation !== undefined && installation !== 'manual' && { installation },
         action: 'review', direction }, signal);
       if (data.problem) return paths(route, settings, tips, reason(data.problem), {
         ...values, stopped: external && values.stopped === true && ['name', 'exists'].includes(data.problem),
