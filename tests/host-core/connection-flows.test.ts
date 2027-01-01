@@ -213,10 +213,11 @@ test('connection presentation preserves the plain review and can only annotate d
   const hub = createLibraryHub([provider(async () => ({ page, async submit() { return { title: 'Done' }; } }))], '1');
   try {
     const first = await hub.beginConnectionFlow(request);
+    assert.ok(blocks[0]);
     blocks[0].text = 'Changed';
     choiceHints.reverse();
-    assert.equal(first.blocks?.[0].text, '/movies');
-    assert.equal(first.choiceHints?.[0].icon, 'folder');
+    assert.equal(first.blocks?.[0]?.text, '/movies');
+    assert.equal(first.choiceHints?.[0]?.icon, 'folder');
   } finally { await hub.close(); }
 });
 
