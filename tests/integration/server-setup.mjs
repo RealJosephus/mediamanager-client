@@ -999,12 +999,12 @@ test('Emby review hides private evidence and distinguishes follow-ups without an
   const signal = new AbortController().signal;
   const counts = { conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 1, retained: 0, inferred: 0 };
   const actions = [], id = randomUUID(), serverId = randomUUID();
-  const review = async (issueCounts, locale = 'en-US', loginNames = ['Needs attention'], playbackNotes = 0, loginReviews = 1) => {
+  const review = async (issueCounts, locale = 'en-US', loginNames = ['Needs attention'], playbackNotes = 0, loginReviews = 1, originOnlyCounts) => {
     const flow = migrationFlow({ guideTopic: 'from-emby', address: 'https://library.invalid', locale }, async request => {
       if (request.action === 'status') return { state: 'done', direction: 'from-emby', id, activation: { disabledAccounts: loginReviews, loginNames, serverId },
         receipt: { output: '/migration/new', report: '/migration/private/report.json', verified: false, ready: true, loginReviews, playbackNotes,
           issues: Object.values(issueCounts).reduce((a, b) => a + b, 0), conflicts: issueCounts.conflict, issueCounts,
-          evidence: 'PRIVATE-EVIDENCE' } };
+          originOnlyCounts, evidence: 'PRIVATE-EVIDENCE' } };
       actions.push(request);
       return { id, state: 'switching' };
     });
@@ -1020,6 +1020,14 @@ test('Emby review hides private evidence and distinguishes follow-ups without an
   assert.match(blocked.description, /5 · Manual changes/);
   assert.doesNotMatch(blocked.description, /MEDIAMANAGER_INSTANCE/);
   assert.match((await review(all, 'zh-CN')).result.description, /4 · 仅原端保留/);
+  const grouped = groups => review(all, 'zh-CN', ['Needs attention'], 0, 1, groups);
+  const { result: detailed } = await grouped({ fieldLocks: 1, sortTitles: 2, other: 1 });
+  assert.match(detailed.description, /4 · 仅原端保留[^\n]*\n• 排序标题 · 2\n• 字段锁定 · 1\n• 其他记录 · 1/);
+  assert.equal(detailed.schema, undefined);
+  assert.doesNotMatch(detailed.description, /Needs attention|fieldLocks|sortTitles/);
+  for (const invalid of [null, [], { 'PRIVATE-EVIDENCE': 4 }, { toString: 4 }, { artwork: '4' },
+    { library: 3 }, { library: 2.5, tracks: 1.5 }, { library: -1, tracks: 5 }, { library: 4, other: 0 }])
+    await assert.rejects(grouped(invalid), /response/);
   await assert.rejects(review({ ...counts, 'requires-action': 0 }), /response/);
   await assert.rejects(review({ ...counts, unknown: 1 }), /response/);
   await assert.rejects(review(counts, 'en-US', []), /response/);

@@ -1,5 +1,15 @@
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Library structure": ["Library structure", "媒体库结构", "媒體庫結構", "媒體庫結構", "ライブラリ構成", "라이브러리 구조", "Bibliotheksstruktur", "Structure de la médiathèque", "Estructura de la biblioteca", "بنية المكتبة", "מבנה הספרייה"],
+  "Sort titles": ["Sort titles", "排序标题", "排序標題", "排序標題", "並べ替え用タイトル", "정렬용 제목", "Sortiertitel", "Titres de tri", "Títulos de ordenación", "عناوين الفرز", "כותרות למיון"],
+  "Field locks": ["Field locks", "字段锁定", "欄位鎖定", "欄位鎖定", "フィールドのロック", "필드 잠금", "Feldsperren", "Verrouillage des champs", "Bloqueos de campos", "أقفال الحقول", "נעילת שדות"],
+  "Other metadata": ["Other metadata", "其他元数据", "其他中繼資料", "其他元數據", "その他のメタデータ", "기타 메타데이터", "Weitere Metadaten", "Autres métadonnées", "Otros metadatos", "بيانات وصفية أخرى", "מטא־נתונים נוספים"],
+  "Artwork": ["Artwork", "海报及其他图片", "海報及其他圖片", "海報及其他圖片", "ポスターなどの画像", "포스터 및 기타 이미지", "Poster und weitere Bilder", "Affiches et autres images", "Carteles y otras imágenes", "الملصقات والصور الأخرى", "כרזות ותמונות נוספות"],
+  "Media tracks": ["Media tracks", "媒体轨道", "媒體軌道", "媒體軌道", "メディアトラック", "미디어 트랙", "Medienspuren", "Pistes multimédias", "Pistas multimedia", "مسارات الوسائط", "רצועות מדיה"],
+  "Chapter markers": ["Chapter markers", "章节标记", "章節標記", "章節標記", "チャプターマーカー", "챕터 마커", "Kapitelmarken", "Repères de chapitre", "Marcadores de capítulos", "علامات الفصول", "סימוני פרקים"],
+  "Account settings": ["Account settings", "账号设置", "帳號設定", "帳戶設定", "アカウント設定", "계정 설정", "Kontoeinstellungen", "Paramètres du compte", "Ajustes de la cuenta", "إعدادات الحساب", "הגדרות חשבון"],
+  "Viewing and search history": ["Viewing and search history", "观看和搜索历史", "觀看與搜尋記錄", "觀看及搜尋記錄", "視聴履歴と検索履歴", "시청 및 검색 기록", "Wiedergabe- und Suchverlauf", "Historique de lecture et de recherche", "Historial de reproducción y búsqueda", "سجل المشاهدة والبحث", "היסטוריית צפייה וחיפוש"],
+  "Other records": ["Other records", "其他记录", "其他記錄", "其他記錄", "その他の記録", "기타 기록", "Weitere Einträge", "Autres enregistrements", "Otros registros", "سجلات أخرى", "רשומות נוספות"],
   "Earlier SQLite catalogs": ["Earlier SQLite catalogs", "历次保留的 SQLite 库", "歷次保留的 SQLite 資料庫", "歷次保留的 SQLite 資料庫", "以前の SQLite カタログ", "이전 SQLite 카탈로그", "Frühere SQLite-Kataloge", "Anciens catalogues SQLite", "Catálogos SQLite anteriores", "كتالوجات SQLite السابقة", "קטלוגי SQLite קודמים"],
   "Earlier SQLite journals": ["Earlier SQLite journals", "旧库的 SQLite 日志", "舊資料庫的 SQLite 日誌", "舊資料庫的 SQLite 日誌", "以前の SQLite ジャーナル", "이전 SQLite 저널", "Frühere SQLite-Journale", "Anciens journaux SQLite", "Registros SQLite anteriores", "سجلات SQLite السابقة", "יומני SQLite קודמים"],
   "Unverified catalogs excluded from these sizes": ["Unverified catalogs excluded from these sizes", "未核实且未计入占用的旧库", "未核實且未計入用量的舊資料庫", "未核實且未計入用量的舊資料庫", "容量に含めていない未確認のカタログ", "용량에서 제외한 미확인 카탈로그", "Nicht geprüfte Kataloge ohne Größenangabe", "Catalogues non vérifiés exclus des tailles indiquées", "Catálogos sin verificar excluidos del cálculo", "كتالوجات لم يتم التحقق منها ولم تدخل في حساب الحجم", "קטלוגים שלא אומתו ולא נכללו בחישוב הנפח"],

@@ -50,6 +50,11 @@ const reviewActions = {
   retained: 'Preserved values. Check the imported markers in playback.',
 };
 const accountAdvice = 'Set passwords and check library access before enabling these accounts.';
+const originGroups = {
+  library: 'Library structure', sortTitles: 'Sort titles', fieldLocks: 'Field locks', metadata: 'Other metadata',
+  artwork: 'Artwork', tracks: 'Media tracks', chapters: 'Chapter markers', accounts: 'Account settings',
+  history: 'Viewing and search history', other: 'Other records',
+};
 
 /** @param {any} result @param {(key:string)=>string} tr @param {boolean} toEmby */
 function exchangeReview(result, tr, toEmby) {
@@ -68,6 +73,15 @@ function exchangeReview(result, tr, toEmby) {
   for (const [key, message] of entries) {
     const count = counts[key] - (key === 'requires-action' ? result.loginReviews : 0);
     if (count) rows.push(count + ' · ' + tr(message));
+    if (key !== 'origin-only' || result.originOnlyCounts === undefined) continue;
+    const groups = result.originOnlyCounts;
+    if (!groups || typeof groups !== 'object' || Array.isArray(groups) ||
+      Object.keys(groups).some(group => !Object.hasOwn(originGroups, group) ||
+        !Number.isSafeInteger(groups[group]) || groups[group] <= 0) ||
+      Object.keys(groups).reduce((sum, group) => sum + groups[group], 0) !== count) throw Error('response');
+    for (const [group, label] of Object.entries(originGroups)) {
+      if (Object.hasOwn(groups, group)) rows.push('• ' + tr(label) + ' · ' + groups[group]);
+    }
   }
   return rows.join('\n');
 }
