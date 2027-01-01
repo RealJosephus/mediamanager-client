@@ -657,6 +657,30 @@ test('Emby transcoding merges a granted directory and decimal gain without expor
   assert.deepEqual(stored.CodecConfigurations, [{ CodecId: 'changed elsewhere' }]);
 });
 
+test('a plugin without settings shows a read-only status while a dashboard keeps its actual link', async () => {
+  const pages: { PluginId: string; Name: string }[] = [];
+  const admin = adminOperations(async (path, init) => {
+    assert.equal(init?.method ?? 'GET', 'GET');
+    if (path === 'web/ConfigurationPages') return Response.json(pages);
+    if (path === 'Plugins/' + id + '/Configuration') return Response.json({});
+    throw Error('Unexpected request: ' + path);
+  }, address + '/');
+  const plugin = 'plugin:' + id;
+  for (const page of [plugin, 'html:' + id + ':Editor']) {
+    const empty = await admin.loadAdminState(page, 'form');
+    assert.ok(validateUiSchema(empty.schema).valid);
+    assert.deepEqual(empty.editableFields, []);
+    assert.equal(empty.schema.sections[0]?.fields[0]?.statusKey, 'server:noEntries');
+    assert.equal(empty.values.empty, 'No entries available.');
+    await assert.rejects(admin.saveAdminState({ empty: 'new' }, empty.baselineSnapshot), /forbidden/);
+    if (page === plugin) pages.push({ PluginId: id, Name: 'Editor' });
+  }
+  const linked = await admin.loadAdminState(plugin);
+  assert.deepEqual(linked.schema.sections[0]?.fields.map(field => field.kind), ['sandbox-html-link']);
+  assert.equal(linked.values.empty, undefined);
+  assert.deepEqual(linked.editableFields, []);
+});
+
 test('administrator script grants bind to a unique resource and its current plugin owner', async () => {
   const pages = [{ PluginId: id, Name: 'Editor' }, { PluginId: id, Name: 'Editor.mjs' }];
   const fetched: string[] = [];

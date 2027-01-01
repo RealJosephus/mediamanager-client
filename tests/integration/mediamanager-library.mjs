@@ -1070,12 +1070,12 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
     assert.equal(reopenedAdmin.sampleTransfer, undefined);
-    await t.test('every advertised management page reads live state and loses access with its key', async child => {
+    await t.test('management pages and their direct links read live state and lose access with their key', async child => {
       const expected = ['system', 'migration-inventory', 'counts', 'activity', 'logs', 'users', 'libraries', 'sessions',
         'devices', 'keys', 'tasks', 'plugins', 'server', 'encoding', 'network', 'metadata', 'xbmcmetadata', 'LiveTv',
         'Branding', 'storage-connections'];
       const token = (await runtime.apiKeys.create('Page audit')).AccessToken;
-      const reads = [], writes = [], report = [];
+      const reads = [], writes = [], report = [], details = new Map();
       let revoked = false;
       child.after(async () => { if (!revoked) await runtime.apiKeys.revoke(token); });
       const editor = await connectSource({ address, loginMethod: 'api-key', apiKey: token }, {
@@ -1090,17 +1090,16 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         },
       });
       try {
-        const view = async page => {
+        const view = async (page, name = page ?? 'overview') => {
           const first = reads.length;
           const state = await editor.loadAdminState(page, 'form', 'en-US');
-          const name = page ?? 'overview';
           assert.ok(reads.slice(first).some(status => status === 200), name + ' needs a successful live read');
           if (page === 'migration-inventory') {
             assert.match(String(state.values.overview), /uninstaller.*persistent storage/);
             assert.ok(Object.entries(state.values).some(([id, value]) => id.startsWith('volume.') && String(value).includes('Program data')));
           }
           assert.ok(validateUiSchema(state.schema).valid, name + ' must be a standard form');
-          assert.equal(state.baselineSnapshot.page, name);
+          assert.equal(state.baselineSnapshot.page, page ?? 'overview');
           const links = (state.pages ?? []).map(row => row.value);
           assert.equal(new Set(links).size, links.length, name + ' has ambiguous navigation');
           const fields = state.schema.sections.flatMap(section => section.fields);
@@ -1108,28 +1107,67 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           const published = JSON.stringify(state);
           assert.ok([admin, token, secret, sealing, edgeSigning, edgeSealing].every(value => !published.includes(value)),
             name + ' must not expose management or delivery credentials');
-          report.push({ name, links: links.length, sections: state.schema.sections.length,
+          if (!page || expected.includes(page)) report.push({ name, links: links.length, sections: state.schema.sections.length,
             actions: fields.filter(field => field.kind === 'danger-action').length, edits: state.editableFields?.length ?? 0 });
+          for (const field of fields) if (field.kind === 'secret')
+            assert.ok(!state.values[field.id] && !field.defaultValue, name + ' must not prefill a secret');
           return state;
         };
         const overview = await view();
         const pages = overview.pages.map(entry => entry.value);
         assert.deepEqual([...pages].sort(), [...expected].sort());
-        for (const page of pages) await view(page);
+        let account, schedule;
+        const emptyPlugins = [];
+        for (const page of pages) {
+          const index = await view(page);
+          // Use only server-advertised links. Keep opaque IDs, paths and
+          // account names out of the evidence, including failure messages.
+          for (const [i, entry] of (index.pages ?? []).entries()) {
+            if (pages.includes(entry.value) || details.has(entry.value)) continue;
+            const name = page + ' link ' + (i + 1);
+            details.set(entry.value, name);
+            const state = await view(entry.value, name);
+            if (page === 'users' && entry.label === 'Movie viewer') account = entry.value;
+            if (page === 'tasks' && entry.labelKey === 'server:TaskRefreshChannels') schedule = entry.value;
+            if (entry.value.startsWith('plugin:') && state.schema.sections[0].fields[0]?.statusKey === 'server:noEntries') {
+              assert.deepEqual(state.editableFields, []);
+              emptyPlugins.push(name);
+            }
+          }
+        }
+        assert.ok(emptyPlugins.length, 'Bundled plugins without settings need a visible read-only status');
+        assert.ok(account && schedule);
+        // A form grant belongs to the most recently opened editor of its kind.
+        const profile = await view(account, 'account before revocation');
+        const autoplay = 'preferences.EnableNextEpisodeAutoPlay';
+        assert.equal(typeof profile.values[autoplay], 'boolean');
+        const task = await view(schedule, 'task before revocation');
+        const command = task.schema.sections.flatMap(section => section.fields)
+          .find(field => field.kind === 'danger-action' && field.id.startsWith('startTask:'));
+        assert.ok(command);
+        const lastExecution = (await runtime.tasks.get(schedule.slice(5))).LastExecutionResult;
         assert.deepEqual(writes, []);
         const originalName = (await readConfiguration()).ServerName;
         assert.equal(await runtime.apiKeys.revoke(token), 1n);
         revoked = true;
-        await assert.rejects(editor.saveAdminState({ ServerName: 'Revoked edit' }, overview.baselineSnapshot), /unauthorized|forbidden/);
-        assert.equal((await readConfiguration()).ServerName, originalName);
-        for (const page of [undefined, ...pages]) {
+        async function denied(name, operation) {
           const before = reads.length;
-          await assert.rejects(editor.loadAdminState(page, 'form', 'en-US'), /unauthorized|forbidden/, page ?? 'overview');
-          assert.ok(reads.slice(before).some(status => status === 401 || status === 403), page ?? 'overview');
+          await assert.rejects(operation(), /unauthorized|forbidden/, name);
+          assert.ok(reads.slice(before).some(status => status === 401 || status === 403), name);
         }
+        await denied('overview save', () => editor.saveAdminState({ ServerName: 'Revoked edit' }, overview.baselineSnapshot));
+        await denied('account save', () => editor.saveAdminState({ [autoplay]: !profile.values[autoplay] }, profile.baselineSnapshot));
+        await denied('task start', () => editor.performAdminAction(command.id, {}, task.baselineSnapshot));
+        assert.equal((await readConfiguration()).ServerName, originalName);
+        assert.equal((await reopenedAdmin.loadAdminState(account)).values[autoplay], profile.values[autoplay]);
+        assert.deepEqual((await runtime.tasks.get(schedule.slice(5))).LastExecutionResult, lastExecution);
+        for (const page of [undefined, ...pages, ...details.keys()])
+          await denied(details.get(page) ?? page ?? 'overview', () => editor.loadAdminState(page, 'form', 'en-US'));
         assert.deepEqual(writes, []);
+        child.diagnostic(JSON.stringify({ directLinks: details.size, readOnlyPlugins: emptyPlugins.length,
+          rejectedEdits: ['overview', 'account', 'task'], writes: writes.length }));
       } finally {
-        child.diagnostic(JSON.stringify({ management: report }));
+        child.diagnostic(JSON.stringify({ management: report, directLinksAttempted: details.size }));
         await editor.signOut();
       }
     });

@@ -174,6 +174,13 @@ function addCredential(fields, values, field, value, tr) {
   }
 }
 
+/** @param {AdminField[]} fields @param {Record<string, unknown>} values */
+function describeEmptyPlugin(fields, values) {
+  if (fields.length) return;
+  fields.push({ id: 'empty', kind: 'status-card', label: 'Plugin configuration', labelKey: 'server:pluginSettings', statusKey: 'server:noEntries' });
+  values.empty = 'No entries available.';
+}
+
 /** @param {NonNullable<PackageConfiguration['settings']>} settings @param {Record<string, unknown>} record @param {Translate} tr */
 function packageForm(settings, record, tr) {
   /** @type {AdminField[]} */
@@ -203,10 +210,7 @@ function packageForm(settings, record, tr) {
     }
   }
   const editableFields = fields.filter(field => field.kind !== 'status-card').map(field => field.id);
-  if (!fields.length) {
-    fields.push({ id: 'empty', kind: 'status-card', label: 'Plugin configuration', labelKey: 'server:pluginSettings', statusKey: 'server:noEntries' });
-    values.empty = 'No entries available.';
-  }
+  describeEmptyPlugin(fields, values);
   return { fields, values, editableFields };
 }
 
@@ -696,7 +700,9 @@ export function adminOperations(request, root, options = {}) {
           /** @type {Record<string, unknown>} */
           const values = {};
           const section = settingsSection(resource.DisplayName || resource.Name, record, '', values, undefined, tr);
-          return { schema: { version: 1, sections: [section] }, values, editableFields: section.fields.map(field => field.id),
+          const editableFields = section.fields.map(field => field.id);
+          describeEmptyPlugin(section.fields, values);
+          return { schema: { version: 1, sections: [section] }, values, editableFields,
             baselineSnapshot: { ...snapshot, presentation } };
         }
         const response = await pageContent(id, current?.selection, resource.Name);
@@ -726,6 +732,7 @@ export function adminOperations(request, root, options = {}) {
         section.fields.push({ id: fieldId, kind: 'sandbox-html-link', label: entry.label });
         values[fieldId] = entry.value;
       }
+      describeEmptyPlugin(section.fields, values);
       return { schema: { version: 1, sections: [section] }, values, editableFields, pages, baselineSnapshot: snapshot };
     }
     /** @type {Record<string, unknown>} */
