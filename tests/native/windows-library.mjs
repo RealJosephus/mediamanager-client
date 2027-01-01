@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -414,6 +414,40 @@ async function checkWindowRelease() {
   }
 }
 
+async function waitForOfflineProgress(page) {
+  try {
+    await page.waitForFunction(() => document.querySelector('progress[aria-label="Download progress"]')?.value > 0);
+  } catch (error) {
+    // Keep credentials, paths, validators and the full download manifest out of the report.
+    const ui = await page.evaluate(() => ({
+      visibility: document.visibilityState,
+      alerts: document.querySelectorAll('[role="alert"]').length,
+      rows: Array.from(document.querySelectorAll('.download-list [data-state]'), row => row.dataset.state),
+      progress: Array.from(document.querySelectorAll('progress[aria-label="Download progress"]'), bar =>
+        ({ value: bar.getAttribute('value'), max: bar.getAttribute('max') })),
+      actions: ['Save offline', 'Pause', 'Resume download', 'Retry'].filter(name =>
+        Array.from(document.querySelectorAll('button')).some(button =>
+          button.getAttribute('aria-label') === name || button.innerText?.trim() === name)),
+    })).catch(() => 'unavailable');
+    let storage = 'unavailable';
+    try {
+      const database = new DatabaseSync(join(dataDirectory, 'library.sqlite3'), { readOnly: true });
+      try {
+        const row = database.prepare('SELECT manifest FROM offline_download WHERE item_id = ?').get(movieId);
+        if (!row) storage = 'absent';
+        else {
+          const { phase, bytes, total, owner, error: failure, file } = JSON.parse(row.manifest);
+          const disk = await stat(join(dataDirectory, 'offline-media', file)).then(info => info.size, () => null);
+          storage = { phase, bytes, total, active: !!owner, failure, disk };
+        }
+      } finally { database.close(); }
+    } catch { /* A busy or unavailable store must not replace the original timeout. */ }
+    console.error('First offline progress', JSON.stringify({ transfers, requested: requests.filter(row =>
+      row.path === 'Items/' + movieId + '/Download').length, ui, storage }));
+    throw error;
+  }
+}
+
 async function launch(localFile, sources = 1) {
   const reservation = createServer();
   const port = await openPort(reservation);
@@ -568,7 +602,7 @@ try {
   assert.ok(requests.some(entry => entry.path.endsWith('/native-captions.srt')));
   assert.deepEqual(requests.filter(entry => entry.origin), [], 'API and media requests should be native');
   await page.getByRole('button', { name: 'Save offline', exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('progress[aria-label="Download progress"]')?.value > 0);
+  await waitForOfflineProgress(page);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   canDownload = false;
   await page.getByRole('button', { name: 'Resume download' }).click();
