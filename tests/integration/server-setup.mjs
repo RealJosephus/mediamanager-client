@@ -586,6 +586,11 @@ test('repairing handoff files reopens the same choices with a fresh review and n
       if (body.action !== 'review') assert.equal(body.id, active);
       if (body.action === 'acknowledge' || body.action === 'cancel') {
         assert.equal(body.action === 'acknowledge', active === failed);
+        if (body.action === 'acknowledge' && changed) {
+          if (retired) return { problem: 'changed' };
+          retired = true;
+          throw new SyntaxError('Truncated acknowledgement');
+        }
         retired = true;
         return { state: 'idle' };
       }
@@ -612,7 +617,13 @@ test('repairing handoff files reopens the same choices with a fresh review and n
     assert.equal(error.submitLabel, 'Review folders again');
     assert.equal(error.blocks.at(-1).kind, 'path');
     assert.equal(error.blocks.at(-1).text, direction === 'from-emby' ? '/local/check.json' : 'E:/Media/Winter.sub');
-    await assert.rejects(flow.submit({}, signal), { message: 'request' });
+    for (let attempt = 0; attempt < (changed ? 2 : 1); attempt++) {
+      const lost = await flow.submit({}, signal);
+      assert.equal(lost.submitLabel, 'Review folders again');
+      assert.match(lost.description, /connection was interrupted/);
+      assert.equal(lost.blocks.at(-1).text, error.blocks.at(-1).text);
+      assert.equal(lost.schema, undefined);
+    }
     const next = await flow.submit({}, signal);
     assert.deepEqual(defaultValuesForSchema(next.schema), { ...settings, stopped: false });
     assert.equal((await flow.submit(defaultValuesForSchema(next.schema), signal)).title, 'Folders');
@@ -623,7 +634,8 @@ test('repairing handoff files reopens the same choices with a fresh review and n
     assert.equal(defaultValuesForSchema(review.schema).exclusive, false);
     assert.equal(defaultValuesForSchema(review.schema).confirm, false);
     await flow.dispose();
-    assert.deepEqual(calls, ['status', 'review', 'folders', 'execute', 'acknowledge', 'status', 'status', 'review', 'folders', 'cancel']);
+    assert.deepEqual(calls, ['status', 'review', 'folders', 'execute', 'acknowledge',
+      ...changed ? ['acknowledge'] : [], 'status', 'status', 'review', 'folders', 'cancel']);
   }
 });
 
@@ -3158,9 +3170,25 @@ test('production setup from the client survives a stopped database export and a 
             await assert.rejects(readdir(join(work, name)), { code: 'ENOENT' });
             await setupScreen(page, 'jellyfin-missing-subtitle');
           } finally { await rename(disconnected, subtitle); }
+          const importStatus = url => url.pathname === endpoint;
+          const loseStatus = async route => {
+            const request = route.request();
+            if (request.method() !== 'POST' || request.postDataJSON().action !== 'status') return route.continue();
+            const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+            assert.equal(response.status(), 200);
+            assert.equal((await response.json()).state, 'idle');
+            await route.abort('connectionreset');
+          };
+          await page.route(importStatus, loseStatus);
+          try {
+            await button('Review folders again').click();
+            await steps.getByText(/The connection was interrupted/).waitFor();
+            assert.ok((await steps.innerText()).includes(subtitle));
+            assert.deepEqual(operations.slice(-2), ['acknowledge', 'status']);
+          } finally { await page.unroute(importStatus, loseStatus); }
           await button('Review folders again').click();
           await steps.getByRole('heading', { name: 'Folders', exact: true }).waitFor();
-          assert.deepEqual(operations.slice(-2), ['acknowledge', 'status']);
+          assert.deepEqual(operations.slice(-3), ['acknowledge', 'status', 'status']);
           assert.equal(await stopped.getAttribute('aria-checked'), 'false');
           assert.equal(await steps.getByLabel('New folder', { exact: true }).inputValue(), name);
           await stopped.click();

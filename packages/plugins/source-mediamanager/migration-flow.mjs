@@ -509,23 +509,36 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         data.resumable || data.receipt?.output || data.receipt?.handedOff)
       return show(4, 'Review on the server', lines);
     let retired = false;
-    return show(4, 'Review on the server', lines, [], 'Review folders again', async (_, signal) => {
-      if (!retired) {
-        if (id !== running) throw Error('configuration-changed');
-        completed = '';
-        const reply = await send({ action: 'acknowledge', id }, signal);
-        // A previous acknowledgement may have reached the server even
-        // when its response was lost. Require a separate idle read below.
-        if (reply.problem !== 'changed' && (reply.state !== 'idle' || reply.problem)) throw Error('configuration-changed');
-        retired = true;
-        running = '';
-        delivery = undefined;
-        checks = 0;
+    /** @type {Flow['submit']} */
+    const retry = async (_, signal) => {
+      let current;
+      try {
+        if (!retired) {
+          if (id !== running) throw Error('configuration-changed');
+          completed = '';
+          const reply = await send({ action: 'acknowledge', id }, signal);
+          // A previous acknowledgement may have reached the server even
+          // when its response was lost. Require a separate idle read below.
+          if (!reply || reply.problem !== 'changed' && (reply.state !== 'idle' || reply.problem)) throw Error('configuration-changed');
+          retired = true;
+          running = '';
+          delivery = undefined;
+          checks = 0;
+        }
+        current = await send({ action: 'status', direction }, signal);
+      } catch (error) {
+        // A thrown error retires the host flow. Retain the failed receipt
+        // only for a lost response, never on a change of identity or access.
+        if (signal.aborted || !(error instanceof SyntaxError || error instanceof TypeError ||
+            error instanceof Error && error.message === 'request')) throw error;
+        return show(4, 'Review on the server', [
+          warning(tr('The connection was interrupted. Check what was saved before you continue.')), ...lines,
+        ], [], 'Review folders again', retry);
       }
-      const current = await send({ action: 'status', direction }, signal);
-      if (current.state !== 'idle' || current.problem) throw Error('configuration-changed');
+      if (current?.state !== 'idle' || current.problem) throw Error('configuration-changed');
       return reopen('', current);
-    });
+    };
+    return show(4, 'Review on the server', lines, [], 'Review folders again', retry);
   }
   /** @param {any} data @param {string} problem @param {boolean} awaitingConsent @returns {Page} */
   function resultPage(data, problem, awaitingConsent) {
