@@ -960,16 +960,31 @@ test('all guide translations cover the same offline instructions and command exa
   assert.match(guide.steps.stream.example, /db:send .*--expect-server-id ID" \| npm --silent run db:receive .*--expect-server-id ID$/);
 });
 
-// A plugin can finish its request and close its worker before the click
-// settles. Read the actual browser response as soon as its headers arrive.
-async function readSubmission(page, base, path, action) {
-  const response = await page.waitForResponse(item => {
-    const url = new URL(item.url()), request = item.request();
-    return url.origin === base && url.pathname === path && request.method() === 'POST'
-      && (!action || request.postDataJSON().action === action);
-  });
-  assert.equal(response.status(), 200);
-  return response.json();
+// Chromium can discard a worker's response body between the headers event
+// and Network.getResponseBody. Forward the actual request once and retain the
+// server bytes before giving the unmodified response to that worker.
+async function submitAndRead(page, base, path, button, action) {
+  const endpoint = url => url.origin === base && url.pathname === path;
+  const matches = request => request.method() === 'POST' && endpoint(new URL(request.url()))
+    && (!action || request.postDataJSON().action === action);
+  const replies = [];
+  async function capture(route) {
+    if (!matches(route.request())) return route.fallback();
+    const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+    try {
+      replies.push(await response.body());
+      await route.fulfill({ response });
+    } finally { await response.dispose(); }
+  }
+  await page.route(endpoint, capture);
+  try {
+    const [response] = await Promise.all([
+      page.waitForResponse(item => matches(item.request())), button.click(),
+    ]);
+    assert.equal(response.status(), 200);
+    assert.equal(replies.length, 1);
+    return JSON.parse(replies[0].toString('utf8'));
+  } finally { await page.unroute(endpoint, capture); }
 }
 
 async function openServerManager(page) {
@@ -1221,10 +1236,8 @@ async function blankSetup(t, mode) {
     assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
     return;
   }
-  const [administrator] = await Promise.all([
-    readSubmission(page, running.base, '/Users/AuthenticateByName'),
-    button('Create administrator and connect a folder').click(),
-  ]);
+  const administrator = await submitAndRead(page, running.base, '/Users/AuthenticateByName',
+    button('Create administrator and connect a folder'));
   await steps.getByRole('heading', { name: 'Connect a folder' }).waitFor();
   assert.ok(writes.indexOf('/Users/AuthenticateByName') > writes.indexOf('/Startup/Complete'));
   await setupScreen(page, 'connect-folder');
@@ -1383,10 +1396,8 @@ async function blankSetup(t, mode) {
     for (const item of [offsite, archiveName, 'On the same volume.', 'Database', 'Timeline previews'])
       assert.ok(confirmation.includes(item), confirmation);
     if (!repeat) await setupScreen(creator, 'offsite-confirm', 'Review the selected archive and destination');
-    const [copy] = await Promise.all([
-      readSubmission(creator, base, '/Backup/Export'),
-      dialog.getByRole('button', { name: 'Copy and verify', exact: true }).click(),
-    ]);
+    const copy = await submitAndRead(creator, base, '/Backup/Export',
+      dialog.getByRole('button', { name: 'Copy and verify', exact: true }));
     assert.deepEqual(copy, { ArchiveFileName: archiveName, Bytes: String(original.length), Sha256: sha256, AlreadyPresent: repeat });
     await creator.getByText(repeat ? 'Existing copy verified.' : 'Backup copied and verified.', { exact: true }).waitFor();
     // The result arrives before the refreshed form replaces the previous
@@ -1532,9 +1543,7 @@ async function blankSetup(t, mode) {
           });
         });
         const before = attempts.length;
-        const [refused] = await Promise.all([
-          readSubmission(page, url, '/Startup/Import', 'review'), button('Check backup').click(),
-        ]);
+        const refused = await submitAndRead(page, url, '/Startup/Import', button('Check backup'), 'review');
         assert.deepEqual(refused, { problem });
         await steps.getByText(message, { exact: false }).waitFor();
         const feedback = await steps.innerText();
@@ -2200,10 +2209,7 @@ test('production setup from the client survives a stopped database export and a 
           await consent.click();
           await outage.click();
           await change();
-          const [rejection] = await Promise.all([
-            readSubmission(page, base, endpoint, 'execute'),
-            button('Start migration').click(),
-          ]);
+          const rejection = await submitAndRead(page, base, endpoint, button('Start migration'), 'execute');
           assert.deepEqual(rejection, { problem });
           await steps.getByRole('heading', { name: 'Folders', exact: true }).waitFor();
           assert.match(await steps.innerText(), message);
