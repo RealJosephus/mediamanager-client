@@ -1014,7 +1014,35 @@ async function blankSetup(t, mode) {
   }
   await prepareInstance(['--new', instance, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', schema], env);
   running = await migrationServer(t, env);
-  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
+  const context = await browser.newContext({ locale: 'en-US', viewport: { width: 360, height: 640 } });
+  if (mode === 'later') await t.test('closing the administrator form discards unsubmitted credentials in the same profile', async () => {
+    const abandoned = await context.newPage();
+    abandoned.setDefaultTimeout(12000);
+    const form = abandoned.locator('.connection-steps');
+    const secret = randomUUID(), mutations = [];
+    let disclosed = false;
+    const observe = request => {
+      const { pathname, searchParams } = new URL(request.url());
+      if ([request.url(), request.postData(), JSON.stringify(request.headers())].some(text => text?.includes(secret))) disclosed = true;
+      if (pathname === '/Startup/Import' && request.method() === 'POST' && request.postDataJSON().action === 'status') return;
+      if (pathname === '/Startup/User' && searchParams.get('preview') !== 'true' ||
+          request.method() === 'POST' && /^\/(?:Startup|Library|Users|System)\//.test(pathname)) mutations.push(pathname);
+    };
+    context.on('request', observe);
+    try {
+      await abandoned.goto(running.base);
+      for (const name of ['Set up a new server', 'Continue', 'Set up libraries later'])
+        await form.getByRole('button', { name, exact: true }).click();
+      await form.getByLabel('Username', { exact: true }).fill('Unsubmitted');
+      for (const name of ['New password', 'Repeat new password']) await form.getByLabel(name, { exact: true }).fill(secret);
+      assert.equal(await abandoned.evaluate(value => JSON.stringify(sessionStorage).includes(value), secret), false);
+      await abandoned.close();
+      assert.ok(!JSON.stringify(await context.storageState({ indexedDB: true })).includes(secret));
+      assert.deepEqual(mutations, []);
+      assert.equal(disclosed, false);
+    } finally { context.off('request', observe); }
+  });
+  const page = await context.newPage();
   page.setDefaultTimeout(12000);
   const password = randomUUID();
   const steps = page.locator('.connection-steps');
@@ -1033,6 +1061,10 @@ async function blankSetup(t, mode) {
     await button('Add library').click();
     await button('Set up administrator').click();
   } else await button(mode === 'later' ? 'Set up libraries later' : 'Add a library').click();
+  if (mode === 'later') {
+    assert.notEqual(await field('Username').inputValue(), 'Unsubmitted');
+    for (const name of ['New password', 'Repeat new password']) assert.equal((await field(name).inputValue()).length, 0);
+  }
   await field('Username').fill('Owner');
   await field('New password').fill(password);
   await field('Repeat new password').fill(password);
