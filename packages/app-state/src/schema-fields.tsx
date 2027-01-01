@@ -44,7 +44,7 @@ export function stepNumber(field: UiSchemaField, value: string, direction: -1 | 
   return Number.isFinite(next) && next >= (field.min ?? -Infinity) && next <= (field.max ?? Infinity) ? next : undefined;
 }
 
-type ButtonProps = { label: string; press(): void; disabled?: boolean; preferred?: boolean };
+type ButtonProps = { label: string; press(): void; disabled?: boolean; preferred?: boolean; refreshing?: boolean };
 /** Host-provided feedback safe to display in the rules editor. */
 export class RuleFileError extends Error {}
 
@@ -79,12 +79,15 @@ interface FieldActions {
 
 export interface SchemaFieldsProps extends FieldActions {
   schema: UiSchemaDocument; sectionId?: string; locale: string; scope: string; busy: boolean;
+  /** Keep a live action in the focus order during a read. Its press remains disabled. */
+  refreshing?: boolean;
   values: Readonly<Record<string, unknown>>; change(id: string, value: UiFieldValue): void;
   /** Forms that validate on submit own the error state. Other editors show live notices. */
   validation?: { issue?: { id: string; message: string } };
 }
 
 interface FieldProps extends FieldActions {
+  refreshing?: boolean;
   confirmationDetails?: ReactNode;
   schema: UiSchemaDocument; locale: string;
   controls: FieldControls; field: UiSchemaField; scope: string; value: unknown; disabled: boolean; issue?: string;
@@ -440,7 +443,8 @@ function SchemaField(props: FieldProps) {
       : typeof value === 'string' ? value : JSON.stringify(value, null, 2)} />;
     case 'image-preview': return <ImagePreview {...props} />;
     case 'danger-action': return field.attachment ? <AttachmentAction {...props} /> : <>
-      <Button label={label} disabled={disabled || !act} press={() => ask(true)} />
+      <Button label={label} disabled={disabled || !act} refreshing={props.refreshing && !!act}
+        press={() => { if (!disabled && act) ask(true); }} />
       {!act && <Notice text={t('fields:noAction')} />}
       {confirm && !disabled && act && <Dialog alert label={label} focusKey={field.id} cancel={() => ask(false)}>
         <Notice text={confirmation} />
@@ -464,7 +468,7 @@ function SchemaField(props: FieldProps) {
   }
 }
 
-export function SchemaFields({ controls, schema, sectionId, locale, scope, busy, values, change, validation, ...actions }: SchemaFieldsProps & { controls: FieldControls }) {
+export function SchemaFields({ controls, schema, sectionId, locale, scope, busy, refreshing, values, change, validation, ...actions }: SchemaFieldsProps & { controls: FieldControls }) {
   const { Group, Notice, StatusGroup } = controls;
   const text = (key: string | undefined, fallback: string, args?: UiSchemaField['textParameters']) =>
     schemaText(schema, key, fallback, locale, args);
@@ -473,13 +477,15 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
     const stored = Object.hasOwn(values, field.id) ? values[field.id] : field.defaultValue;
     const value = field.kind === 'status-card' && field.statusKey && typeof stored === 'string'
       ? text(field.statusKey, stored, field.textParameters) : stored;
-    const disabled = busy || !isUiFieldEnabled(field, values) || (isInputField(field) && actions.canEdit?.(field.id) === false);
+    const enabled = isUiFieldEnabled(field, values) && (!isInputField(field) || actions.canEdit?.(field.id) !== false);
+    const disabled = busy || !enabled;
     const description = text(field.descriptionKey, field.description ?? '');
     const issue = !validation && value !== undefined && value !== '' && fieldValueIssue(field, value);
     const submitted = validation?.issue?.id === field.id ? validation.issue.message : undefined;
     const input = field.kind === 'text' || field.kind === 'secret' || field.kind === 'number';
     return <Group key={field.id}>
       <SchemaField {...actions} controls={controls} schema={schema} locale={locale}
+        refreshing={busy && refreshing && enabled}
         field={field} value={value} scope={scope} label={label} description={description} issue={submitted}
         confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label, field.textParameters)} disabled={disabled}
         confirmationDetails={status?.length ? status.map(card => render(card)) : undefined}

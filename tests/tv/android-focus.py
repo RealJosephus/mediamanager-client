@@ -1,13 +1,17 @@
 import io
 import json
 import re
+import socket
 import subprocess
 import sys
 import time
+import traceback
 import unittest
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
-from functools import partial
+from contextlib import contextmanager
+from functools import partial, wraps
 from pathlib import Path
 
 from PIL import Image
@@ -19,18 +23,79 @@ if len(sys.argv) != 3:
     raise SystemExit("usage: android-focus.py OUTPUT FIXTURE_URL")
 out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
+reader = None
 
 
 def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=45)
 
 
+def read_exact(connection, count):
+    data = bytearray()
+    while len(data) < count:
+        part = connection.recv(count - len(data))
+        if not part:
+            raise EOFError("Window observer closed during a snapshot")
+        data.extend(part)
+    return bytes(data)
+
+
+@contextmanager
+def observe_windows():
+    """Keep the fixture alive for one scenario, independently of app restarts."""
+    global reader
+    name = "mm-tv-" + uuid.uuid4().hex
+    port = int(adb("forward", "tcp:0", "localabstract:" + name))
+    try:
+        observer = subprocess.Popen(["adb", "shell", "am", "instrument", "-w", "-r", "-e", "reader", name,
+                                     "dev.mediamanager.tv.fixtures/.ReadWindow"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            # ADB accepts the TCP connection even before the device socket exists.
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if observer.poll() is not None:
+                    raise RuntimeError(observer.communicate()[0])
+                with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
+                    try:
+                        ready = connection.recv(1)
+                    except ConnectionResetError:
+                        ready = b""
+                    if ready:
+                        assert ready == b"\x01", ready
+                        connection.settimeout(45)
+                        reader = connection
+                        yield
+                        break
+                time.sleep(0.1)
+            else:
+                raise TimeoutError("Window observer did not start")
+        finally:
+            reader = None
+            try:
+                result = observer.communicate(timeout=6)[0]
+            except subprocess.TimeoutExpired:
+                observer.kill()
+                observer.communicate()
+                adb("shell", "am", "force-stop", "dev.mediamanager.tv.fixtures")
+                raise
+        assert observer.returncode == 0 and b"INSTRUMENTATION_CODE: -1" in result, result
+    finally:
+        adb("forward", "--remove", f"tcp:{port}")
+
+
 def hierarchy(settled_gallery=False):
-    flags = ["-e", "gallery", "true"] if settled_gallery else []
-    result = adb("shell", "am", "instrument", "-w", "-r", *flags, "dev.mediamanager.tv.fixtures/.ReadWindow")
-    match = re.search(rb"^INSTRUMENTATION_RESULT: window=(<hierarchy\b.*?>)\s*^INSTRUMENTATION_CODE:", result, re.M | re.S)
-    assert match and b"INSTRUMENTATION_CODE: -1" in result, result
-    xml = match[1].strip()
+    if reader is not None:
+        reader.sendall(bytes([int(settled_gallery)]))
+        size = int.from_bytes(read_exact(reader, 4), "big")
+        assert 0 < size <= 4 * 1024 * 1024, size
+        xml = read_exact(reader, size)
+    else:
+        flags = ["-e", "gallery", "true"] if settled_gallery else []
+        result = adb("shell", "am", "instrument", "-w", "-r", *flags, "dev.mediamanager.tv.fixtures/.ReadWindow")
+        match = re.search(rb"^INSTRUMENTATION_RESULT: window=(<hierarchy\b.*?>)\s*^INSTRUMENTATION_CODE:", result, re.M | re.S)
+        assert match and b"INSTRUMENTATION_CODE: -1" in result, result
+        xml = match[1].strip()
     (out / "window.xml").write_bytes(xml)
     return ET.fromstring(xml)
 
@@ -149,7 +214,12 @@ def select_button(pattern, activate=True, scroll=False):
         if x1 + x2 != left + right:
             directions.append("RIGHT" if x1 + x2 > left + right else "LEFT")
         for direction in directions:
-            step = (control_label(current), current.get("bounds"), direction)
+            # A focused review scrolls its cards before focus can leave it.
+            # The viewport and label stay fixed. Only retry a direction when
+            # the visible contents actually moved within that viewport.
+            positions = tuple(node.get("bounds") for node in current.iter("node")) \
+                if current.get("class") == "android.widget.ScrollView" else ()
+            step = (control_label(current), current.get("bounds"), positions, direction)
             if step not in attempted:
                 attempted.add(step)
                 remote("DPAD_" + direction)
@@ -1500,6 +1570,12 @@ def test_backup_review():
 
 
 def test_scheduled_task():
+    log = out / "network" / "requests.jsonl"
+
+    def task_reads():
+        return sum(request["method"] == "GET" and request["path"] == "ScheduledTasks/" + "7" * 32
+                   for request in map(json.loads, log.read_text().splitlines()))
+
     open_saved_library()
     select_button("Sources")
     select_button("Manage server", scroll=True)
@@ -1512,7 +1588,14 @@ def test_scheduled_task():
         select_button(action, scroll=True)
         wait_focus("Cancel")
         wait_text(prompt)
+        reads = task_reads()
         remote("DPAD_CENTER")
+        # A cancelled confirmation resumes live updates. Reopen using the
+        # original focus only after the selected execution was read again.
+        deadline = time.monotonic() + 10
+        while task_reads() == reads:
+            assert time.monotonic() < deadline, "Missing task refresh after Cancel"
+            time.sleep(0.1)
         wait_focus(action)
         remote("DPAD_CENTER")
         wait_focus("Cancel")
@@ -1982,6 +2065,23 @@ def test_home_sections():
     wait_focus("Playlist · Weekend", keyboard_closed=True)
 
 
+def run_scenario(check):
+    @wraps(check)
+    def run():
+        try:
+            # Storage and gallery checks need their own instrumentation.
+            if check in (test_network_library, test_cached_media):
+                check()
+            else:
+                with observe_windows():
+                    check()
+        except Exception:
+            # Keep the first failure visible even if a later case times out.
+            traceback.print_exc()
+            raise
+    return run
+
+
 def save_window(case):
     (out / f"{case}-screen.png").write_bytes(adb("exec-out", "screencap", "-p"))
     snapshot = out / "window.xml"
@@ -1995,7 +2095,7 @@ try:
     for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver,
                   test_playback_plugin_preferences, test_server_files, test_backup_review, test_scheduled_task,
                   test_directory_source, test_home_sections):
-        suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
+        suite.addTest(unittest.FunctionTestCase(run_scenario(check), tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
         sys.exit(1)
 finally:

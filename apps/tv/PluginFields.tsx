@@ -131,12 +131,15 @@ const controls = {
       <Text accessibilityRole={error ? 'alert' : undefined} accessibilityLiveRegion="polite" selectable
         className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>{text}</Text></View>;
   },
-  Button: function Button({ press, ...props }) {
+  Button: function Button({ press, refreshing, disabled, ...props }) {
     const { light, lastButton } = useContext(FormContext);
     const ref = useRef<PressableInstance>(null);
     const focus = useDialogFocus(props.preferred);
     // Replace the previously focused Cancel view when a listing becomes available.
-    return <Action key={appleTV && props.preferred ? 'preferred' : 'regular'} ref={ref} light={light} {...props} {...focus} press={() => {
+    // Cancelling a confirmation reconciles live state. Disabling the native
+    // button during that read would move Android focus back to the header.
+    return <Action key={appleTV && props.preferred ? 'preferred' : 'regular'} ref={ref} light={light}
+      disabled={disabled && !refreshing} pending={refreshing} {...props} {...focus} press={() => {
       if (lastButton) lastButton.current = ref;
       press();
     }} />;
