@@ -639,6 +639,7 @@ def test_network_library():
     def request_code(username):
         select_button("Set up or recover access", scroll=True)
         wait_text("Account recovery")
+        wait_text(re.escape("Television · " + address))
         select_button("Username", activate=False, scroll=True)
         adb("shell", "input", "text", username)
         wait_input("Username", username)

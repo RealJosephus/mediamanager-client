@@ -100,8 +100,11 @@ export function useConnectionForm() {
   const inputs = action && schema ? { ...schema, sections: schema.sections.map(section => ({
     ...section, fields: section.fields.slice(1).map(field => ({ ...field, visibleWhen: undefined })),
   })) } : schema;
+  const first = form?.page?.blocks?.[0];
+  const identity = first?.kind === 'identity' ? first : undefined;
+  const blocks = identity ? form?.page?.blocks?.slice(1) : form?.page?.blocks;
   return {
-    choices, inputs, back, active: !!form, form, cancel, clearSecrets,
+    choices, inputs, back, identity, blocks, active: !!form, form, cancel, clearSecrets,
     begin(host: ConnectionFlowHost, input: ConnectionFlowRequest) {
       if (operation.current) return;
       const owner = operation.current = { host, id: input.id, busy: true };

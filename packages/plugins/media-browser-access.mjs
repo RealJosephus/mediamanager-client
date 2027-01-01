@@ -3,7 +3,7 @@ import { localize, localTimestamp } from './localize.mjs';
 import labels from './media-browser-labels.mjs';
 import accessLabels from './access-labels.mjs';
 import { setupServer } from './media-browser-setup.mjs';
-import { connectionCopy, connectionIdentity } from './connection-copy.mjs';
+import { serverPage } from './connection-copy.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceConnectionPage} Page */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceConnectionFlow} Flow */
@@ -72,10 +72,12 @@ export async function connectionFlow(send, context, family, imports) {
   }
   /** @type {Flow['submit']} */
   let action = async () => { throw Error('configuration-changed'); };
-  /** @param {Page} page @param {Flow['submit']} submit */
-  function step(page, submit) { action = submit; return page; }
+  /** @param {Page} page @param {string} [name] */
+  const describe = (page, name) => serverPage(page, context.address, name || info.ServerName);
+  /** @param {Page} page @param {Flow['submit']} submit @param {string} [name] */
+  function step(page, submit, name) { action = submit; return describe(page, name); }
   /** @param {string} message */
-  function notice(message) { return { title: tr('Account recovery'), description: message }; }
+  function notice(message) { return describe({ title: tr('Account recovery'), description: message }); }
   /** @param {string} [file] @param {string} [expiration] @param {boolean} [retry] @returns {Page} */
   function enterPin(file, expiration, retry) {
     const expires = expiration && Number.isFinite(Date.parse(expiration)) ? localTimestamp(expiration, context) : undefined;
@@ -96,13 +98,13 @@ export async function connectionFlow(send, context, family, imports) {
       if (result?.Success === false) return enterPin(file, expiration, true);
       if (result?.Success !== true || !Array.isArray(result.UsersReset) || !result.UsersReset.length
         || result.UsersReset.some((/** @type {unknown} */ name) => typeof name !== 'string' || !name.trim())) throw Error('response');
-      return { title: tr('Password reset'), description: result.UsersReset.join('\n') + '\n' + (family === 'emby'
+      return describe({ title: tr('Password reset'), description: result.UsersReset.join('\n') + '\n' + (family === 'emby'
         ? tr('Sign in with a blank password and set a new password immediately.')
-        : tr('Sign in with the code you entered and change your password.')) };
+        : tr('Sign in with the code you entered and change your password.')) });
     });
   }
   function recover() {
-    return step(form(tr('Account recovery'), target, tr('Continue'), [
+    return step(form(tr('Account recovery'), '', tr('Continue'), [
       choice(tr('Recovery method'), 'request', [
         { value: 'request', label: tr('Request a recovery code') }, { value: 'enter', label: tr('I have a recovery code') },
       ]),
@@ -126,14 +128,14 @@ export async function connectionFlow(send, context, family, imports) {
   const canChooseSetup = !!imports && info.StartupWizardCompleted === false && !info.SetupProgress?.HasAccount;
   /** @param {AbortSignal | undefined} signal @returns {Promise<Page>} */
   function setup(signal) {
-    return setupServer({ request, info, family, tr, target, step, choice, form, verify, identify, storage: imports?.storage,
+    return setupServer({ request, info, family, tr, target, describe, step, choice, form, verify, identify, storage: imports?.storage,
       chooseSetup: canChooseSetup ? firstRun : undefined }, signal);
   }
   /** @param {() => Page} [resume] @returns {Page} */
   function firstRun(resume) {
     if (!imports) throw Error('configuration-changed');
-    return step({ ...form(tr('Set up server'), target, tr('Continue'), [imports.field]),
-      ...connectionCopy(connectionIdentity(target)), choiceButtons: true, choiceHints: imports.choiceHints }, async (values, signal) => {
+    return step({ ...form(tr('Set up server'), '', tr('Continue'), [imports.field]),
+      choiceButtons: true, choiceHints: imports.choiceHints }, async (values, signal) => {
       const direction = values[imports.field.id];
       await verify(signal);
       if (direction === 'empty') return resume ? resume() : setup(signal);
@@ -145,7 +147,7 @@ export async function connectionFlow(send, context, family, imports) {
   const page = info.StartupWizardCompleted === true ? recover()
     : canChooseSetup ? firstRun()
     : info.StartupWizardCompleted === false ? await setup(context.signal)
-    : step(form(tr('Server access'), target, tr('Continue'), [
+    : step(form(tr('Server access'), '', tr('Continue'), [
       choice(tr('Action'), 'recover', [
         { value: 'recover', label: tr('Account recovery') }, { value: 'setup', label: tr('Set up server') },
       ]),

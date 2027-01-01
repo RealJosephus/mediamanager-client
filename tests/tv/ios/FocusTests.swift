@@ -461,6 +461,8 @@ final class FocusTests: XCTestCase {
         enter("Server URL", "http://127.0.0.1:\(port)/library")
         selectButton("Set up or recover access")
         XCTAssertTrue(app.staticTexts["Account recovery"].waitForExistence(timeout: 15), app.debugDescription)
+        let target = app.staticTexts["Television · http://127.0.0.1:\(port)/library"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5), app.debugDescription)
         enter("Username", "viewer")
         selectButton("Continue")
         XCTAssertTrue(app.secureTextFields["Recovery code"].waitForExistence(timeout: 15), app.debugDescription)
@@ -476,6 +478,7 @@ final class FocusTests: XCTestCase {
         selectButton("Reset password")
         let rejected = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'rejected or expired'")).firstMatch
         XCTAssertTrue(rejected.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(target.exists, app.debugDescription)
         let password = "69380527"
         enter("Recovery code", password, secure: true)
         selectButton("Reset password")

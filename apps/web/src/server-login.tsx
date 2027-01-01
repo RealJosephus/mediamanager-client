@@ -327,9 +327,13 @@ function ConnectionSummary({ blocks }: { blocks: readonly ConnectionBlock[] }) {
   })}</div>;
 }
 
-function connectionSubtitle(flow: ConnectionForm) {
-  const first = flow.form?.page?.blocks?.[0];
-  if (first?.kind === 'identity') return first.label ? first.label + ' · ' + first.text : first.text;
+function connectionSubtitle(identity: ConnectionForm['identity']) {
+  if (!identity) return;
+  const { label, text } = identity;
+  return <div className="connection-target" title={label ? label + ' · ' + text : text}>
+    {label && <><bdi>{label}</bdi><span> · </span></>}
+    <bdi>{text}</bdi>
+  </div>;
 }
 
 export function leaveConnectionStep(flow: ConnectionForm) {
@@ -357,7 +361,7 @@ export function ConnectionModal({ flow, title, navigation, onCancel, children }:
   }, [page]);
   return <Modal title={page?.title ?? title} className={'mm-connect-wizard' + (flow.active ? ' connection-steps' : '')}
     dismissOnBackdrop={!flow.active} onCancel={flow.active ? () => leaveConnectionStep(flow) : onCancel}
-    navigation={flow.active ? { icon: 'back', heading, subtitle: connectionSubtitle(flow), buttonRef: navigation.buttonRef,
+    navigation={flow.active ? { icon: 'back', heading, subtitle: connectionSubtitle(flow.identity), buttonRef: navigation.buttonRef,
       actions: flow.form?.busy && page && <span role="status" aria-label={t('library:loading')} className="mm-spinner" />,
       label: flow.form?.busy ? t('common:cancel') : flow.back?.label ??
         (page?.submitLabel ? t(page.pollIntervalMs ? 'common:close' : 'common:cancel') : undefined) } : navigation}>
@@ -369,7 +373,7 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
   const t = useMessages(), form = useRef<HTMLFormElement>(null), id = useId();
   const { page, busy, error, values, issue, externalImage } = flow.form!;
   const primary = flow.choices?.find(choice => choice.hint?.primary);
-  const blocks = connectionSubtitle(flow) ? page?.blocks?.slice(1) : page?.blocks;
+  const { blocks } = flow;
   useConnectionFeedback(form, busy, issue, error && t(error));
   useLayoutEffect(() => {
     const hide = () => { if (document.hidden) flow.clearSecrets(); };

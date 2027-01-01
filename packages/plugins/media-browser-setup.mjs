@@ -2,7 +2,7 @@
 import { localeChoices } from './media-browser-locales.mjs';
 import { atLeast } from './presentation.mjs';
 import { libraryDraft, libraryTypes, newLibrary } from './media-browser-libraries.mjs';
-import { connectionCopy, connectionIdentity } from './connection-copy.mjs';
+import { connectionCopy } from './connection-copy.mjs';
 
 /** @typedef {import('./media-browser-access.mjs').Page} Page */
 /** @typedef {import('./media-browser-access.mjs').Field} Field */
@@ -15,14 +15,15 @@ import { connectionCopy, connectionIdentity } from './connection-copy.mjs';
 /** @typedef {{ request: import('./media-browser-admin.mjs').AdminRequest, info: Info,
  *   family: import('./media-browser-access.mjs').Family, tr: ReturnType<typeof import('./localize.mjs').localize>, target: string,
  *   storage?:StorageSetup, chooseSetup?: (resume: () => Page) => Page, identify(signal: AbortSignal, progress?: boolean): Promise<Info>,
- *   step(page: Page, submit: Submit): Page, choice: typeof import('./media-browser-access.mjs').choice,
+ *   describe(page: Page, name?: string): Page, step(page: Page, submit: Submit, name?: string): Page,
+ *   choice: typeof import('./media-browser-access.mjs').choice,
  *   form: typeof import('./media-browser-access.mjs').form, verify(signal: AbortSignal): Promise<void> }} Setup */
 
 /** @param {unknown} error */
 function status(error) { return /** @type {{status?: number}} */ (error)?.status; }
 
 /** @param {Setup} setup @param {AbortSignal | undefined} signal @returns {Promise<Page>} */
-export async function setupServer({ request, info, family, tr, target, step, choice, form, verify, identify, storage, chooseSetup }, signal) {
+export async function setupServer({ request, info, family, tr, target, describe, step, choice, form, verify, identify, storage, chooseSetup }, signal) {
   const emby = family === 'emby', own = family === 'mediamanager';
   const upnp = emby || (family === 'jellyfin' && !atLeast(info.Version, '10.11'));
   const preview = own ? 'Startup/User?preview=true' : 'Startup/User';
@@ -32,10 +33,14 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   let connect = false, authenticated = false;
   let resuming = info.SetupProgress?.HasAccount === true, keepAdministrator = info.SetupProgress?.HasPassword === true;
   let savedSettings = '', savedNetwork = '';
+  /** @type {Values} */
+  let settings = {};
   const labels = [tr('Server settings'), tr('Media libraries'), tr('Set up administrator')];
+  const displayName = () => typeof settings.ServerName === 'string' ? settings.ServerName.trim() : undefined;
   /** @param {number} current @returns {Setup['step']} */
   function stage(current) {
-    return (page, submit) => step({ ...page, progress: { labels: [...labels], current } }, submit);
+    return (page, submit) => step({ ...page, progress: { labels: [...labels], current } }, submit,
+      current === 0 ? undefined : displayName());
   }
   /** @param {string} path @param {AbortSignal | undefined} signal */
   const read = async (path, signal) => (await request(path, { signal })).json();
@@ -85,8 +90,6 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @type {string[]} */
   let existing = [];
   /** @type {Values} */
-  let settings = {};
-  /** @type {Values} */
   let draft = {};
   /** @type {string | undefined} */
   let draftName;
@@ -110,7 +113,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   const list = async signal => (await folders(signal)).map(row => row.Name);
   /** @param {string} [problem] @returns {Page} */
   function preferences(problem) {
-    const copy = connectionCopy(connectionIdentity(target), problem && { kind: 'warning', text: problem },
+    const copy = connectionCopy(problem && { kind: 'warning', text: problem },
       keepAdministrator && { kind: 'note', text: tr('This administrator already has a password. It will not be changed.') });
     const parent = !resuming && chooseSetup;
     const inputs = fields.map(field => ({ ...field, defaultValue: draft[field.id] ?? field.defaultValue,
@@ -182,13 +185,12 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @returns {Page} */
   function manage() {
     const buttons = additions.length < 6 && additions.every(item => item.name.length <= 128);
-    const copy = connectionCopy(connectionIdentity(String(settings.ServerName || target)));
-    return stage(authenticated ? 2 : 1)({ choiceButtons: buttons, blocks: copy.blocks, ...folderDetails(),
+    return stage(authenticated ? 2 : 1)({ choiceButtons: buttons, ...folderDetails(),
       ...buttons && { backChoice: 'cancel', choiceHints: [
         ...additions.map(entry => ({ icon: /** @type {const} */ ('library'), description: contentType(entry) })),
         { icon: 'library' },
       ] },
-      ...form(tr('Edit or remove a library'), copy.description, tr('Continue'), [
+      ...form(tr('Edit or remove a library'), '', tr('Continue'), [
       choice(tr('Library name'), '0', [...additions.map(({ name }, i) => ({ value: String(i), label: name })),
         { value: 'cancel', label: tr('Back to libraries') }]),
     ]) }, async ({ action }) => {
@@ -210,11 +212,11 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     if (!Array.isArray(rows)) throw Error('response');
     const folders = rows.filter(row => ['Directory', 'NetworkShare'].includes(row?.Type)
       && typeof row.Path === 'string' && row.Path && row.Path.length <= 4096 && !stack.includes(row.Path));
-    const description = path && own && !rows.length ? path + '\n' + tr('The folder is empty.') : path || target;
+    const copy = connectionCopy(path && { kind: 'path', text: path }, path && own && !rows.length && tr('The folder is empty.'));
     const buttons = (path || folders.length) && folders.length <= (path ? 3 : 5)
       && folders.every(row => String(row.Name || row.Path).length <= 128);
     return stage(authenticated ? 2 : 1)({ choiceButtons: !!buttons, ...buttons && { backChoice: path ? 'parent' : 'cancel' },
-      ...form(tr('Browse server folders'), description, tr('Continue'), [
+      blocks: copy.blocks, ...form(tr('Browse server folders'), copy.description, tr('Continue'), [
       choice(tr('Media folder'), path ? 'use' : folders.length ? '0' : 'cancel', [
         ...path ? [{ value: 'use', label: tr('Use this folder') }, { value: 'parent', label: tr('Parent folder') }] : [],
         ...folders.map((row, i) => ({ value: String(i), label: String(row.Name || row.Path) })),
@@ -253,7 +255,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       { id: 'scanAfterCreate', kind: 'switch', label: tr('Scan after adding'), defaultValue: true, visibleWhen: when },
     ];
     return stage(authenticated ? 2 : 1)({ formButtons: !item, ...form(tr(item ? 'Edit or remove a library' : 'Add a library'),
-      problem || item?.name || info.ServerName || target, tr(item ? 'Continue' : 'Add library'),
+      problem || item?.name || '', tr(item ? 'Continue' : 'Add library'),
       fields.map(field => ({ ...field, defaultValue: field.id === 'action' ? 'add' : values[field.id] ?? field.defaultValue }))),
       ...problem && connectionCopy({ kind: 'warning', text: problem }) },
     async (input, signal) => {
@@ -304,8 +306,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     });
     const when = { fieldId: 'action', equals: 'finish' };
     const libraryNames = [...existing, ...additions.map(entry => entry.name)];
-    const copy = connectionCopy(connectionIdentity(String(settings.ServerName || target)),
-      message && { kind: configured ? 'note' : 'warning', text: message },
+    const copy = connectionCopy(message && { kind: configured ? 'note' : 'warning', text: message },
       libraryNames.length > 0 && { kind: 'fact', label: tr('Media libraries'), text: libraryNames.join(' · ') }, configured && originalName,
       !!settings.network && tr('Change network settings'), !!settings.remote && tr('Allow remote access'),
       !!settings.mapping && tr('Enable automatic port mapping'));
@@ -396,7 +397,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** A failed read after a write must not leave the original submit handler or password form active.
    * @param {(signal:AbortSignal) => Promise<Page>} retry @param {boolean} [changed] @returns {Page} */
   function checkSaved(retry, changed = false) {
-    const copy = connectionCopy(connectionIdentity(target), { kind: 'warning',
+    const copy = connectionCopy({ kind: 'warning',
       text: tr(changed ? 'This connection has changed. Check the saved folders before continuing.'
         : 'The connection was interrupted. Check what was saved before you continue.') });
     return stage(2)({ ...form(tr('Continue server setup'), copy.description, tr('Check saved changes')), ...copy },
@@ -444,8 +445,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @param {string} [message] @returns {Page} */
   function complete(message) {
     const later = storage && !additions.length && !existing.length;
-    return { title: tr('Server setup complete'), description: [message, tr('Sign in with the administrator account.'),
-      later && tr('To add a library later, open Settings → Manage server → Media libraries. Choose Connect a folder for a local disk or Storage connections for a network service.')].filter(Boolean).join('\n') };
+    return describe({ title: tr('Server setup complete'), description: [message, tr('Sign in with the administrator account.'),
+      later && tr('To add a library later, open Settings → Manage server → Media libraries. Choose Connect a folder for a local disk or Storage connections for a network service.')].filter(Boolean).join('\n') }, displayName());
   }
   /** @param {string} name @returns {Page} */
   function signIn(name) {
@@ -624,7 +625,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       if (action === 'refresh') return scanStatus(next);
       if (action !== 'signin') throw Error('invalid-setting');
       return { title: tr('Server setup complete'), returnToSignIn: true };
-    });
+    }, displayName());
   }
   return preferences();
 }

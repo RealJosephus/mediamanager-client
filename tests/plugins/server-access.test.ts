@@ -115,6 +115,13 @@ for (const [family, begin, version, minimal] of [
   });
   const setup = await begin(ctx);
   const session = driver(setup);
+  const checkTarget = (name = older || foreign ? 'Private server' : 'Initial') => {
+    const { blocks, description } = session.page;
+    assert.deepEqual(blocks?.[0], { kind: 'identity', label: name, text: ctx.address });
+    assert.equal(blocks?.filter(block => block.kind === 'identity').length, 1);
+    assert.equal(description, blocks?.map(block => [block.label, block.text].filter(Boolean).join('\n')).join('\n\n'));
+  };
+  checkTarget('Private server');
   if (begin === manager) {
     assert.equal(session.page.choiceButtons, true);
     await session.submit({ initialLibrary: 'empty' });
@@ -132,16 +139,24 @@ for (const [family, begin, version, minimal] of [
   assert.equal(Object.hasOwn(initial, 'mapping'), older || foreign);
   if (foreign) assert.match((await session.submit()).description!, /accept the terms/);
   await session.submit({ network: true, remote: true, terms: true, PreferredMetadataLanguage: 'fr', MetadataCountryCode: 'CA' });
+  checkTarget();
   await session.submit({ action: 'browse' });
+  checkTarget();
   await session.submit({ action: '0' });
+  checkTarget();
+  assert.deepEqual(session.page.blocks?.[1], { kind: 'path', text: '/films' });
   assert.doesNotMatch(JSON.stringify(session.page), /private/);
   await session.submit({ action: 'use' });
+  checkTarget();
   await session.submit({ libraryName: 'Movies', scanAfterCreate: false });
   await session.submit({ action: 'manual' });
   const duplicate = await session.submit({ libraryName: 'movies', libraryPath: '/series', collection: 'tvshows', scanAfterCreate: false });
   assert.match(duplicate.description!, /already exists/);
+  checkTarget();
+  assert.equal(duplicate.blocks?.[1]?.kind, 'warning');
   assert.equal(session.inputs().libraryPath, '/series');
   const drafts = await session.submit({ libraryName: 'Shows' });
+  checkTarget();
   assert.deepEqual(drafts.blocks?.filter(block => block.kind === 'fact'), [
     { kind: 'fact', label: '+ Movies', text: 'Movies' }, { kind: 'fact', label: '+ Shows', text: 'Shows' },
   ]);
@@ -149,6 +164,7 @@ for (const [family, begin, version, minimal] of [
   assert.match(drafts.details!.text, /Movies.*\/films/);
   assert.match(drafts.details!.text, /Shows.*\/series/);
   const edit = await session.submit({ action: 'edit' });
+  checkTarget();
   assert.equal(edit.backChoice, 'cancel');
   assert.deepEqual(edit.choiceHints?.slice(0, 2).map(hint => hint.description), ['Movies', 'Shows']);
   assert.equal(edit.details?.text, drafts.details?.text);
@@ -157,6 +173,7 @@ for (const [family, begin, version, minimal] of [
   assert.match((await session.submit({ extra: '/films' })).description!, /already in this library/);
   await session.submit({ extra: '/recent' });
   const review = await session.submit();
+  checkTarget();
   assert.equal(review.title, 'Set up administrator');
   assert.match(review.description!, /Movies · Shows/);
   assert.doesNotMatch(review.description!, /\/films|\/series/);
@@ -169,6 +186,7 @@ for (const [family, begin, version, minimal] of [
   assert.doesNotMatch(JSON.stringify(mismatch), /a \+ b/);
   assert.deepEqual(writes, []);
   const done = await session.submit({ username: 'Owner', password: 'a + b', confirm: 'a + b' });
+  checkTarget();
   assert.equal(done.title, 'Server setup complete');
   assert.deepEqual(paths, ['/films', '/recent', '/series']);
   assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Library/VirtualFolders', 'Library/VirtualFolders',
@@ -530,9 +548,11 @@ test('recovery posts secrets only in the selected server body and discards rejec
     const flow = driver(await begin(ctx));
     assert.match((await flow.submit({ username: 'Test + owner' })).description!, /private\/pin/);
     const retry = await flow.submit({ pin: 'expired-value' });
+    assert.deepEqual(retry.blocks?.[0], { kind: 'identity', text: ctx.address });
     assert.equal(flow.inputs().pin, '');
     assert.doesNotMatch(JSON.stringify(retry), /expired-value/);
     const done = await flow.submit({ pin: 'AC-81-00-2B' });
+    assert.deepEqual(done.blocks?.[0], { kind: 'identity', text: ctx.address });
     assert.match(done.description!, foreign ? /blank password/ : /code you entered/);
     assert.doesNotMatch(JSON.stringify(done), /AC-81-00-2B/);
     assert.deepEqual(await ctx.storage.listKeys(), []);

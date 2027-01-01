@@ -415,6 +415,16 @@ dialog.modal.mm-connect-wizard > .library-page-head {
   flex: none; margin: 0; padding: 12px var(--connect-padding) 8px; background: inherit;
 }
 .mm-connect-wizard .library-page-head .navigate { margin-inline-start: -10px; }
+.mm-connect-wizard .library-page-title > .connection-target {
+  display: flex; align-items: baseline; gap: 5px; font-size: 13px; color: var(--mm-ink-secondary);
+}
+.connection-target bdi:first-child:not(:only-child) {
+  min-width: 3ch; overflow: hidden; text-overflow: ellipsis;
+}
+.connection-target bdi:last-child {
+  flex: none; max-width: 100%; overflow-x: auto; scrollbar-width: none; user-select: text; -webkit-user-select: text;
+}
+.connection-target bdi:not(:only-child):last-child { max-width: calc(100% - 6ch); }
 .mm-connect-wizard .library-page-head .secondary { min-height: var(--tap-target); padding-inline: 12px; }
 .mm-connect-wizard .connection-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 12px;

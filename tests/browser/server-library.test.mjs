@@ -601,6 +601,7 @@ for (const engine of [chromium, webkit, firefox]) {
     const button = name => page.getByRole('button', { name, exact: true });
     const steps = page.locator('.connection-steps');
     const heading = steps.locator(':scope > .library-page-head h2');
+    const target = steps.locator(':scope > .library-page-head .connection-target bdi');
     const address = page.getByLabel('Server URL');
     const password = page.getByLabel('Password', { exact: true });
     await page.goto(player);
@@ -629,14 +630,17 @@ for (const engine of [chromium, webkit, firefox]) {
     await choices.first().focus();
     await page.keyboard.press('Enter');
     await steps.getByRole('heading', { name: 'Server settings' }).waitFor();
+    assert.deepEqual(await target.allTextContents(), ['Cinema', api]);
     assert.ok(await heading.evaluate(title => document.activeElement === title));
     await steps.getByLabel('Server name', { exact: true }).fill('Family');
     await button('Continue').click();
     await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
     assert.equal(await heading.innerText(), 'Media libraries');
+    assert.deepEqual(await target.allTextContents(), ['Family', api]);
     assert.equal(await steps.locator('.connection-choices').getByRole('button', { name: 'Server settings' }).count(), 0);
     await page.keyboard.press('Escape');
     await steps.getByRole('heading', { name: 'Server settings' }).waitFor();
+    assert.deepEqual(await target.allTextContents(), ['Cinema', api]);
     assert.equal(await steps.getByLabel('Server name', { exact: true }).inputValue(), 'Family');
     await steps.locator('.library-page-head .navigate').click();
     await button('Set up a new server').click();
@@ -647,6 +651,7 @@ for (const engine of [chromium, webkit, firefox]) {
     assert.equal(await button('Enter a folder path').count(), 0);
     await button('Set up libraries later').click();
     await steps.getByRole('heading', { name: 'Set up administrator' }).waitFor();
+    assert.deepEqual(await target.allTextContents(), ['Family', api]);
     assert.equal(await steps.locator('[aria-current=step], .connection-progress').count(), 0);
     assert.equal(await steps.getByRole('heading').count(), 1);
     await button('Back to libraries').click();
@@ -689,6 +694,7 @@ for (const engine of [chromium, webkit, firefox]) {
     assert.equal(await steps.locator('[aria-invalid=true]').count(), 0);
     await button('Create administrator and finish').click();
     await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+    assert.deepEqual(await target.allTextContents(), ['Family', api]);
     assert.match(await steps.innerText(), /Manage server → Media libraries/);
     assert.deepEqual(posts.map(row => row[0]), ['/Startup/User', '/Startup/Configuration', '/Startup/Complete']);
     assert.deepEqual(posts[0][1], { Name: 'Owner', Password: 'first-secret' });
@@ -708,6 +714,7 @@ for (const engine of [chromium, webkit, firefox]) {
     const player = await listen(t, await createPlayerServer());
     const posts = [];
     const file = '/var/lib/server/data/passwordreset-' + 'e'.repeat(32) + '.json';
+    const serverName = 'Kitchen ' + '北侧放映室'.repeat(12);
     const portal = 'https://directory.example.test/recovery/' + 'a'.repeat(140);
     const api = await listen(t, createServer(async (req, res) => {
       res.setHeader('Access-Control-Allow-Origin', player);
@@ -716,7 +723,7 @@ for (const engine of [chromium, webkit, firefox]) {
       if (req.method === 'OPTIONS') return res.writeHead(204).end();
       const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
       if (req.url === '/base/System/Info/Public') return json(200, {
-        ProductName: 'MediaManager', Version: '13.0.0', ServerName: 'Kitchen', Id: 'e'.repeat(32), StartupWizardCompleted: true,
+        ProductName: 'MediaManager', Version: '13.0.0', ServerName: serverName, Id: 'e'.repeat(32), StartupWizardCompleted: true,
       });
       if (req.method !== 'POST' || req.url.endsWith('/System/Ping')) return json(404, {});
       const chunks = [];
@@ -756,12 +763,21 @@ for (const engine of [chromium, webkit, firefox]) {
     await username.fill('Viewer');
     await button('Continue').click();
     await steps.getByText(file, { exact: false }).waitFor();
+    const target = steps.locator('.library-page-head .connection-target bdi');
+    assert.deepEqual(await target.allTextContents(), [serverName, api + '/base']);
+    assert.ok(await target.last().evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      const header = node.closest('header').getBoundingClientRect();
+      return bounds.width > 0 && node.scrollWidth <= node.clientWidth + 1 &&
+        bounds.left >= header.left && bounds.right <= header.right + 1;
+    }), 'The mounted endpoint stays readable beside a long server name');
     const code = steps.getByLabel('Recovery code', { exact: true });
     assert.equal(await code.getAttribute('type'), 'password');
     assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     await code.fill('wrong');
     await button('Reset password').click();
     await steps.getByText(/rejected or expired/).waitFor();
+    assert.deepEqual(await target.allTextContents(), [serverName, api + '/base']);
     assert.equal(await code.inputValue(), '');
     await code.fill('A8BC-3456');
     await button('Reset password').click();

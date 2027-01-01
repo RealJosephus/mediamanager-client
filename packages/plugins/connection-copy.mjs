@@ -16,9 +16,19 @@ export function connectionCopy(...entries) {
   return { description, blocks };
 }
 
-/** @param {string} target @returns {Block} */
-export function connectionIdentity(target) {
-  const [name, address, extra] = target.split('\n');
-  if (!name?.trim() || !address?.trim() || extra !== undefined) return { kind: 'identity', text: target };
-  return { kind: 'identity', label: name, text: address };
+/** Keep the connection endpoint independent of the editable server name.
+ * @param {import('../plugin-sdk/src/index.ts').SourceConnectionPage} page
+ * @param {string} address @param {string} [name]
+ * @returns {import('../plugin-sdk/src/index.ts').SourceConnectionPage} */
+export function serverPage(page, address, name) {
+  const label = typeof name === 'string' ? name.replace(/[\r\n]+/gu, ' ').trim() : '';
+  const { blocks, ...base } = page;
+  const identity = { kind: /** @type {const} */ ('identity'), text: address };
+  const content = blocks ?? [page.description];
+  const copy = connectionCopy({ ...identity, ...label && label.length <= 256 && { label } }, ...content);
+  if (copy.description.length <= 8192) return { ...base, ...copy };
+  // Keep the entire warning or review if a long name would push the page
+  // past the connection contract. The endpoint takes priority over its alias.
+  const compact = connectionCopy(identity, ...content);
+  return compact.description.length <= 8192 ? { ...base, ...compact } : page;
 }
