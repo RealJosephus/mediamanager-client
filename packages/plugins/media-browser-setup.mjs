@@ -111,7 +111,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   function preferences(problem) {
     const copy = connectionCopy(connectionIdentity(target), problem && { kind: 'warning', text: problem },
       keepAdministrator && { kind: 'note', text: tr('This administrator already has a password. It will not be changed.') });
-    return stage(0)({ ...form(tr(resuming ? 'Continue server setup' : 'Set up server'), copy.description, tr('Continue'),
+    return stage(0)({ ...form(tr(resuming ? 'Continue server setup' : 'Server settings'), copy.description, tr('Continue'),
       fields.map(field => ({ ...field, defaultValue: draft[field.id] ?? field.defaultValue }))), ...copy }, async (values, signal) => {
       draft = { ...draft, ...values };
       settings = values;
@@ -284,15 +284,17 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         (typeof value === 'boolean' ? tr(value ? 'Enabled' : 'Disabled') : value));
     });
     const when = { fieldId: 'action', equals: 'finish' };
-    const copy = connectionCopy(message && { kind: configured ? 'note' : 'warning', text: message },
-      connectionIdentity(String(settings.ServerName || target)), { kind: 'path', text: summary() }, configured && originalName,
+    const libraryNames = [...existing, ...additions.map(entry => entry.name)];
+    const copy = connectionCopy(connectionIdentity(String(settings.ServerName || target)),
+      message && { kind: configured ? 'note' : 'warning', text: message },
+      libraryNames.length > 0 && { kind: 'fact', label: tr('Media libraries'), text: libraryNames.join(' · ') }, configured && originalName,
       !!settings.network && tr('Change network settings'), !!settings.remote && tr('Allow remote access'),
       !!settings.mapping && tr('Enable automatic port mapping'));
     const finish = configured ? tr('Keep the existing administrator and finish')
       : tr(connect ? 'Create administrator and connect a folder' : 'Create administrator and finish');
     return stage(2)({ formButtons: true, blocks: copy.blocks, details: { label: tr('Server details'),
-      text: [target, ...details, tr('Some changes may already be saved if setup is interrupted.')].join('\n') },
-      ...form(tr('Review server setup'), copy.description, finish, [
+      text: [target, ...details, summary(), tr('Some changes may already be saved if setup is interrupted.')].filter(Boolean).join('\n') },
+      ...form(tr(configured ? 'Review server setup' : 'Set up administrator'), copy.description, finish, [
       choice(tr('Action'), 'finish', [
         { value: 'finish', label: finish },
         { value: 'back', label: tr('Back to libraries') },

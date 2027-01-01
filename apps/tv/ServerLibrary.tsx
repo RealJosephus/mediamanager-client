@@ -1517,10 +1517,6 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     {reading && guide ? <ConnectionGuide guide={guide} reading={reading} readGuide={readGuide}
       hub={hub} pluginId={login?.id} locale={locales.uiLocale} />
       : assistance.form ? <FormScroll key={assistancePage?.revision ?? 'pending'}>
-      {assistancePage?.progress && <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite"
-        accessibilityValue={{ min: 1, now: assistancePage.progress.current + 1, max: assistancePage.progress.labels.length }}
-        className="text-ink text-xl">{assistancePage.progress.current + 1} / {assistancePage.progress.labels.length}
-        {' · '}{assistancePage.progress.labels[assistancePage.progress.current]}</Text>}
       {assistance.form.busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
       {!!assistancePage?.description && <Text className="text-secondary text-xl">{assistancePage.description}</Text>}
       {assistancePage?.externalUrl && <ConnectionPortal url={assistancePage.externalUrl} image={assistance.form.externalImage} />}

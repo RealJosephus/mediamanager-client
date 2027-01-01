@@ -600,7 +600,7 @@ for (const engine of [chromium, webkit, firefox]) {
     const page = await openTrackedPage(t, browser, { viewport: { width: 320, height: 480 } });
     const button = name => page.getByRole('button', { name, exact: true });
     const steps = page.locator('.connection-steps');
-    const active = steps.locator('[aria-current=step]');
+    const heading = steps.locator(':scope > .library-page-head h2');
     const address = page.getByLabel('Server URL');
     const password = page.getByLabel('Password', { exact: true });
     await page.goto(player);
@@ -612,6 +612,9 @@ for (const engine of [chromium, webkit, firefox]) {
     assert.equal(await password.count(), 0);
     await button('Set up server').click();
     await steps.getByRole('heading', { name: 'Set up server' }).waitFor();
+    assert.equal(await steps.getByRole('heading').count(), 1);
+    assert.equal(await steps.locator('[aria-current=step], .connection-progress').count(), 0);
+    assert.equal(await steps.locator('.guide-row').count(), 4);
     const choices = steps.locator('.connection-choices button');
     assert.deepEqual(await choices.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
       ['Set up a new server', 'Import from Jellyfin', 'Import from Emby', 'Restore from a backup']);
@@ -625,19 +628,22 @@ for (const engine of [chromium, webkit, firefox]) {
     assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     await choices.first().focus();
     await page.keyboard.press('Enter');
-    await steps.getByRole('heading', { name: 'Set up server' }).waitFor();
-    await steps.locator('[aria-current=step]').waitFor();
-    assert.ok(await steps.locator('h3').evaluate(title => document.activeElement === title));
-    assert.match(await active.innerText(), /Server settings/);
+    await steps.getByRole('heading', { name: 'Server settings' }).waitFor();
+    assert.ok(await heading.evaluate(title => document.activeElement === title));
     await steps.getByLabel('Server name', { exact: true }).fill('Family');
     await button('Continue').click();
     await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
-    assert.match(await active.innerText(), /Media libraries/);
+    assert.equal(await heading.innerText(), 'Media libraries');
     assert.match(await steps.innerText(), /No media folders are mounted.*Storage connections/);
     assert.equal(await button('Enter a folder path').count(), 0);
     await button('Set up libraries later').click();
-    await steps.getByRole('heading', { name: 'Review server setup' }).waitFor();
-    assert.match(await active.innerText(), /Set up administrator/);
+    await steps.getByRole('heading', { name: 'Set up administrator' }).waitFor();
+    assert.equal(await steps.locator('[aria-current=step], .connection-progress').count(), 0);
+    assert.equal(await steps.getByRole('heading').count(), 1);
+    await button('Back to libraries').click();
+    await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
+    await button('Set up libraries later').click();
+    await steps.getByRole('heading', { name: 'Set up administrator' }).waitFor();
     assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     assert.deepEqual(posts, []);
     const owner = steps.getByLabel('Username', { exact: true });

@@ -141,8 +141,11 @@ for (const [family, begin, version, minimal] of [
   assert.match((await session.submit({ extra: '/films' })).description!, /already in this library/);
   await session.submit({ extra: '/recent' });
   const review = await session.submit();
-  assert.match(review.description!, /Movies.*\/films/);
-  assert.match(review.description!, /Shows.*\/series/);
+  assert.equal(review.title, 'Set up administrator');
+  assert.match(review.description!, /Movies · Shows/);
+  assert.doesNotMatch(review.description!, /\/films|\/series/);
+  assert.match(review.details!.text, /Movies.*\/films/);
+  assert.match(review.details!.text, /Shows.*\/series/);
   const conflicting = { ...session.inputs(), username: 'Owner', password: 'a + b', confirm: 'other' };
   await assert.rejects(session.submit(conflicting), /Passwords do not match/);
   // Independent hosts may call the plugin directly. It still has to recheck the credentials.

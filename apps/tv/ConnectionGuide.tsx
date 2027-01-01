@@ -43,6 +43,9 @@ export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginI
         icon={choice.hint?.icon} description={choice.hint?.description} primary={choice.hint?.primary}
         disabled={busy} press={() => flow.submit(choice.values)} />) : page && flow.inputs && <PluginFields light={light} scope={'guide-' + page.revision} schema={flow.inputs} locale={locale}
         busy={busy} values={values} change={flow.change} validation={{ issue }} />}
+      {page?.details && <Text selectable className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>
+        {page.details.label + '\n' + page.details.text}
+      </Text>}
       {!!issue && <Text accessibilityLiveRegion="assertive" className={light ? 'text-admin-ink text-lg' : 'text-ink text-lg'}>{issue.message}</Text>}
       {!flow.choices && page?.submitLabel && <Action primary light={light} label={page.submitLabel} disabled={busy} press={() => flow.submit()} />}
       {flow.back ? <Action light={light} label={flow.back.label} disabled={busy} press={() => flow.submit(flow.back?.values)} />

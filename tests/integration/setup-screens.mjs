@@ -16,7 +16,7 @@ const revision = cwd => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encodi
 export async function setupScreen(page, step, adminTitle, surface) {
   const output = process.env.MM_SETUP_SCREENSHOTS;
   if (!output) return;
-  const form = page.locator(surface ?? (adminTitle ? '.admin-panel' : '.connection-steps[aria-busy="false"]'));
+  const form = page.locator(surface ?? (adminTitle ? '.admin-panel' : '.connection-steps:has(form[aria-busy="false"])'));
   await form.waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   assert.equal(await page.locator('input:is([type=password], [autocomplete=new-password], [autocomplete=current-password])')
@@ -35,7 +35,7 @@ export async function setupScreen(page, step, adminTitle, surface) {
     run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
   const screens = previous && Object.entries(identity).every(([key, value]) => previous[key] === value)
     ? previous.screens.filter(row => row.file !== file) : [];
-  screens.push({ file, locale, viewport, title: adminTitle ?? await form.locator('h3').first().innerText() });
+  screens.push({ file, locale, viewport, title: adminTitle ?? await form.locator('.library-page-head h2').innerText() });
   await writeFile(manifest, JSON.stringify({ ...identity, screens }, null, 2) + '\n');
 }
 
@@ -82,17 +82,22 @@ export async function checkEmptySetup(browser, base) {
     await page.goto(base);
     await button('Set up a new server').waitFor();
     for (const product of ['Jellyfin', 'Emby']) await button('Import from ' + product).waitFor();
-    await setupScreen(page, 'first-run');
-    await page.setViewportSize({ width: 360, height: 640 });
-    await setupScreen(page, 'first-run-phone');
-    assert.ok(await form.evaluate(node => {
-      const actions = node.querySelectorAll('.connection-choices button');
-      const footer = node.querySelector('.login-actions').getBoundingClientRect();
-      return actions.length === 4 && footer.bottom <= innerHeight + 1 && Array.from(actions).every(action => {
-        const rect = action.getBoundingClientRect();
-        return rect.left >= 0 && rect.right <= innerWidth && rect.height >= 44 && rect.bottom <= footer.top;
-      });
-    }), 'All four Chinese setup choices fit above the phone footer');
+    for (const [name, width, height] of [['first-run', 1280, 800], ['first-run-phone', 360, 640]]) {
+      await page.setViewportSize({ width, height });
+      await setupScreen(page, name);
+      assert.ok(await form.evaluate(node => {
+        const area = node.querySelector('.connection-body').getBoundingClientRect();
+        const actions = node.querySelectorAll('.connection-choices .guide-row');
+        let last = area.top;
+        return node.querySelectorAll('h2, h3').length === 1 && !node.querySelector('[aria-current=step]') &&
+          actions.length === 4 && Array.from(actions).every(action => {
+            const rect = action.getBoundingClientRect(), start = last;
+            last = rect.bottom;
+            return rect.top >= start - 1 && rect.left >= 0 && rect.right <= innerWidth + 1 &&
+              rect.height >= 44 && rect.bottom <= Math.min(area.bottom, innerHeight) + 1;
+          });
+      }), 'All four actions use the standard single-column guide and fit on the first screen');
+    }
     await page.setViewportSize({ width: 1280, height: 800 });
     await button('Set up a new server').click();
     await form.getByLabel(tr('Server name'), { exact: true }).fill('Studio');
@@ -102,7 +107,7 @@ export async function checkEmptySetup(browser, base) {
     await setupScreen(page, 'no-media-mounts');
     assert.equal(await button('Enter a folder path').count(), 0);
     await button('Set up libraries later').click();
-    await heading('Review server setup');
+    await heading('Set up administrator');
     await form.getByLabel(tr('Username'), { exact: true }).waitFor();
     await setupScreen(page, 'empty-server-review');
     for (const product of ['Jellyfin', 'Emby']) {

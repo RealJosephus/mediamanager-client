@@ -1,5 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useConnectionForm } from '@mediamanager/app-state/connection-form';
+import type { ConnectionForm } from '@mediamanager/app-state/connection-form';
 import { ConnectionSteps } from './server-login';
 import { createDeviceId, type openLibrarySource } from './library-source';
 import { localizeConnectionGuide, type SourceConnectionGuide } from '@mediamanager/plugin-sdk';
@@ -32,7 +32,8 @@ function Example({ text }: { text: string }) {
   </div>;
 }
 
-export function ConnectionGuide({ guide, locale, topicId, select, close, source, pluginId, slot, revision }: {
+export function ConnectionGuide({ guide, locale, topicId, select, close, source, pluginId, slot, revision, flow }: {
+  flow: ConnectionForm;
   slot?: { address?: string; deviceId: string; slotId: string }; revision?: string;
   source?: ReturnType<typeof openLibrarySource>; pluginId: string;
   guide: SourceConnectionGuide; locale: string; topicId?: string; select(id?: string): void; close(): void;
@@ -40,7 +41,6 @@ export function ConnectionGuide({ guide, locale, topicId, select, close, source,
   const t = useMessages();
   const { title, topics } = localizeConnectionGuide(guide, locale);
   const topic = topics.find(row => row.id === topicId);
-  const flow = useConnectionForm();
   const { cancel } = flow;
   useLayoutEffect(() => { cancel(); }, [topicId, cancel]);
   const panel = useRef<HTMLElement>(null);

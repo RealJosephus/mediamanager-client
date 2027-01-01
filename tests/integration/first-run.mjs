@@ -30,8 +30,11 @@ export async function provisionFirstAccount({ begin, kind, address, username, pa
   const flow = await openConnectionForm(begin, address);
   try {
     if (flow.page.title === 'Server access') await flow.submit({ action: 'setup' });
-    assert.equal(flow.page.title, 'Set up server');
-    if (flow.page.choiceButtons) await flow.submit({ initialLibrary: 'empty' });
+    if (flow.page.choiceButtons) {
+      assert.equal(flow.page.title, 'Set up server');
+      await flow.submit({ initialLibrary: 'empty' });
+    }
+    assert.equal(flow.page.title, 'Server settings');
     assert.deepEqual(flow.page.progress, { labels: ['Server settings', 'Media libraries', 'Set up administrator'], current: 0 });
     const initial = flow.inputs();
     if (kind === 'emby') {
@@ -39,7 +42,7 @@ export async function provisionFirstAccount({ begin, kind, address, username, pa
       // any external terms. The fixture owner provisions the disposable account.
       assert.equal(initial.terms, false);
       const review = await flow.submit();
-      assert.equal(review.title, 'Set up server');
+      assert.equal(review.title, 'Server settings');
       assert.match(review.description, /accept the terms/);
       return;
     }
@@ -50,7 +53,7 @@ export async function provisionFirstAccount({ begin, kind, address, username, pa
     assert.equal(libraries.title, 'Media libraries');
     assert.equal(libraries.progress.current, 1);
     const review = await flow.submit();
-    assert.equal(review.title, 'Review server setup');
+    assert.equal(review.title, 'Set up administrator');
     assert.equal(review.progress.current, 2);
     assert.equal(flow.inputs().password, '');
     const completed = await flow.submit({ username, password, confirm: password });

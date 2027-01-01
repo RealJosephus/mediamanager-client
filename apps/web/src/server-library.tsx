@@ -1,5 +1,5 @@
 import { accountChoices, sourceLabels, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
-import { ConnectionSteps, hostedSource, ServerLogin } from './server-login';
+import { ConnectionModal, ConnectionSteps, hostedSource, leaveConnectionStep, ServerLogin } from './server-login';
 import { ConnectionGuide } from './connection-guide';
 import { useConnectionForm } from '@mediamanager/app-state/connection-form';
 import { pluginLabel } from '@mediamanager/i18n';
@@ -1353,7 +1353,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     : connected && startHubOpen ? () => setStartHubOpen(false)
     : connected && (hasPlayableSlot || discovery) && section !== 'home' ? returnHome
     : !connected && pluginsPanelOpen ? () => setPluginsPanelOpen(false) : undefined);
-  useBackAction('confirmation', !foreground ? undefined : guide ? leaveGuide : assistance.active ? assistance.cancel : challenge ? () => deviceSignIn.cancel() : undefined);
+  useBackAction('confirmation', !foreground ? undefined : assistance.active ? () => leaveConnectionStep(assistance)
+    : guide ? leaveGuide : challenge ? () => deviceSignIn.cancel() : undefined);
   const codePanel = challenge && <section className="server-login" aria-label={t('library:deviceSignIn')}>
     <div className="mm-connect-qr-card">
       {deviceSignIn.image && challenge.qrUrl && (
@@ -1723,7 +1724,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     : renewing ? 'home:reconnect' : 'library:addSource');
   function closeConnection() {
     if (guide) { leaveGuide(); return; }
-    if (assistance.active) { assistance.cancel(); return; }
+    if (assistance.active) { leaveConnectionStep(assistance); return; }
     if (challenge) { deviceSignIn.cancel(); return; }
     if (pluginsPanelOpen) { setPluginsPanelOpen(false); return; }
     if (busy) return;
@@ -2060,19 +2061,17 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         onConfigureCatalog={editCatalog}
       />
     )}
-    {!covered && connecting && <Modal title={guidePlugin?.name ?? connectionTitle} className="mm-connect-wizard" dismissOnBackdrop onCancel={closeConnection}
+    {!covered && connecting && <ConnectionModal flow={assistance} title={guidePlugin?.name ?? connectionTitle} onCancel={closeConnection}
       navigation={{ icon: 'back', buttonRef: connectionBack, disabled: busy && !challenge && !pluginsPanelOpen,
         actions: !connection.adding && !guide && !challenge && !assistance.active && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
           onClick={() => setPluginsPanelOpen(true)}>{t('library:managePlugins')}</button> }}>
-      <div className="connection-body">
         {pluginsPanelOpen && pluginTogglePanel}
-        {guide && guidePlugin?.connectionGuide && <ConnectionGuide guide={guidePlugin.connectionGuide} locale={locale}
+        {guide && guidePlugin?.connectionGuide && <ConnectionGuide flow={assistance} guide={guidePlugin.connectionGuide} locale={locale}
           pluginId={guide.id} source={source.current ?? undefined}
           topicId={guide.topic} select={topic => setGuide({ id: guide.id, topic })} close={() => setGuide(undefined)} />}
         <div hidden={pluginsPanelOpen || !!guidePlugin?.connectionGuide}>{connectForm}</div>
         {!enabledPlugins.length && error && <p role="alert">{t(error)}</p>}
-      </div>
-    </Modal>}
+    </ConnectionModal>}
     {!covered && catalogOptions && <CatalogSettings plugin={catalogOptions.plugin} slotId={catalogOptions.slot?.slotId} locale={locale} busy={busy}
       error={error} clearError={() => setError(undefined)}
       close={() => { if (!busy) { setCatalogOptions(undefined); setError(undefined); } }}

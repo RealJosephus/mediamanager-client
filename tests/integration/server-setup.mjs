@@ -1556,9 +1556,28 @@ test('production setup from the client survives a stopped database export and a 
         await button('Set up administrator').waitFor();
         await setupScreen(page, 'library-drafts');
         await button('Set up administrator').click();
-        await steps.getByRole('heading', { name: 'Review server setup' }).waitFor();
-        await setupScreen(page, 'administrator-review');
-        assert.ok((await steps.innerText()).includes(movies));
+        await steps.getByRole('heading', { name: 'Set up administrator' }).waitFor();
+        for (const [name, width, height] of [['administrator-review-desktop', 1280, 800], ['administrator-review', 360, 640]]) {
+          await page.setViewportSize({ width, height });
+          await setupScreen(page, name);
+          assert.ok(await steps.evaluate(node => {
+            const body = node.querySelector('.connection-body').getBoundingClientRect();
+            const controls = node.querySelectorAll('input, .connection-details summary, .login-actions .primary');
+            return !node.querySelector('[aria-current=step]') && node.querySelectorAll('h2, h3').length === 1 &&
+              controls.length === 5 && Array.from(controls).every(control => {
+                const rect = control.getBoundingClientRect();
+                return rect.top >= body.top - 1 && rect.bottom <= Math.min(body.bottom, innerHeight) + 1 &&
+                  rect.left >= body.left - 1 && rect.right <= body.right + 1;
+              });
+          }), 'Account fields, details and finish are visible together at ' + width);
+        }
+        assert.match(await steps.innerText(), /Archive · Television/);
+        assert.ok(!(await steps.innerText()).includes(movies));
+        const details = steps.locator('.connection-details summary');
+        await details.click();
+        const rows = await steps.locator('.connection-details p').innerText();
+        for (const path of [films, extras, movies]) assert.ok(rows.includes(path));
+        await details.click();
         assert.deepEqual(writes.filter(path => path.startsWith('/Startup/') || path.startsWith('/Library/')), []);
         await field('Username').fill(owner);
         await field('New password').fill(password);
