@@ -15,6 +15,7 @@ import { migrationServer, verifyRemoval } from './migration-server.mjs';
 import { metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { watchHandoff } from './handoff-space.mjs';
+import { artworkSamples, assertArtwork } from './artwork.mjs';
 
 const image = 'emby/embyserver:latest';
 function docker(...args) {
@@ -117,12 +118,37 @@ async function movieItem(request, user) {
     await sleep(400);
   }
 }
+async function imagePixels(request, path, width, height) {
+  const response = await request(path + '?format=Png');
+  assert.match(response.headers.get('content-type'), /^image\//iu);
+  const ppm = execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1',
+    '-threads', '1', '-pix_fmt', 'rgb24', '-c:v', 'ppm', '-f', 'image2pipe', 'pipe:1'],
+    { input: Buffer.from(await response.arrayBuffer()) });
+  const header = Buffer.from('P6\n' + width + ' ' + height + '\n255\n');
+  assert.equal(ppm.subarray(0, header.length).toString('ascii'), header.toString('ascii'), path + ' changed dimensions');
+  assert.equal(ppm.length, header.length + width * height * 3);
+  return ppm.subarray(header.length);
+}
 async function posterPixels(request, film) {
-  const response = await request('Items/' + film.Id + '/Images/Primary?format=Png');
-  const pixels = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1', '-pix_fmt', 'rgb24',
-    '-f', 'rawvideo', 'pipe:1'], { input: Buffer.from(await response.arrayBuffer()) });
-  assert.equal(pixels.length, 240 * 360 * 3);
-  return pixels;
+  return imagePixels(request, 'Items/' + film.Id + '/Images/Primary', 240, 360);
+}
+// Check the public index, decoded original and a scaled copy at the same
+// URL before and after the edit. The original Emby API can omit ImageTag.
+async function backdrops(request, film, expected) {
+  const path = 'Items/' + film.Id + '/Images';
+  const entries = (await (await request(path)).json()).filter(row => row.ImageType === 'Backdrop');
+  assert.deepEqual(entries.map(row => row.ImageIndex), expected.map((_, i) => i));
+  const result = [];
+  for (const [i, { color, width, height, pixels }] of expected.entries()) {
+    const url = path + '/Backdrop/' + i;
+    const row = entries[i];
+    if (row.Width || row.Height) assert.deepEqual([row.Width, row.Height], [width, height], url);
+    const actual = await imagePixels(request, url, width, height);
+    if (pixels) assert.ok(actual.equals(pixels), url + ' changed pixels');
+    await assertArtwork(await request(url + '?maxWidth=80&format=Png'), color);
+    result.push({ color, width, height, pixels: actual });
+  }
+  return result;
 }
 function makePoster(reversed = false) {
   return execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=240x360',
@@ -144,8 +170,12 @@ async function seedLibrary(request, user, movies) {
   await request('Library/Refresh', {});
   const item = await movieItem(request, user);
   await request('Items/' + item.Id + '/Images/Primary', makePoster());
+  for (const sample of artworkSamples()) await request('Items/' + item.Id + '/Images/Backdrop', sample);
+  const images = await backdrops(request, item, [
+    { color: 'red', width: 160, height: 96 }, { color: 'blue', width: 192, height: 128 },
+  ]);
   await setEmbyPosition(request, user, item, startingTicks);
-  return { id: item.Id, poster: await posterPixels(request, item) };
+  return { id: item.Id, poster: await posterPixels(request, item), images };
 }
 
 async function roundTrip(t, populated, runtime, separate = false) {
@@ -394,6 +424,7 @@ async function roundTrip(t, populated, runtime, separate = false) {
           assert.deepEqual(definition.instances[0].config, { root: movies, writable: false });
         }
         assert.ok((await posterPixels(request, item)).equals(again ? updatedPoster : sourceMovie.poster), 'The imported poster changed');
+        await backdrops(request, item, again ? [sourceMovie.images[1]] : sourceMovie.images);
         if (again) {
           assert.equal(result.ServerId, managerId);
           assert.equal(item.UserData.IsFavorite, true);
@@ -424,6 +455,11 @@ async function roundTrip(t, populated, runtime, separate = false) {
           assert.ok(replaced.ok, 'Poster update returned ' + replaced.status);
           updatedPoster = await posterPixels(request, item);
           assert.ok(!updatedPoster.equals(sourceMovie.poster));
+          const swap = await fetch(base + '/Items/' + item.Id + '/Images/Backdrop/0/Index?newIndex=1', {
+            method: 'POST', headers: { Authorization: 'MediaBrowser Token="' + result.AccessToken + '"' },
+          });
+          assert.equal(swap.status, 204);
+          await backdrops(request, item, sourceMovie.images.toReversed());
         }
       }
       assert.deepEqual(await sourceHashes(), initial);
@@ -725,6 +761,9 @@ async function roundTrip(t, populated, runtime, separate = false) {
       assert.equal(item.Id, sourceMovie.id);
       assert.equal(item.Path, moviePath);
       assert.ok((await posterPixels(request, item)).equals(updatedPoster), 'The returned poster changed');
+      await backdrops(request, item, sourceMovie.images.toReversed());
+      await request('Items/' + item.Id + '/Images/Backdrop/1/Delete', {});
+      await backdrops(request, item, [sourceMovie.images[1]]);
       assert.equal(item.UserData.IsFavorite, true);
       assert.ok(played > startingTicks && Math.abs(played - item.UserData.PlaybackPositionTicks) < 10_000_000);
       await setEmbyPosition(request, user, item, returningTicks);
@@ -761,6 +800,7 @@ async function roundTrip(t, populated, runtime, separate = false) {
             assert.equal(item.UserData.IsFavorite, true);
             assert.equal(item.UserData.PlaybackPositionTicks, played);
             assert.ok((await posterPixels(request, item)).equals(updatedPoster), 'The updated poster did not survive restart');
+            await backdrops(request, item, [sourceMovie.images[1]]);
           },
         });
       } finally { await browser.close(); }

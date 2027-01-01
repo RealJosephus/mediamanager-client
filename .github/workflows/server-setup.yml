@@ -21,6 +21,7 @@ on:
       - 'tests/integration/first-storage.mjs'
       - 'tests/integration/setup-screens.mjs'
       - 'tests/integration/emby-migration.mjs'
+      - 'tests/integration/artwork.mjs'
       - 'tests/integration/handoff-space.mjs'
       - 'tests/integration/migration-server.mjs'
       - 'tests/integration/ssh-receiver.mjs'
