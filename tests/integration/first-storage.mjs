@@ -39,7 +39,26 @@ export async function verifyFirstStorage({ page, steps, button, field, writes, a
   assert.equal((await read(settings)).revision, original.revision);
   await setupScreen(page, 'container-host-folder-rejected');
   await field('Server folder').fill(movieTarget);
+  // An independent request commits exactly the reviewed mount before the
+  // browser's stale revision arrives. Identical settings cannot undo a 409.
+  await page.route(url => url.pathname === settings, async route => {
+    assert.equal(route.request().method(), 'POST');
+    const saved = await fetch(base + settings, { method: 'POST', headers: {
+      'Content-Type': 'application/json', Authorization: 'MediaBrowser Token="' + administrator.AccessToken + '"',
+    }, body: route.request().postData() });
+    assert.equal(saved.status, 200);
+    await saved.body.cancel();
+    await route.continue();
+  }, { times: 1 });
+  const conflict = page.waitForResponse(response => response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === settings);
   await submit.click();
+  assert.equal((await conflict).status(), 409);
+  await steps.getByText(/This connection has changed/).waitFor();
+  assert.equal(await button('Use this folder').count(), 0);
+  await setupScreen(page, 'container-folder-conflict');
+  await button('Browse server folders').click();
+  await button(movieTarget).click();
   await button('Use this folder').waitFor();
   const mounted = await read(settings);
   assert.notEqual(mounted.revision, original.revision);
@@ -77,14 +96,30 @@ export async function verifyFirstStorage({ page, steps, button, field, writes, a
   await button('Add library').click();
   await button('Save changes').click();
   const complete = steps.getByRole('heading', { name: 'Server setup complete' });
-  const ready = steps.getByText(/Two roots · Scan complete · Media found · 2/);
-  for (let attempt = 0; attempt < 30; attempt++) {
-    await complete.waitFor();
-    if (await ready.count()) break;
+  const ready = steps.getByText(/Two roots · Scan complete · Media found · 2\s*$/);
+  await complete.waitFor();
+  // This is a manual refresh screen. Keep using the remote action during
+  // the former 30 half-second intervals and final 12s locator wait.
+  const deadline = Date.now() + 27000;
+  while (!await ready.isVisible() && Date.now() < deadline) {
     await page.waitForTimeout(500);
-    await button('Check scan status').click();
+    if (await ready.isVisible()) break;
+    const [checked] = await Promise.all([
+      page.waitForResponse(item => new URL(item.url()).pathname === '/ScheduledTasks' && item.request().method() === 'GET'),
+      button('Check scan status').click(),
+    ]);
+    assert.ok(checked.ok(), 'Scan status returned ' + checked.status());
+    await steps.locator('form[aria-busy="false"]').waitFor();
   }
-  await ready.waitFor();
+  if (!await ready.isVisible()) {
+    await setupScreen(page, 'webdav-scan-status');
+    const task = (await read('/ScheduledTasks')).find(row => row.Key === 'RefreshLibrary');
+    const library = (await read('/Library/VirtualFolders')).find(row => row.Name === 'Two roots');
+    const { TotalRecordCount } = await read('/Items?Recursive=true&Filters=IsNotFolder&Limit=1&EnableTotalRecordCount=true' +
+      '&ParentId=' + encodeURIComponent(library.ItemId));
+    assert.fail(JSON.stringify({ state: task?.State, last: task?.LastExecutionResult?.Status,
+      folder: library.RefreshStatus, count: TotalRecordCount, screen: await steps.innerText() }));
+  }
   assert.ok(privateValuesAbsent(await page.context().storageState({ indexedDB: true })));
   assert.ok(privateValuesAbsent(await page.evaluate(() => JSON.stringify(sessionStorage))));
   assert.equal(writes.filter(path => path === settings).length, 4);

@@ -1332,8 +1332,16 @@ async function blankSetup(t, mode) {
   assert.equal(await field('Server folder').inputValue(), join(media, 'missing'));
   await setupScreen(page, 'local-folder');
   await field('Server folder').fill(media);
+  await page.route(url => url.pathname === '/Storage/Management', async route => {
+    assert.equal(route.request().method(), 'POST');
+    const saved = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+    assert.equal(saved.status(), 200);
+    await route.abort('connectionreset');
+  }, { times: 1 });
   await button('Check access and connect read-only').click();
   await steps.getByText(/The folder is empty/).waitFor();
+  assert.equal(writes.filter(path => path === '/Storage/Management').length, 2,
+    'One missing folder and one committed mount. A lost response must not repeat the write.');
   await setupScreen(page, 'empty-folder');
   await button('Use this folder').click();
   // Use Chromium's native format and exceed the server's default five-minute

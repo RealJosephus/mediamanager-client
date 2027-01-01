@@ -3,7 +3,7 @@ import test from 'node:test';
 import { validateUiSchema, type SourceAdminState } from '../../packages/plugin-sdk/src/index.ts';
 import { adminOperations, type AdminRequest } from '../../packages/plugins/media-browser-admin.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
-import { folderProblem } from '../../packages/plugins/source-mediamanager/setup-storage.mjs';
+import { folderProblem, setupStorage } from '../../packages/plugins/source-mediamanager/setup-storage.mjs';
 import labels from '../../packages/plugins/source-mediamanager/admin-labels.mjs';
 
 function fixture() {
@@ -63,6 +63,46 @@ function fixture() {
   const act = (view: SourceAdminState, action: string, inputs = {}) => session.performAdminAction(action, inputs, view.baselineSnapshot);
   return { instance, data, writes, load, open, act };
 }
+
+test('setup never treats matching public settings as proof that a rejected or unacknowledged password was saved', async () => {
+  for (const status of [409, 412, 422, 403, 401, 0, 200]) {
+    const { data, instance } = fixture();
+    const signal = new AbortController().signal;
+    let reads = 0, writes = 0;
+    const failure = Object.assign(new Error('request'), status ? { status } : {});
+    const request: AdminRequest = async (path, init) => {
+      if (path === 'System/Info/Public') return Response.json({ Id: 'server', StartupWizardCompleted: true });
+      if (path === 'Users/AuthenticateByName') return Response.json({
+        ServerId: 'server', AccessToken: 'setup', User: { Policy: { IsAdministrator: true } },
+      });
+      if (path === 'Sessions/Logout') return new Response(null, { status: 204 });
+      assert.equal(path, 'Storage/Management');
+      if (!init?.method) { reads++; return Response.json(data); }
+      assert.equal(init.method, 'POST');
+      const body = JSON.parse(String(init.body));
+      writes++;
+      assert.equal(body.secrets.password, 'submitted');
+      data.revision = 'two';
+      data.instances.push({ ...instance, id: body.id, values: body.values, permissions: [], writes: [] });
+      data.mounts.push({ path: '/volumes/remote', instanceId: body.id, root: '/', identityRoot: body.identityRoot,
+        style: body.style, caseSensitive: true, writes: [], editable: true, removable: true, pinned: false,
+        purpose: 'library', returnAccess: 'Keep mounted' });
+      if (status !== 200) throw failure;
+      return Response.json(data);
+    };
+    const setup = setupStorage(request, 'en-GB', () => {});
+    await setup.authenticate('server', 'owner', 'login', signal);
+    const editor = await (await setup.providers(signal)).open('sample');
+    const save = () => editor.save({ 'setting.baseUrl': 'https://storage.example/', 'setting.login': 'viewer',
+      'setting.password': 'submitted', 'setting.pageSize': 64 }, signal);
+    if (status === 200) assert.equal(await save(), '/media/media1');
+    else if (!status || status === 409 || status === 412) await assert.rejects(save, /configuration-changed/);
+    else await assert.rejects(save, error => error === failure);
+    assert.equal(writes, 1);
+    assert.equal(reads, status ? 1 : 2);
+    await setup.close();
+  }
+});
 
 test('a refused folder check can be corrected but never displays an arbitrary provider error', async () => {
   const missing = { status: 422, reason: 'storage_path' };

@@ -500,7 +500,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
           let root;
           try { root = await editor.save(values, next); }
           catch (error) {
-            if (next.aborted || status(error) === 401) throw error;
+            if (next.aborted || status(error) === 401 || status(error) === 403) throw error;
             if (error instanceof Error && error.message === 'configuration-changed') {
               const rows = await read(drives, next);
               noMounts = !Array.isArray(rows) || !rows.length;

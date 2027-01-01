@@ -106,11 +106,19 @@ export function setupStorage(request, locale, setToken) {
           current = management(await (await request(route, { method: 'POST', body: JSON.stringify(body), signal })).json());
         } catch (error) {
           if (signal.aborted) throw error;
-          // A lost response must never result in a second create.
+          const status = /** @type {{status?:number}} */ (error)?.status;
+          // A competing administrator can submit identical public settings
+          // with different credentials. A rejected write never owns that mount.
+          if (status === 409 || status === 412) throw Error('configuration-changed');
+          if (status && status >= 400 && status < 500) throw error;
+          // Reconcile an unknown outcome without repeating the write. A
+          // read can prove a local mount, but only shows whether a secret
+          // exists. Have the administrator check that folder explicitly.
           current = management(await (await request(route, { signal })).json());
           if (current.revision === data.revision) throw error;
+          if (fields.some(field => field.kind === 'secret' && values[field.id])) throw Error('configuration-changed');
         }
-        if (!verify(current)) throw Error('configuration-changed');
+        if (current.revision === data.revision || !verify(current)) throw Error('configuration-changed');
         return root;
       }
       return { fields, save, help: type === 'local' ? undefined : tr('Allow the server to list this folder and read its files.'),
