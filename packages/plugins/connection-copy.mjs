@@ -21,8 +21,10 @@ export function connectionCopy(...entries) {
  * @param {string} address @param {string} [name]
  * @returns {import('../plugin-sdk/src/index.ts').SourceConnectionPage} */
 export function serverPage(page, address, name) {
-  const label = typeof name === 'string' ? name.replace(/[\r\n]+/gu, ' ').trim() : '';
+  const label = typeof name === 'string' ? name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim() : '';
   const { blocks, ...base } = page;
+  // The host can still display its own endpoint alongside a full review.
+  if (blocks && blocks.length >= 128) return page;
   const identity = { kind: /** @type {const} */ ('identity'), text: address };
   const content = blocks ?? [page.description];
   const copy = connectionCopy({ ...identity, ...label && label.length <= 256 && { label } }, ...content);

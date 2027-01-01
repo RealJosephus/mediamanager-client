@@ -1002,12 +1002,13 @@ export async function beginConnectionFlow(context) {
   const request = createRequest(root, headers, context.fetch ?? fetch, () => token);
   const publicRequest = createRequest(root, headers, context.fetch ?? fetch);
   /** @param {string} direction @param {string} [startupServerId] @param {string} [adminServerId]
-   * @param {() => Promise<import('../../plugin-sdk/src/index.ts').SourceConnectionPage>} [returnToSetup] */
-  function start(direction, startupServerId, adminServerId, returnToSetup) {
+   * @param {() => Promise<import('../../plugin-sdk/src/index.ts').SourceConnectionPage>} [returnToSetup]
+   * @param {string} [startupName] */
+  function start(direction, startupServerId, adminServerId, returnToSetup, startupName) {
     /** @type {string | undefined} */
     let ticket;
     if (!startupServerId && !/^[\w.-]+$/.test(token)) throw Error('unauthorized');
-    return migrationFlow({ ...context, guideTopic: direction }, async (input, signal) => {
+    return migrationFlow({ ...context, guideTopic: direction, startupName }, async (input, signal) => {
       const response = await request(startupServerId ? 'Startup/Import' : 'System/Migrations', { method: 'POST',
         body: JSON.stringify(startupServerId ? { ...input, direction, startupServerId, ticket } : input),
         signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) });
@@ -1055,14 +1056,14 @@ export async function beginConnectionFlow(context) {
   const setup = await connectionFlow(request, context, 'mediamanager', {
     storage,
     ...importChoice(context.locale),
-    async start(direction, serverId, signal) {
+    async start(direction, serverId, signal, serverName) {
       if (signal.aborted) throw Error('aborted');
       migration = start(direction, serverId, undefined, async () => {
         const previous = migration;
         migration = undefined;
         await previous?.dispose?.();
         return setup.page;
-      });
+      }, serverName);
       return migration.page;
     },
   });

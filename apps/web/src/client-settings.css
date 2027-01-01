@@ -418,6 +418,7 @@ dialog.modal.mm-connect-wizard > .library-page-head {
 .mm-connect-wizard .library-page-title > .connection-target {
   display: flex; align-items: baseline; gap: 5px; font-size: 13px; color: var(--mm-ink-secondary);
 }
+.connection-target bdi { white-space: nowrap; }
 .connection-target bdi:first-child:not(:only-child) {
   min-width: 3ch; overflow: hidden; text-overflow: ellipsis;
 }

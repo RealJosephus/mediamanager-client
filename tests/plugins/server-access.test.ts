@@ -3,6 +3,7 @@ import test from 'node:test';
 import { beginConnectionFlow as manager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { beginConnectionFlow as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { beginConnectionFlow as emby } from '../../packages/plugins/source-emby/catalog.mjs';
+import { connectionCopy, serverPage } from '../../packages/plugins/connection-copy.mjs';
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, validateUiSchema,
   type SourceConnectionFlow, type SourceFetch, type SourcePluginFieldValues,
@@ -12,6 +13,19 @@ function context(transport: SourceFetch, locale = 'en-US') {
   return { deviceId: 'Living room', appVersion: '1.0', locale, address: 'https://test.invalid/mounted', nativeApi: true,
     storage: createScopedStorage(createMemoryBackend(), 'source-fixture', 'operation'), fetch: transport };
 }
+
+test('a connection header preserves the complete review and its warnings at the page limits', () => {
+  const address = 'https://test.invalid/mounted';
+  const full = { title: 'Review', ...connectionCopy(...Array.from({ length: 128 }, (_, i) =>
+    ({ kind: 'warning' as const, text: String(i) }))) };
+  assert.deepEqual(serverPage(full, address, 'Original'), full);
+  const long = { title: 'Review', ...connectionCopy({ kind: 'warning', text: 'a'.repeat(8192) }) };
+  assert.deepEqual(serverPage(long, address, 'Original'), long);
+  const page = { title: 'Review', description: 'Check the destination' };
+  assert.deepEqual(serverPage(page, address, 'Living\nRoom\u202e').blocks?.[0],
+    { kind: 'identity', label: 'Living Room', text: address });
+  assert.deepEqual(serverPage(page, address, 'a'.repeat(257)).blocks?.[0], { kind: 'identity', text: address });
+});
 
 test('recovery redirects return an explicit terminal link without navigating or persisting its address', async () => {
   for (const begin of [manager, jellyfin, emby]) {
@@ -465,7 +479,8 @@ test('a first import returns to sign-in only after the same address serves the r
         assert.equal(init?.body, undefined);
         if (switching && result === 'disconnected') throw Error('restarting');
         return Response.json({ ProductName: switching && result === 'wrong-product' ? 'Other' : 'MediaManager',
-          Version: '13.0.0', Id: switching ? result === 'wrong-server' ? 'unrelated' : 'destination' : 'blank',
+          Version: '13.0.0', ServerName: switching ? 'Unverified name' : 'Studio 107',
+          Id: switching ? result === 'wrong-server' ? 'unrelated' : 'destination' : 'blank',
           StartupWizardCompleted: switching && result !== 'unconfigured' });
       }
       assert.equal(url.pathname, '/mounted/Startup/Import');
@@ -488,13 +503,24 @@ test('a first import returns to sign-in only after the same address serves the r
     const connection = await manager(ctx);
     const flow = driver(connection);
     assert.equal(flow.page.choiceButtons, true);
-    await flow.submit({ initialLibrary: 'from-jellyfin' });
+    const original = { kind: 'identity', text: ctx.address, label: 'Studio 107' };
+    const backup = await flow.submit({ initialLibrary: 'from-backup' });
+    assert.deepEqual(backup.blocks?.[0], original);
+    assert.equal(backup.description!.split(ctx.address).length, 2);
+    const returned = await flow.submit({ navigation: 'back' });
+    assert.deepEqual(returned.blocks?.[0], original);
+    assert.equal(returned.blocks?.length, 1);
+    const deployment = await flow.submit({ initialLibrary: 'from-jellyfin' });
+    assert.deepEqual(deployment.blocks?.[0], original);
     const reviewed = await flow.submit();
     assert.equal(reviewed.choiceButtons, true);
+    assert.deepEqual(reviewed.blocks?.[0], original);
     assert.ok(!JSON.stringify(reviewed).includes(ticket));
     const label = reviewed.schema?.sections[0]?.fields[0]?.options?.[0]?.label;
     assert.equal(label, remote ? 'Allow remote access and switch' : 'Switch and sign in');
     const page = await flow.submit({ decision: 'switch' });
+    assert.deepEqual(page.blocks?.[0], { kind: 'identity', text: ctx.address });
+    assert.doesNotMatch(page.description!, /Studio 107|Unverified name/);
     assert.ok(page.pollIntervalMs);
     assert.ok(connection.poll);
     const next = await connection.poll(AbortSignal.timeout(2000));
@@ -506,7 +532,9 @@ test('a first import returns to sign-in only after the same address serves the r
       assert.match(stalled.description!, /could not be verified/);
       assert.match(stalled.description!, /HTTP · 8097\s+HTTPS · 8921\s+\/relocated/);
       assert.match(stalled.description!, /Imported · destination/);
-      assert.equal(stalled.blocks?.[0]?.kind, 'warning');
+      assert.deepEqual(stalled.blocks?.[0], { kind: 'identity', text: ctx.address });
+      assert.equal(stalled.blocks?.[1]?.kind, 'warning');
+      assert.equal(stalled.description!.split(ctx.address).length, 2);
       assert.doesNotMatch(stalled.description!, /\/private/);
       assert.match(stalled.details!.text, /\/private.*MEDIAMANAGER_TARGET/s);
       assert.ok(!JSON.stringify(stalled).includes(ticket));

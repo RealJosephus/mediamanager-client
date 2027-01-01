@@ -31,8 +31,10 @@ function responseStatus(reason) {
 }
 
 /** @param {Request} send @param {Context} context @param {Family} family
- * @param {{field:Field,choiceHints?:Page['choiceHints'],storage?:import('./media-browser-setup.mjs').StorageSetup,start(direction:string,serverId:string,signal:AbortSignal):Promise<Page>}} [imports] @returns {Promise<Flow>} */
+ * @param {{field:Field,choiceHints?:Page['choiceHints'],storage?:import('./media-browser-setup.mjs').StorageSetup,start(direction:string,serverId:string,signal:AbortSignal,serverName?:string):Promise<Page>}} [imports] @returns {Promise<Flow>} */
 export async function connectionFlow(send, context, family, imports) {
+  const address = context.address;
+  if (!address) throw Error('address');
   /** @type {Request} */
   const request = (path, init) => {
     if (init?.signal?.aborted) throw Error('aborted');
@@ -56,7 +58,7 @@ export async function connectionFlow(send, context, family, imports) {
     if (setup.Id !== info.Id || setup.StartupWizardCompleted !== false || setup.Version !== info.Version) throw Error('configuration-changed');
     info.SetupProgress = setup.SetupProgress;
   }
-  const target = [info.ServerName, context.address].filter(Boolean).join('\n');
+  const target = [info.ServerName, address].filter(Boolean).join('\n');
   /** @param {AbortSignal} signal */
   async function verify(signal) {
     const current = await identify(signal);
@@ -73,7 +75,7 @@ export async function connectionFlow(send, context, family, imports) {
   /** @type {Flow['submit']} */
   let action = async () => { throw Error('configuration-changed'); };
   /** @param {Page} page @param {string} [name] */
-  const describe = (page, name) => serverPage(page, context.address, name || info.ServerName);
+  const describe = (page, name) => serverPage(page, address, name || info.ServerName);
   /** @param {Page} page @param {Flow['submit']} submit @param {string} [name] */
   function step(page, submit, name) { action = submit; return describe(page, name); }
   /** @param {string} message */
@@ -141,7 +143,7 @@ export async function connectionFlow(send, context, family, imports) {
       if (direction === 'empty') return resume ? resume() : setup(signal);
       if (typeof direction !== 'string' || !imports.field.options?.some(option => option.value === direction))
         throw Error('invalid-setting');
-      return imports.start(direction, info.Id, signal);
+      return imports.start(direction, info.Id, signal, info.ServerName);
     });
   }
   const page = info.StartupWizardCompleted === true ? recover()

@@ -10,6 +10,7 @@ import { createMemoryBackend, localizeConnectionGuide, validatePluginManifest,
 const manifest: SourcePlugin['manifest'] = { id: 'public-form', name: 'Test source', slot: 'source', version: '1.0.0',
   entry: 'index.mjs', sourceCapabilities: ['connectionFlow', 'playback'] };
 const request = { id: 'operation', pluginId: manifest.id, address: 'https://sample.invalid/base/', deviceId: 'player' };
+const address = 'https://sample.invalid/base';
 const page: SourceConnectionPage = { title: 'Help', submitLabel: 'Continue', schema: { version: 1, sections: [
   { id: 'access', title: 'Identification', fields: [
     { id: 'user', label: 'User', kind: 'text', required: true },
@@ -60,19 +61,19 @@ test('standalone connection pages have separate volatile storage and consume eac
   const hub = createLibraryHub(discovered, '1', { storageBackend: backend });
   await assert.rejects(hub.beginConnectionFlow({ ...request, address: 'https://private@sample.invalid' }), /address/);
   const first = await hub.beginConnectionFlow(request);
-  assert.deepEqual(first, { ...page, revision: 1 });
+  assert.deepEqual(first, { ...page, address, revision: 1 });
   await assert.rejects(hub.beginConnectionFlow(request), /request/);
   Object.assign(first.schema!.sections[0]!.fields[0]!, { required: false });
   await assert.rejects(hub.submitConnectionFlow(request.id, 1, {}));
   const pending = hub.submitConnectionFlow(request.id, 1, { user: 'one', proof: 'hidden', ignored: 'private' });
   await assert.rejects(hub.submitConnectionFlow(request.id, 1, { user: 'two' }), /configuration-changed/);
   next.resolve({ title: 'Review', submitLabel: 'Confirm' });
-  assert.deepEqual(await pending, { title: 'Review', revision: 2, submitLabel: 'Confirm' });
+  assert.deepEqual(await pending, { title: 'Review', address, revision: 2, submitLabel: 'Confirm' });
   await assert.rejects(hub.submitConnectionFlow(request.id, 1, { user: 'two' }), /configuration-changed/);
   assert.deepEqual(await hub.submitConnectionFlow(request.id, 2, { user: 'discarded' }),
-    { title: 'Running', revision: 3, submitLabel: 'Refresh', pollIntervalMs: 2000 });
+    { title: 'Running', address, revision: 3, submitLabel: 'Refresh', pollIntervalMs: 2000 });
   await assert.rejects(hub.submitConnectionFlow(request.id, 2, {}), /configuration-changed/);
-  assert.deepEqual(await hub.submitConnectionFlow(request.id, 3, {}), { title: 'Done', revision: 4 });
+  assert.deepEqual(await hub.submitConnectionFlow(request.id, 3, {}), { title: 'Done', address, revision: 4 });
   await assert.rejects(hub.submitConnectionFlow(request.id, 3, {}), /configuration-changed/);
   assert.equal(refreshed, 1);
   assert.equal(submitted, 2);
@@ -325,13 +326,13 @@ test('only completed connection steps can present a credential-free HTTPS destin
     'https://private:password@accounts.example.test/', 'https://example.test/\nroute', 'https://example.test/\\unsafe',
     'https://example.test/' + 'a'.repeat(4096), 'javascript:alert(1)']) {
     const source = provider(async () => ({
-      page: { title: 'Review', externalUrl, note: 'hidden' },
+      page: { title: 'Review', externalUrl, note: 'hidden', address: 'https://different.invalid/' },
       async submit() { throw Error('Not reachable'); }, dispose() { disposed++; },
     }));
     const hub = createLibraryHub([source], '1');
     const presented = hub.beginConnectionFlow(request);
     if (externalUrl.includes('Portal')) {
-      assert.deepEqual(await presented, { title: 'Review', externalUrl: 'https://portal.example.test/account#restore', revision: 1 });
+      assert.deepEqual(await presented, { title: 'Review', address, externalUrl: 'https://portal.example.test/account#restore', revision: 1 });
       await assert.rejects(hub.submitConnectionFlow(request.id, 1, {}), /configuration-changed/);
     } else await assert.rejects(presented, /response/);
     await hub.close();

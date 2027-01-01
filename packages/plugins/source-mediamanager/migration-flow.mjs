@@ -4,7 +4,7 @@ import labels from '../media-browser-labels.mjs';
 import access from '../access-labels.mjs';
 import messages from './migration-labels.mjs';
 import { migrationRoute } from './migration-route.mjs';
-import { connectionCopy } from '../connection-copy.mjs';
+import { connectionCopy, serverPage } from '../connection-copy.mjs';
 
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceConnectionPage} Page */
 /** @typedef {import('../../plugin-sdk/src/index.ts').ConnectionBlock} Block */
@@ -105,15 +105,16 @@ export function importChoice(locale) {
   return { field, choiceHints };
 }
 
-/** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
+/** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext & { startupName?: string }} context
  * @param {(body:object, signal:AbortSignal) => Promise<any>} send @param {boolean} [firstRun]
  * @param {(signal:AbortSignal) => Promise<import('../../plugin-sdk/src/index.ts').SourceAdminState>} [inventory]
  * @param {(expected:string, signal:AbortSignal) => Promise<'ready'|'previous'|'other'|'ambiguous'>} [probe]
  * @param {() => Promise<Page>} [returnToSetup]
  * @returns {Flow} */
 export function migrationFlow(context, send, firstRun = false, inventory, probe, returnToSetup) {
-  const direction = context.guideTopic;
-  if (!direction || !context.address) throw Error('address');
+  const direction = context.guideTopic, address = context.address;
+  if (!direction || !address) throw Error('address');
+  let serverName = context.startupName;
   const translate = localize({ ...labels, ...access, ...messages }, context.locale);
   /** @param {string} key */
   const tr = key => {
@@ -608,6 +609,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         // Keep the address and retry action in view on a phone. Preserve the
         // exact rollback file and instructions in the same disclosure as the
         // pre-switch review, including when a probe times out.
+        serverName = undefined;
         const rollback = firstRun && probe ? previousSettings.join('\n\n') : '';
         const next = show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
           probe ? '' : signIn(result.restoredServerId), actions, ...(rollback ? identity : details), keep]);
@@ -987,7 +989,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       } else {
         if (!inventory) throw Error('request');
         const { values, schema } = await inventory(signal);
-        lines.push(clean(context.address), String(values.accounts), String(values.folders));
+        lines.push(String(values.accounts), String(values.folders));
         if (typeof values.overview === 'string') lines.push(values.overview);
         // Reuse only the read-only, scrubbed paths. The full inventory
         // remains available even when it would exceed a connection page.
@@ -1017,7 +1019,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       : typeof location?.archive === 'string' && location.archive
         ? tr('Put the backup ZIP at this path on the server, then check again.') + '\n' + clean(location.archive)
         : tr('Reinstalling or changing machines? Place a trusted MediaManager ZIP with the database in the server data directory as restore.zip. Keep your media separately.');
-    const step = { ...show(1, 'Restore from a backup', [problem || '', instructions, clean(context.address)], [], 'Check backup',
+    const step = { ...show(1, 'Restore from a backup', [problem || '', instructions], [], 'Check backup',
       async (_, signal) => {
         const info = await status(signal);
         if (info.state !== 'idle') return outcome(info);
@@ -1107,8 +1109,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   function deploymentPage(values) {
     const options = fields.map(field => field.options?.some(option => option.value === values[field.id])
       ? { ...field, defaultValue: values[field.id] } : field);
-    const step = show(0, 'Deployment', [{ kind: 'identity', text: clean(context.address) },
-      tr('Choose where each service runs. No connection is made yet.')], options, 'Continue', deploy);
+    const step = show(0, 'Deployment', [tr('Choose where each service runs. No connection is made yet.')], options, 'Continue', deploy);
     return returnToSetup ? navigable(step, 'Set up server', returnToSetup) : step;
   }
   const page = recovering ? backup() : deploymentPage({});
@@ -1162,7 +1163,13 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (!running || completed) throw Error('configuration-changed');
     return outcome(await status(signal));
   }
-  return { page, poll, submit: (values, signal) => submit(values, signal), async dispose() {
+  // Decorate only the public page. Polls can reuse an earlier receipt, and
+  // returning to setup already supplies the original server identity.
+  /** @param {Page} current */
+  const present = current => current.returnToSignIn || current.blocks?.[0]?.kind === 'identity' && current.blocks[0].text === address
+    ? current : serverPage(current, address, serverName);
+  return { page: present(page), poll: async signal => present(await poll(signal)),
+    submit: async (values, signal) => present(await submit(values, signal)), async dispose() {
     if (reviewed && !running) await send({ action: 'cancel', id: reviewed }, AbortSignal.timeout(3000)).catch(() => undefined);
     if (completed) await send({ action: 'acknowledge', id: completed }, AbortSignal.timeout(3000)).catch(() => undefined);
   } };

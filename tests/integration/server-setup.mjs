@@ -69,6 +69,13 @@ test('all four directions distinguish the two deployments, operator access and s
   assert.equal(keys.size, 128);
 });
 
+function migrationBody(page) {
+  const [identity, ...body] = page.blocks;
+  assert.deepEqual(identity, { kind: 'identity', text: 'https://library.invalid' });
+  assert.equal(page.blocks.map(block => (block.label ? block.label + '\n' : '') + block.text).join('\n\n'), page.description);
+  return body;
+}
+
 test('deployment asks only for applicable settings and labels both ends of a transfer', async () => {
   const signal = new AbortController().signal;
   for (const direction of ['from-jellyfin', 'to-jellyfin', 'from-emby', 'to-emby', 'create']) {
@@ -265,7 +272,7 @@ test('a late disk failure during migration or recovery warns about the affected 
       const result = await flow.submit(direction === 'from-backup' ? {} :
         { location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
       assert.equal(result.title, 'Review on the server');
-      assert.equal(result.blocks[0].kind, 'warning');
+      assert.equal(migrationBody(result)[0].kind, 'warning');
       assert.match(result.description, problem === 'storage-full' ? /quotas.*temporary drives.*partial files/ : /PostgreSQL.*log volumes.*existing databases/);
       assert.doesNotMatch(result.description, /private|Switch and sign in|Verification complete/);
       assert.equal(result.submitLabel, undefined);
@@ -466,7 +473,7 @@ test('an explicitly independent Emby copy explains its extra space and warns bef
     assert.match(page.description, /Estimated database and metadata copies · 240\.00 GiB/);
     assert.match(page.description, /kept for return, plus a working copy/);
     assert.match(page.description, /extra space for PostgreSQL, temporary files/);
-    assert.equal(page.description.startsWith('The copies may fill this drive.'), warning);
+    assert.equal(migrationBody(page)[0].text.startsWith('The copies may fill this drive.'), warning);
     assert.equal(defaultValuesForSchema(page.schema).confirm, false);
   }
 });
@@ -848,8 +855,9 @@ test('return instructions keep the current mount and the required native path di
       assert.doesNotMatch(page.description, /\/original → \/current/);
     }
     assert.equal(after.title, 'Restore media paths');
-    assert.equal(after.blocks[0].kind, 'warning');
-    assert.ok(after.blocks[0].text.indexOf('/original') < after.blocks[0].text.indexOf('/mounted'));
+    const [notice] = migrationBody(after);
+    assert.equal(notice.kind, 'warning');
+    assert.ok(notice.text.indexOf('/original') < notice.text.indexOf('/mounted'));
     assert.equal(after.schema, undefined);
   }
 });
@@ -870,9 +878,10 @@ test('a stopped writer keeps the remount warning before paths, reports and reins
   // Even an inconsistent ready flag cannot override an explicit remapping.
   const page = await result([folder]);
   assert.equal(page.title, 'Restore media paths');
-  assert.match(page.blocks[0].text, /has stopped writing/);
-  assert.equal(page.blocks[1].kind, 'warning');
-  assert.match(page.blocks[1].text, /MediaManager · \/manager\/videos.*Jellyfin · \/original\/videos/s);
+  const [stopped, remount] = migrationBody(page);
+  assert.match(stopped.text, /has stopped writing/);
+  assert.equal(remount.kind, 'warning');
+  assert.match(remount.text, /MediaManager · \/manager\/videos.*Jellyfin · \/original\/videos/s);
   assert.match(page.description, /Restore the original path.*\/handover.*\/artwork.*--setup-after-handoff/s);
   assert.doesNotMatch(page.description, /--datadir/);
   assert.equal(page.submitLabel, undefined);
@@ -953,8 +962,9 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
     assert.equal(review.description.includes('2 · These Emby users'), location === 'ssh');
     const approve = { confirm: true };
     const unconfirmed = await flow.submit(approve, signal);
-    assert.equal(unconfirmed.blocks[0].kind, 'warning');
-    assert.match(unconfirmed.blocks[0].text, /Confirm the SSH destination/);
+    const [notice] = migrationBody(unconfirmed);
+    assert.equal(notice.kind, 'warning');
+    assert.match(notice.text, /Confirm the SSH destination/);
     assert.equal(sent, false);
     assert.equal((await flow.submit({ ...approve, transfer: true }, signal)).title, 'Migration in progress');
     const result = await flow.submit({}, signal);
@@ -1015,7 +1025,7 @@ test('a private installation needs its own receiver, explicit file consent and a
     const result = await flow.submit({}, signal);
     if (scenario.startsWith('receiver-')) {
       assert.equal(result.title, 'Review on the server');
-      assert.equal(result.blocks[0].kind, 'warning');
+      assert.equal(migrationBody(result)[0].kind, 'warning');
       assert.match(result.description, scenario === 'receiver-space' ? /Keep the files already transferred.*free up space/
         : scenario === 'receiver-destination' ? /SSH destination changed.*mounted drive/
         : /no longer matches.*empty destination/);

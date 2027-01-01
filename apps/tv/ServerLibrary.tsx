@@ -55,7 +55,7 @@ import { LiveTv } from './LiveTv';
 import { MusicLibrary, TVReceivedMusic } from './MusicLibrary';
 import { BookLibrary } from './reader/BookLibrary';
 import { PluginFields, TVChoices } from './PluginFields';
-import { ConnectionGuide, guideBack, type GuidePosition } from './ConnectionGuide';
+import { ConnectionDescription, ConnectionGuide, guideBack, type GuidePosition } from './ConnectionGuide';
 import { FormScroll } from './FormScroll';
 import { LibraryAdmin } from './LibraryAdmin';
 import { SyncPlay } from './SyncPlay';
@@ -1521,14 +1521,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       hub={hub} pluginId={login?.id} locale={locales.uiLocale} />
       : assistance.form ? <FormScroll key={assistancePage?.revision ?? 'pending'}>
       {assistance.form.busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
-      {assistance.identity && <Text className="text-secondary text-xl">
-        {[assistance.identity.label, assistance.identity.text].filter(Boolean).join(' · ')}
-      </Text>}
-      {assistance.blocks ? assistance.blocks.map((block, index) =>
-        <Text key={index} className={block.kind === 'warning' ? 'text-ink text-xl' : 'text-secondary text-xl'}
-          accessibilityLiveRegion={block.kind === 'warning' ? 'assertive' : undefined}>
-          {block.label ? block.label + '\n' + block.text : block.text}
-        </Text>) : !!assistancePage?.description && <Text className="text-secondary text-xl">{assistancePage.description}</Text>}
+      <ConnectionDescription flow={assistance} />
       {assistancePage?.externalUrl && <ConnectionPortal url={assistancePage.externalUrl} image={assistance.form.externalImage} />}
       {assistance.choices ? assistance.choices.map((choice, index) =>
         <Action key={index} preferred={index === 0} label={choice.label} disabled={!!assistance.form?.busy}

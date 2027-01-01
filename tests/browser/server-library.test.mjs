@@ -765,6 +765,8 @@ for (const engine of [chromium, webkit, firefox]) {
     await steps.getByText(file, { exact: false }).waitFor();
     const target = steps.locator('.library-page-head .connection-target bdi');
     assert.deepEqual(await target.allTextContents(), [serverName, api + '/base']);
+    assert.ok(await target.first().evaluate(node => node.scrollWidth > node.clientWidth && node.clientHeight < 32),
+      'A long alias stays on one line while the recovery form remains reachable');
     assert.ok(await target.last().evaluate(node => {
       const bounds = node.getBoundingClientRect();
       const header = node.closest('header').getBoundingClientRect();

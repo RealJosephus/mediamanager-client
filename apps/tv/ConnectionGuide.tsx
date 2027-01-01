@@ -2,7 +2,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { localizeConnectionGuide } from '@mediamanager/plugin-sdk';
 import { AppState, View } from 'react-native';
 import { useEffect } from 'react';
-import { useConnectionForm } from '@mediamanager/app-state/connection-form';
+import { useConnectionForm, type ConnectionForm } from '@mediamanager/app-state/connection-form';
 import { createLibraryDeviceId, type openLibrary } from './library';
 import { Text } from './LocalizedText';
 import { Action } from './Action';
@@ -13,6 +13,20 @@ export type GuidePosition = { topic?: string; step: number; previous?: string };
 
 export function guideBack(reading: GuidePosition) {
   return reading.topic ? { step: 0, previous: reading.topic } : undefined;
+}
+
+export function ConnectionDescription({ flow, light }: { flow: ConnectionForm; light?: boolean }) {
+  const { identity, blocks, form } = flow;
+  const secondary = light ? 'text-admin-secondary text-lg' : 'text-secondary text-xl';
+  const warning = light ? 'text-admin-ink text-lg' : 'text-ink text-xl';
+  return <>
+    {identity && <Text className={secondary}>{[identity.label, identity.text].filter(Boolean).join(' · ')}</Text>}
+    {blocks ? blocks.map((block, index) =>
+      <Text key={index} className={block.kind === 'warning' ? warning : secondary}
+        accessibilityLiveRegion={block.kind === 'warning' ? 'assertive' : undefined}>
+        {block.label ? block.label + '\n' + block.text : block.text}
+      </Text>) : !!form?.page?.description && <Text className={secondary}>{form.page.description}</Text>}
+  </>;
 }
 
 export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginId, locale, slot, revision }: {
@@ -37,7 +51,7 @@ export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginI
         <Text accessibilityLiveRegion="polite" className={light ? 'text-admin-ink text-xl' : 'text-ink text-xl'}>
           {busy ? t('library:loading') : error ? t(error) : page?.title}
         </Text>
-        {!!page?.description && <Text className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>{page.description}</Text>}
+        <ConnectionDescription flow={flow} light={light} />
       </TVStatusGroup>
       {flow.choices ? flow.choices.map((choice, index) => <Action key={index} light={light} label={choice.label}
         icon={choice.hint?.icon} description={choice.hint?.description} primary={choice.hint?.primary}

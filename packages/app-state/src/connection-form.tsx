@@ -100,9 +100,11 @@ export function useConnectionForm() {
   const inputs = action && schema ? { ...schema, sections: schema.sections.map(section => ({
     ...section, fields: section.fields.slice(1).map(field => ({ ...field, visibleWhen: undefined })),
   })) } : schema;
-  const first = form?.page?.blocks?.[0];
-  const identity = first?.kind === 'identity' ? first : undefined;
-  const blocks = identity ? form?.page?.blocks?.slice(1) : form?.page?.blocks;
+  const page = form?.page, first = page?.blocks?.[0];
+  // Keep other identities (for example a proposed destination) in the body.
+  const selected = first?.kind === 'identity' && first.text === page?.address;
+  const identity = page && { text: page.address, label: selected ? first.label : undefined };
+  const blocks = selected ? page?.blocks?.slice(1) : page?.blocks;
   return {
     choices, inputs, back, identity, blocks, active: !!form, form, cancel, clearSecrets,
     begin(host: ConnectionFlowHost, input: ConnectionFlowRequest) {

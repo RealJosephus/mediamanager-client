@@ -15,6 +15,8 @@ export interface ConnectionFlowRequest {
 
 export interface ConnectionStep extends SourceConnectionPage {
   readonly revision: number;
+  /** The endpoint selected by the user, independent of any plugin copy. */
+  readonly address: string;
 }
 
 export interface ConnectionFlowHost {
@@ -26,6 +28,7 @@ export interface ConnectionFlowHost {
 interface Pending {
   verify?(): Promise<void>;
   pluginId: string;
+  address: string;
   controller: AbortController;
   flow?: SourceConnectionFlow;
   page?: ConnectionStep;
@@ -36,7 +39,7 @@ interface Pending {
 const inputs = new Set(['text', 'secret', 'number', 'switch', 'select', 'multiselect']);
 const symbols = new Set(['plus', 'server', 'library', 'history', 'folder', 'edit', 'settings', 'user', 'check', 'download', 'link']);
 const blockKinds = new Set(['text', 'identity', 'path', 'fact', 'note', 'warning', 'success']);
-function checkedPage(page: SourceConnectionPage, revision: number): ConnectionStep {
+function checkedPage(page: SourceConnectionPage, revision: number, address: string): ConnectionStep {
   const validText = (value: string, limit: number) => typeof value === 'string' && value.trim() && value.length <= limit;
   if (!page || !validText(page.title, 256)
     || page.details !== undefined && (!page.details || !validText(page.details.label, 128) || !validText(page.details.text, 8192))
@@ -117,7 +120,7 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
       section.fields.slice(1).some(input => input.visibleWhen?.fieldId !== field.id || input.visibleWhen.equals !== field.defaultValue)))
       throw Error('response');
   }
-  return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
+  return { revision, address, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
     ...blocks && { blocks }, ...choiceHints && { choiceHints },
     ...page.details && { details: { label: page.details.label, text: page.details.text } },
     ...page.formButtons && { formButtons: true },
@@ -157,7 +160,7 @@ export function connectionFlows(options: {
   async function present(id: string, item: Pending, page: SourceConnectionPage) {
     await item.verify?.();
     ensureCurrent(id, item);
-    const step = checkedPage(page, (item.page?.revision ?? 0) + 1);
+    const step = checkedPage(page, (item.page?.revision ?? 0) + 1, item.address);
     if (step.pollIntervalMs && typeof item.flow?.poll !== 'function') throw Error('response');
     if (step.returnToSignIn && (item.verify || !item.page)) throw Error('response');
     if (!step.submitLabel) await retire(id, item);
@@ -177,7 +180,7 @@ export function connectionFlows(options: {
       if (guideTopic !== undefined && (!grant || !plugin.manifest.connectionGuide?.topics.find(topic => topic.id === guideTopic)?.action ||
         endpoint(grant.address) !== address || grant.deviceId !== deviceId))
         throw Error('forbidden');
-      const item: Pending = { pluginId, controller: new AbortController(), verify: grant ? grant.verify : undefined };
+      const item: Pending = { pluginId, address, controller: new AbortController(), verify: grant ? grant.verify : undefined };
       pending.set(id, item);
       try {
         await item.verify?.();
