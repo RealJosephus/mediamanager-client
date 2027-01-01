@@ -282,6 +282,9 @@ async function roundTrip(t, populated, runtime) {
         assert.match(await steps.innerText(), /No extra copy of the original database or artwork/);
         assert.ok((await steps.innerText()).includes(artwork));
         assert.match(await steps.innerText(), /temporary SQLite database/);
+        assert.match(await steps.innerText(), again ? /PostgreSQL setup databases \(2\) · [\d.]+ [KMG]iB/
+          : /PostgreSQL setup databases \(1\) · [\d.]+ [KMG]iB/);
+        if (!again) assert.doesNotMatch(await steps.innerText(), /Keep the previous PostgreSQL database/);
         if (again) {
           assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB/);
           assert.match(await steps.innerText(), /new schema alongside it/);
@@ -432,6 +435,7 @@ async function roundTrip(t, populated, runtime) {
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       assert.match(await steps.innerText(), /After handover/);
       assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB\s+Emby SQLite · [\d.]+ [KMG]iB/);
+      assert.match(await steps.innerText(), /PostgreSQL setup databases \(1\) · [\d.]+ [KMG]iB/);
       assert.ok((await steps.innerText()).includes(artwork));
       await setupScreen(tab, 'emby-handoff-review');
       const approval = steps.getByRole('switch', { name: /Stop MediaManager and hand over/ });

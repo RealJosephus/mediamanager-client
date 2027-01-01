@@ -12,11 +12,12 @@ import { connectionCopy } from '../connection-copy.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
+/** @typedef {{count:number,bytes:string}} DatabaseUsage */
 /** @typedef {{identityRoot:string, root:string, status:string, ready?:boolean, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
  * databaseBytes?:string,availableBytes:string,estimatedCopyBytes?:string,copySpaceWarning?:boolean,
- * retainedPostgresBytes?:string,retainedEmbyBytes?:string,
+ * retainedPostgresBytes?:string,retainedEmbyBytes?:string,earlierPostgres?:DatabaseUsage,setupPostgres?:DatabaseUsage,
  * embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,wholeInstance?:boolean,resuming?:boolean,
  * currentOwner?:string,pendingLogins?:number,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
@@ -579,13 +580,22 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       ? tr('The copies may fill this drive. Check copy-on-write support or choose a larger drive.') : '';
     for (const bytes of [plan.retainedPostgresBytes, plan.retainedEmbyBytes])
       if (bytes !== undefined && (typeof bytes !== 'string' || !/^\d{1,24}$/u.test(bytes))) throw Error('response');
+    /** @param {string} label @param {DatabaseUsage | undefined} usage */
+    const databases = (label, usage) => {
+      if (usage === undefined) return '';
+      if (!usage || !Number.isSafeInteger(usage.count) || usage.count < 1 ||
+          typeof usage.bytes !== 'string' || !/^\d{1,24}$/u.test(usage.bytes)) throw Error('response');
+      return tr(label) + ' (' + usage.count + ') · ' + capacity(usage.bytes);
+    };
     const retained = [
       plan.retainedPostgresBytes && ('PostgreSQL · ' + capacity(plan.retainedPostgresBytes)),
       plan.retainedEmbyBytes && ('Emby SQLite · ' + capacity(plan.retainedEmbyBytes)),
+      databases('Earlier PostgreSQL catalogs', plan.earlierPostgres),
+      databases('PostgreSQL setup databases', plan.setupPostgres),
     ].filter(Boolean);
     const retainedDetails = retained.length ? [
       tr('Already on disk') + '\n' + retained.join('\n'),
-      route.inbound && tr('Keep the previous PostgreSQL database. Reinstalling creates a new schema alongside it.'),
+      route.inbound && plan.retainedPostgresBytes && tr('Keep the previous PostgreSQL database. Reinstalling creates a new schema alongside it.'),
     ].filter(Boolean).join('\n') : '';
     const temporary = reused && direction?.endsWith('-emby') ? tr('Conversion also uses a temporary SQLite database.') : '';
     const database = plan.databaseBytes ? ['SQLite', capacity(plan.databaseBytes),

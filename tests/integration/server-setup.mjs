@@ -170,6 +170,8 @@ test('migration back actions discard consent, recheck changed inputs and cancel 
       active = randomUUID();
       return { id: active, plan: { direction, output: '/local/New', source: '/local/Original', serverId,
         originalLogins: true, managerAccounts: [], embyAccounts: [], metadataMode: 'reuse', availableBytes: '1024',
+        retainedPostgresBytes: '2097152', earlierPostgres: { count: 2, bytes: '5242880' },
+        setupPostgres: { count: 3, bytes: '3145728' },
         storage: { ready: true, folders: [{ root, identityRoot: '/old/films', status: 'readable' }] } } };
     }, true);
     let step = flow.page;
@@ -191,6 +193,8 @@ test('migration back actions discard consent, recheck changed inputs and cancel 
     await visit({ source: 'Original', name: 'New', stopped: true, separateMetadata: true, metadataFolder: 'artwork' });
     await visit({ folder0: '/mnt/films' });
     assert.equal(step.title, 'Review migration');
+    assert.match(step.description, /Earlier PostgreSQL catalogs \(2\) · 5.00 MiB/);
+    assert.match(step.description, /PostgreSQL setup databases \(3\) · 3.00 MiB/);
     await visit(back);
     assert.equal(defaultValuesForSchema(step.schema).folder0, '/mnt/films');
     await visit({ folder0: '/mnt/updated' });
@@ -1920,6 +1924,7 @@ test('production setup from the client survives a stopped database export and a 
         assert.match(await steps.innerText(), /Metadata files · \d+/);
         assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB/);
         assert.match(await steps.innerText(), /Keep the previous PostgreSQL database/);
+        assert.match(await steps.innerText(), /PostgreSQL setup databases \(1\) · [\d.]+ [KMG]iB/);
         assert.ok(!(await steps.innerText()).includes(second));
         assert.ok((await steps.innerText()).includes(join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata')));
         assert.match(await steps.innerText(), /No extra copy of the original database or artwork/);
