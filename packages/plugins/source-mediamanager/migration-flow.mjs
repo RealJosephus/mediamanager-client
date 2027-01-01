@@ -4,6 +4,7 @@ import labels from '../media-browser-labels.mjs';
 import access from '../access-labels.mjs';
 import messages from './migration-labels.mjs';
 import { migrationRoute } from './migration-route.mjs';
+import { reviewEmbyAccounts, uploadEmbyAccounts } from './migration-accounts.mjs';
 import { connectionCopy, serverPage } from '../connection-copy.mjs';
 
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceConnectionPage} Page */
@@ -938,8 +939,12 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       admins.length ? admins : embyAccounts.filter(a => a.administrator === undefined);
     if (embyAccounts.length && !accounts.length) return show(3, 'Review on the server', [reason('no-owner')]);
     const onlyAdmin = direction === 'from-emby' && admins.length === 1 ? admins[0] : undefined;
-    if (users.length > 110 || accounts.length > 1000)
+    if (direction === 'from-emby' && accounts.length > 1000)
       return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
+    if (users.length && (direction !== 'to-emby' || users.length > accounts.length)) throw Error('response');
+    const pagedAccounts = users.length > 12 || users.length > 0 && accounts.length > 64;
+    /** @type {Record<string, string>} */
+    let mapped = {};
     /** @type {Field[]} */
     const fields = [];
     // The host normally defaults a select to its first option. An arbitrary
@@ -972,7 +977,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       fields.push({ id: 'password', label: tr('New password'), kind: 'secret', autocomplete: 'new-password', required: true, visibleWhen },
         { id: 'repeat', label: tr('Repeat new password'), kind: 'secret', autocomplete: 'new-password', confirmSecret: 'password', required: true, visibleWhen });
     }
-    users.forEach((user, i) => {
+    if (!pagedAccounts) users.forEach((user, i) => {
       const match = accounts.find(a => a.id === user.id && a.name === user.name);
       fields.push(person('user' + i, clean(user.name) + ' · ' + clean(user.id) + ' → Emby', match, user.name));
     });
@@ -1069,6 +1074,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       !firstRun && copyEstimate ? { kind: 'note', text: copyEstimate } : '',
       route.inbound && (firstRun || !copyEstimate) ? tr('PostgreSQL needs additional space for the imported data, indexes and logs.') : '',
       folderList, mounts,
+      pagedAccounts ? { kind: 'fact', label: tr('Account settings'), text: String(users.length) } : '',
       signIn(plan.restoredServerId),
       onlyAdmin && !current && !original.length ? tr('Administrator') + ' · ' + clean(onlyAdmin.name) : '',
       direction === 'from-emby' && admins.length > 1 && original.length
@@ -1095,7 +1101,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const back = route.inbound && locations.length ? () => mapFolders(route, id, plan, '', [], !!paged) : reopenFolders;
     const backLabel = route.inbound && locations.length ? 'Media folders' : 'Folders';
     /** @type {Flow['submit']} */
-    const execute = async (values, signal) => {
+    const execute = async (submitted, signal) => {
+      const values = pagedAccounts ? { ...submitted, ...mapped } : submitted;
       if (remote && (plan.wholeInstance ? values.transferInstance : values.transfer) !== true)
         return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
       if (!values.confirm || reused && !values.exclusive || empty && !values.allowEmpty)
@@ -1107,9 +1114,24 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           return review(route, id, plan, reason('password'), values);
         if (values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'), values);
       }
-      const pairs = users.map((user, i) => [user.id, values['user' + i]]);
+      const pairs = users.map((user, i) => {
+        const selected = values['user' + i];
+        if (typeof selected !== 'string') throw Error('invalid-setting');
+        return [user.id, selected];
+      });
       if (new Set(pairs.map(pair => pair[1])).size !== pairs.length)
         return review(route, id, plan, tr('Choose a different Emby account for each person.'), values);
+      let accountCursor;
+      if (pairs.length > 512) {
+        const batch = await uploadEmbyAccounts(id, pairs, signal, send);
+        if (batch.problem !== undefined) {
+          if (batch.problem === 'changed' && reopenFolders) return reopenFolders(reason('changed'));
+          return review(route, id, plan, batch.problem === 'interrupted'
+            ? tr('The server did not confirm the accounts. Check the connection and try again.')
+            : reason(batch.problem), values);
+        }
+        accountCursor = batch.cursor;
+      }
       running = id;
       failedImport = route.inbound ? plan : undefined;
       delivery = remote ? plan : undefined;
@@ -1121,7 +1143,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           ...retain ? { keepOwner: true, owner: current.id } : existing ? { useEmbyLogin: true, owner: existing.id } :
             direction === 'from-emby' && accounts.length > 0 && {
               owner: onlyAdmin?.id ?? values.owner, password: values.password, repeat: values.repeat },
-          ...!firstRun && { users: Object.fromEntries(pairs) } }, signal);
+          ...accountCursor ? { accountCursor } : !firstRun && { users: Object.fromEntries(pairs) } }, signal);
         if (started.problem && !started.state && !started.id) {
           running = '';
           delivery = undefined;
@@ -1147,15 +1169,27 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       const compact = lines => paged ? lines.filter(line => typeof line === 'string' || !alerts.includes(line))
         .map(line => line === folderList ? count : line) : lines;
       const step = show(3, 'Review migration', compact(summary), fields, fresh ? 'Create server' : 'Start migration', execute);
-      const decision = previous ? navigable(step, paged ? 'Previous page' : backLabel, previous) : step;
+      const decision = previous ? navigable(step, paged || pagedAccounts ? 'Previous page' : backLabel, previous) : step;
       if (!firstRun || !decision.schema) return decision;
       const text = connectionCopy(...compact(details)).description;
       if (text.length > 8192) return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
       return { ...decision, details: { label: tr('Server details'), text } };
     }
-    if (!paged) return confirmReview(back);
+    /** @param {(() => Page) | undefined} previous @returns {Page} */
+    function matchAccounts(previous) {
+      if (!pagedAccounts) return confirmReview(previous);
+      return reviewEmbyAccounts({ users, accounts, prior, retry: !!problem, note: signIn(), clean, tr,
+        back: previous, display(title, lines, inputs, next, proceed, goBack) {
+          const step = show(3, title, lines, inputs, next, async values => proceed(values));
+          return goBack ? navigable(step, 'Previous page', goBack) : step;
+        }, finish(goBack, selections) {
+          mapped = selections;
+          return confirmReview(goBack);
+        } });
+    }
+    if (!paged) return matchAccounts(back);
     return readFolders(locations.flatMap((folder, i) => folderBlocks(folder, i, folderText(folder))),
-      back, backLabel, confirmReview, !!problem);
+      back, backLabel, matchAccounts, !!problem);
   }
   /** @param {ReturnType<typeof migrationRoute>} route
    * @param {Locations} settings

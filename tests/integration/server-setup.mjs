@@ -760,6 +760,94 @@ test('Emby account choices use confirmed roles and identities, never the first a
   assert.equal(defaultValuesForSchema(duplicate.schema).user1, owner.id);
 });
 
+test('a large Emby account review searches, repairs duplicates across pages and retries an interrupted upload', async () => {
+  const signal = new AbortController().signal;
+  const id = randomUUID(), direction = 'to-emby';
+  const accounts = Array.from({ length: 1100 }, (_, i) => ({ id: randomUUID(), name: 'Viewer ' + i }));
+  const users = accounts.map(account => ({ ...account }));
+  users[0].id = randomUUID();
+  const batches = [], executed = [];
+  let cursor, accepted = 0;
+  const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+    assert.ok(JSON.stringify(body).length <= 65536);
+    if (body.action === 'status') return { state: 'idle', workspace: '/local', template: true };
+    if (body.action === 'review') return { id, plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
+      availableBytes: '1024', managerAccounts: users, embyAccounts: accounts } };
+    assert.equal(body.id, id);
+    if (body.action === 'accounts') {
+      assert.equal(body.confirm, undefined);
+      if (!body.cursor) accepted = 0;
+      else assert.equal(body.cursor, cursor);
+      batches.push(body.pairs.length);
+      for (const [source, target] of body.pairs) {
+        assert.equal(source, users[accepted].id);
+        assert.equal(target, accounts[accepted++].id);
+      }
+      cursor = randomUUID();
+      if (batches.length === 2) throw Error('disconnected');
+      return { id, cursor, accepted };
+    }
+    assert.equal(body.action, 'execute');
+    assert.equal(body.accountCursor, cursor);
+    assert.equal(body.users, undefined);
+    assert.equal(body.confirm, true);
+    assert.equal(accepted, users.length);
+    executed.push(body);
+    return { id, direction, state: 'running' };
+  });
+  await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
+  let step = await flow.submit({ stopped: true, name: 'new' }, signal);
+  async function submit(changes = {}) {
+    assert.ok(validateUiSchema(step.schema).valid);
+    assert.ok(JSON.stringify(step.schema).length <= 512 * 1024);
+    const values = defaultValuesForSchema(step.schema);
+    if (step.title !== 'Review migration') assert.equal(values.confirm, undefined);
+    step = await flow.submit(pluginInputValues(step.schema, { ...values, ...changes }), signal);
+  }
+  assert.equal(step.title, 'Account settings');
+  assert.equal(defaultValuesForSchema(step.schema).user0, 'search');
+  assert.equal(defaultValuesForSchema(step.schema).user1, accounts[1].id);
+  await submit();
+  assert.equal(step.title, 'Choose an Emby account');
+  await submit({ target: 'next' });
+  assert.match(step.description, /33–64/);
+  await submit({ target: 'previous' });
+  await submit({ filter: 'missing' });
+  assert.match(step.description, /No matching accounts/);
+  await submit({ filter: accounts[0].id.toUpperCase() });
+  await submit({ target: accounts[0].id });
+  assert.equal(defaultValuesForSchema(step.schema).user0, accounts[0].id);
+  await submit();
+  await submit({ user12: 'search' });
+  await submit({ target: accounts[0].id });
+  await submit();
+  assert.match(step.description, /different Emby account/);
+  assert.ok(step.description.includes(users[0].id) && step.description.includes(users[12].id));
+  await submit({ navigation: 'back' });
+  assert.equal(defaultValuesForSchema(step.schema).user0, accounts[0].id);
+  await submit();
+  assert.equal(defaultValuesForSchema(step.schema).user12, accounts[0].id);
+  await submit({ user12: accounts[12].id });
+  for (let page = 2; page < Math.ceil(users.length / 12); page++) {
+    assert.equal(step.title, 'Account settings');
+    await submit();
+  }
+  assert.equal(step.title, 'Review migration');
+  assert.equal(defaultValuesForSchema(step.schema).confirm, false);
+  await submit({ navigation: 'back' });
+  assert.equal(step.title, 'Account settings');
+  await submit();
+  assert.deepEqual(batches, []);
+  await submit({ confirm: true });
+  assert.match(step.description, /did not confirm the accounts/);
+  assert.equal(defaultValuesForSchema(step.schema).confirm, false);
+  assert.equal(executed.length, 0);
+  await submit({ confirm: true });
+  assert.deepEqual(batches, [512, 512, 512, 512, 76]);
+  assert.equal(executed.length, 1);
+  assert.equal(step.title, 'Migration in progress');
+});
+
 test('mount repair pinpoints only affected folders and never displays an unapproved path', async () => {
   const signal = new AbortController().signal;
   const id = randomUUID(), direction = 'from-jellyfin';
