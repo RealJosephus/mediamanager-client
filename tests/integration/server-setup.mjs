@@ -631,7 +631,9 @@ test('a lost activation response verifies the address before sign-in and keeps t
       assert.equal(page.submitLabel, undefined);
       assert.deepEqual(sent, ['status', 'activate', 'status']);
     } else {
-      assert.match(page.description, /address and port.*8097.*\/previous.*save changes/s);
+      assert.match(page.description, /address and port.*8097.*save changes/s);
+      assert.doesNotMatch(page.description, /\/previous|MEDIAMANAGER_TARGET/);
+      assert.match(page.details.text, /\/previous.*MEDIAMANAGER_TARGET.*database and artwork.*not merged/s);
       assert.ok(page.description.includes(serverId));
       assert.doesNotMatch(page.description, /sign in with a Jellyfin account/);
       const verified = await flow.submit({}, signal);
@@ -1637,7 +1639,14 @@ async function blankSetup(t, mode) {
     assert.doesNotMatch(warning, /sign in with the account and password/);
     assert.equal(await login.count(), 0);
     assert.deepEqual(writes.slice(sent), ['/Startup/Import']);
+    assert.ok(await button('Check progress').evaluate(node => {
+      const box = node.getBoundingClientRect(), body = node.closest('.connection-body').getBoundingClientRect();
+      return box.top >= Math.max(0, body.top) && box.bottom <= Math.min(innerHeight, body.bottom);
+    }), 'The retry action must be fully visible before scrolling');
     await setupScreen(page, 'recovery-wrong-server');
+    await steps.locator('details summary').click();
+    assert.match(await steps.innerText(), /Previous server settings.*previous-.*\.json.*MEDIAMANAGER_TARGET.*not merged/s);
+    await steps.locator('details summary').click();
   } finally {
     page.off('request', observeDestination);
     await unrelated.close();

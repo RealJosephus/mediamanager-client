@@ -488,6 +488,9 @@ test('a first import returns to sign-in only after the same address serves the r
       assert.match(stalled.description!, /could not be verified/);
       assert.match(stalled.description!, /HTTP · 8097\s+HTTPS · 8921\s+\/relocated/);
       assert.match(stalled.description!, /Imported · destination/);
+      assert.equal(stalled.blocks?.[0]?.kind, 'warning');
+      assert.doesNotMatch(stalled.description!, /\/private/);
+      assert.match(stalled.details!.text, /\/private.*MEDIAMANAGER_TARGET/s);
       assert.ok(!JSON.stringify(stalled).includes(ticket));
       assert.equal(stalled.returnToSignIn, undefined);
       assert.equal(stalled.pollIntervalMs, undefined);

@@ -412,11 +412,12 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (!target || !okay && !followUps || !direction?.startsWith('from-'))
       return show(4, okay ? 'Verification complete' : 'Review on the server', lines);
     const keep = tr('Keep both instances. Before switching back, save changes made since the switch.');
-    const details = [clean(target.serverName) + ' · ' + clean(target.serverId),
+    const identity = [clean(target.serverName) + ' · ' + clean(target.serverId),
       'HTTP · ' + clean(target.httpPort) + (target.httpsPort ? '  HTTPS · ' + clean(target.httpsPort) : '') +
-        (target.baseUrl ? '\n' + clean(target.baseUrl) : ''),
-      tr('Previous server settings') + '\n' + clean(target.previous),
+        (target.baseUrl ? '\n' + clean(target.baseUrl) : '')];
+    const previousSettings = [tr('Previous server settings') + '\n' + clean(target.previous),
       tr('To switch back, stop both servers. Use MEDIAMANAGER_TARGET with the previous settings only if the database and artwork still match. Changes are not merged.')];
+    const details = [...identity, ...previousSettings];
     const change = { ...toggle('switchServer', 'Restart with the imported server and sign in again'),
       defaultValue: awaitingConsent };
     const network = { ...toggle('remote', 'I approve remote access as configured on the imported server.'),
@@ -469,12 +470,17 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         if (reply && (reply.id !== running || reply.state !== 'switching')) return outcome(data, reason(reply.problem));
         // A probe may reach a different installation after a port or routing
         // change. Do not mix a credential prompt with an identity warning.
+        // Keep the address and retry action in view on a phone. Preserve the
+        // exact rollback file and instructions in the same disclosure as the
+        // pre-switch review, including when a probe times out.
+        const rollback = firstRun && probe ? previousSettings.join('\n\n') : '';
         const next = show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
-          probe ? '' : signIn(result.restoredServerId), actions, ...details, keep]);
+          probe ? '' : signIn(result.restoredServerId), actions, ...(rollback ? identity : details), keep]);
         if (!probe) return next;
-        switching = { expected: target.serverId, page: next, attempts: 0,
+        const progress = rollback ? { ...next, details: { label: tr('Server details'), text: rollback } } : next;
+        switching = { expected: target.serverId, page: progress, attempts: 0,
           verified: [signIn(result.restoredServerId), actions, ...details, keep] };
-        return reconnect(next);
+        return reconnect(progress);
       });
     if (!firstRun || !decision.schema) return decision;
     const text = [resumeHint,
@@ -986,19 +992,21 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       }
       if (state === 'ambiguous') {
         switching = undefined;
-        return show(4, 'Review on the server', [
-          tr('The server ID cannot distinguish these installations. Check the active instance on the host before signing in.'),
+        const review = show(4, 'Review on the server', [
+          warning(tr('The server ID cannot distinguish these installations. Check the active instance on the host before signing in.')),
           current.page.description ?? '',
         ]);
+        return { ...review, ...current.page.details && { details: current.page.details } };
       }
       if (state === 'other' || ++current.attempts >= 20) {
         const message = state === 'other'
           ? tr('This address is serving a different server or setup is incomplete. Do not enter your password.')
           : tr('The new server could not be verified. Check its address and port before signing in.');
-        return show(4, 'Review on the server', [message, current.page.description ?? ''], [], 'Check progress', async (_, next) => {
+        const review = show(4, 'Review on the server', [warning(message), current.page.description ?? ''], [], 'Check progress', async (_, next) => {
           current.attempts = 0;
           return poll(next);
         });
+        return { ...review, ...current.page.details && { details: current.page.details } };
       }
       if (state === 'previous' && current.attempts > 2) {
         const previous = await status(signal);
