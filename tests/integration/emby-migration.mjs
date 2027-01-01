@@ -159,7 +159,7 @@ async function movieItem(request, user) {
     await sleep(400);
   }
 }
-async function filmMetadata(request, user, item, edited) {
+async function filmMetadata(request, user, item, edited, locked = edited) {
   const detail = await (await request('Users/' + user.Id + '/Items/' + item.Id)).json();
   assert.equal(detail.Id, item.Id);
   assert.equal(detail.Name, filmTitle);
@@ -169,10 +169,10 @@ async function filmMetadata(request, user, item, edited) {
   assert.equal(detail.OfficialRating, 'PG');
   assert.equal(detail.ProviderIds.Imdb, imdbId);
   assert.equal(detail.LockData, true);
-  assert.deepEqual((detail.LockedFields ?? []).toSorted(), edited ? ['Name', 'Overview'] : []);
+  assert.deepEqual((detail.LockedFields ?? []).toSorted(), locked ? ['Name', 'Overview'] : []);
 }
 
-async function editFilm(page, step) {
+async function editFilm(page, step, request, user, item) {
   const previous = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 640 });
   const sheet = page.locator('.detail-sheet[open]');
@@ -193,9 +193,19 @@ async function editFilm(page, step) {
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await panel.getByRole('button', { name: 'Apply changes', exact: true }).click();
   await panel.getByText('Changes saved.', { exact: true }).waitFor();
+  // The settings section commits the locks alone. The pending title must
+  // survive the new revision until the user confirms it on exit.
+  const pending = panel.getByRole('region', { name: 'Review changes' });
+  await pending.getByRole('button', { name: 'Original title', exact: true }).waitFor();
+  assert.equal(await pending.getByRole('listitem').count(), 1);
+  await filmMetadata(request, user, item, false, true);
   await setupScreen(page, step + '-field-locks', 'Review saved field locks');
   await panel.locator('.mm-topbar-end').getByRole('button', { name: 'Back to library' }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Save changes before leaving?' });
+  await confirm.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  await panel.waitFor({ state: 'detached' });
   await sheet.getByRole('heading', { name: filmTitle, exact: true }).waitFor();
+  await filmMetadata(request, user, item, true);
   await page.setViewportSize(previous);
 }
 
@@ -556,8 +566,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
               await sheet.locator('.detail-summary .detail-synopsis').getByText(plot, { exact: true }).waitFor();
               await tab.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
               if (!again) {
-                await editFilm(tab, prefix);
-                await filmMetadata(request, result.User, item, true);
+                await editFilm(tab, prefix, request, result.User, item);
                 await sheet.getByRole('button', { name: 'Favorite', exact: true }).click();
               }
               await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
