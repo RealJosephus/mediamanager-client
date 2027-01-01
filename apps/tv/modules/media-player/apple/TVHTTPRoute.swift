@@ -81,8 +81,7 @@ final class TVNetworkProtocol: URLProtocol, URLSessionDataDelegate, @unchecked S
     private let lock = NSLock()
     private var active: URLSession?
     // URLSession invokes our delegate on a private queue. Deliver protocol
-    // events on the client's loading loop, where a followed redirect can
-    // stop this instance before the old response or EOF is forwarded.
+    // events on the client's loading loop in delegate order.
     private var deliver: (@escaping @Sendable () -> Void) -> Void = { $0() }
 
     static func configuration() -> URLSessionConfiguration {
@@ -152,14 +151,19 @@ final class TVNetworkProtocol: URLProtocol, URLSessionDataDelegate, @unchecked S
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        // Leave the redirect decision to the originating session, including
-        // fetch redirect=manual and host-side plugin authorization checks.
-        // A declined redirect still needs the original 3xx response and
-        // body. When it follows, the parent retires this load itself.
+        // Expo sets this URLProtocol property for both manual and error mode.
+        // React Native follows redirects. The parent delegate can decide
+        // asynchronously, so stopLoading is too late to fence off the 3xx
+        // body from the next response on a following request.
+        let keepResponse = URLProtocol.property(forKey: "shouldFollowRedirects", in: self.request) as? Bool == false
         deliver { [self] in
-            if live { client?.urlProtocol(self, wasRedirectedTo: request, redirectResponse: response) }
-            // The child must never contact the redirect target itself.
+            guard live else { completionHandler(nil); return }
+            let retired = keepResponse ? nil : retire()
+            client?.urlProtocol(self, wasRedirectedTo: request, redirectResponse: response)
+            // Only the parent may open the target. Manual fetch keeps the
+            // response for the caller's own destination authorization.
             completionHandler(nil)
+            retired?.invalidateAndCancel()
         }
     }
 

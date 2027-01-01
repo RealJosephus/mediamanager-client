@@ -9,6 +9,15 @@ private final class ManualRedirects: NSObject, URLSessionTaskDelegate, @unchecke
     }
 }
 
+private final class DelayedRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        // Hold the delegate while the child can already read the entire 302.
+        Thread.sleep(forTimeInterval: 0.1)
+        completionHandler(request)
+    }
+}
+
 final class MediaDownloadTests: XCTestCase {
     func testOfflineRecoveryRetainsTheCommittedPrefixOnly() throws {
         let files = FileManager.default
@@ -81,11 +90,14 @@ final class MediaDownloadTests: XCTestCase {
         wait(for: [hello], timeout: 15)
         socket.close()
 
-        func fetch(_ url: URL, accepted: Bool, destination: URL? = nil) {
+        func fetch(_ url: URL, accepted: Bool, destination: URL? = nil, following: URLSession? = nil) {
             let done = expectation(description: url.host ?? "")
-            var request = URLRequest(url: url)
+            let request = NSMutableURLRequest(url: url)
+            if following != nil {
+                URLProtocol.setProperty(true, forKey: "shouldFollowRedirects", in: request)
+            }
             request.setValue("Basic untrusted", forHTTPHeaderField: "Proxy-Authorization")
-            session.dataTask(with: request) { data, response, error in
+            (following ?? session).dataTask(with: request as URLRequest) { data, response, error in
                 if accepted {
                     XCTAssertNil(error, url.path)
                     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, url.path)
@@ -101,10 +113,14 @@ final class MediaDownloadTests: XCTestCase {
         }
         let delivery = try XCTUnwrap(URL(string: "https://tv-proxy.invalid/delivery"))
         let manual = URLSession(configuration: config, delegate: ManualRedirects(), delegateQueue: nil)
-        defer { manual.invalidateAndCancel() }
+        let delayed = URLSession(configuration: config, delegate: DelayedRedirects(), delegateQueue: nil)
+        defer { manual.invalidateAndCancel(); delayed.invalidateAndCancel() }
         for _ in 0..<5 {
             let reviewed = expectation(description: "source plugin receives the original redirect for authorization")
-            manual.dataTask(with: delivery) { data, response, error in
+            // Match ExpoURLSessionTask's non-wire request property.
+            let request = NSMutableURLRequest(url: delivery)
+            URLProtocol.setProperty(false, forKey: "shouldFollowRedirects", in: request)
+            manual.dataTask(with: request as URLRequest) { data, response, error in
                 XCTAssertNil(error)
                 let redirect = response as? HTTPURLResponse
                 XCTAssertEqual(redirect?.url, delivery)
@@ -115,6 +131,7 @@ final class MediaDownloadTests: XCTestCase {
             }.resume()
             wait(for: [reviewed], timeout: 15)
             fetch(delivery, accepted: true, destination: complete)
+            fetch(delivery, accepted: true, destination: complete, following: delayed)
         }
         fetch(complete, accepted: true)
         fetch(try XCTUnwrap(URL(string: "https://tv-mismatch.invalid/complete")), accepted: false)
