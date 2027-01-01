@@ -11,6 +11,11 @@ on:
       - 'packages/libmedia-custom/src/native-playback.ts'
       - 'packages/libmedia-custom/src/playback-presentation.ts'
       - 'tests/mobile/android-*.mjs'
+      - 'tests/integration/migration-server.mjs'
+      - 'tests/browser/library-controls.mjs'
+      - 'packages/plugins/media-browser-access.mjs'
+      - 'packages/plugins/media-browser-setup.mjs'
+      - 'apps/web/src/server-login.tsx'
       - 'tests/mobile/enable-emulator-kvm.sh'
       - 'tests/mobile/mobile-fixture.mjs'
       - 'tests/mobile/playback-page.mjs'
@@ -26,6 +31,18 @@ jobs:
   chrome:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: validation
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: local-setup-validation
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U validation"
+          --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,7 +71,15 @@ jobs:
           pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
           npm run build-avplayer
       - run: node --test tests/mobile/android-launcher.test.mjs
-      - name: Play twenty titles in Chrome and from the Android launcher
+      - run: pnpm --filter @mediamanager/web build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/mediamanager
+          path: .test-input/server
+          persist-credentials: false
+      - run: npm ci --bin-links=false --ignore-scripts && npm run build
+        working-directory: .test-input/server
+      - name: Verify Chrome and launcher playback, server setup and account recovery
         env:
           LIBMEDIA_DIST: .test-input/libmedia/dist
         run: |
@@ -87,6 +112,15 @@ jobs:
             adb exec-out screencap -p > .test-output/android-launcher.png
             exit 1
           }
+          MEDIAMANAGER_SERVER_ROOT="$GITHUB_WORKSPACE/.test-input/server" \
+            MEDIAMANAGER_TEST_POSTGRES="postgresql://validation:local-setup-validation@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres" \
+            node --test tests/mobile/android-setup.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-chrome-setup
+          path: .test-output/android-setup
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
