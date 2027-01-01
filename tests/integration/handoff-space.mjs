@@ -72,7 +72,7 @@ export async function watchHandoff(work, artwork, name, receiver) {
         }
         if (info.isDirectory()) {
           for (const entry of await readdir(file)) {
-            // The receiver's private parent also holds SSH credentials.
+            // Count only this delivery and its in-progress SQLite files.
             if (destination && file === root && entry !== basename(receiver.output) &&
                 !/^\.mediamanager-[a-f0-9-]{36}\.db(?:-wal|-shm|-journal)?$/.test(entry)) continue;
             await visit(join(file, entry));

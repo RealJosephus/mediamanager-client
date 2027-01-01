@@ -13,7 +13,7 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
 import { makeSeriesFixture } from './series.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
-import { receiverFixture } from './ssh-receiver.mjs';
+import { receiverFixture, transferImage } from './ssh-receiver.mjs';
 import { handoffCategory, receiverCategory, watchHandoff } from './handoff-space.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
@@ -1831,7 +1831,7 @@ test('production setup from the client survives a stopped database export and a 
   assert.equal(restored.serverId, seed.serverId);
   await visit(second, false);
 
-  async function guided(topic, name, extra, receiver) {
+  async function guided(topic, name, extra, receiver, container) {
     const inbound = topic === 'from-jellyfin';
     let seedSchema = second;
     const source = { ...environment, ...receiver?.environment, MEDIAMANAGER_POSTGRES_SCHEMA: seedSchema,
@@ -1841,7 +1841,7 @@ test('production setup from the client survives a stopped database export and a 
     const port = inbound ? Number((await readFile(join(extra, 'config/network.xml'), 'utf8'))
       .match(/<InternalHttpPort>(\d+)<\/InternalHttpPort>/)?.[1]) : 0;
     if (inbound) assert.ok(port > 0);
-    let runtime = await migrationServer(t, source, receiver ? undefined : work, port, inbound ? 'after-handoff' : false);
+    let runtime = await migrationServer(t, source, receiver ? undefined : work, port, inbound ? 'after-handoff' : false, container);
     const { base, info } = runtime;
     if (inbound) {
       const current = JSON.parse(await readFile(join(work, 'current.json'), 'utf8'));
@@ -1916,6 +1916,15 @@ test('production setup from the client survives a stopped database export and a 
       if (receiver) {
         await steps.getByRole('button', { name: /Access.*On the selected server/ }).click();
         await page.getByRole('option', { name: 'Between computers' }).click();
+        if (container) {
+          await steps.getByRole('button', { name: /Source.*MediaManager.*Native installation/ }).click();
+          await page.getByRole('option', { name: 'Docker container' }).click();
+        }
+        if (receiver.image) {
+          await steps.getByRole('button', { name: /Destination.*Jellyfin.*Native installation/ }).click();
+          await page.getByRole('option', { name: 'Docker container' }).click();
+          await setupScreen(page, 'jellyfin-' + name + '-deployment');
+        }
       }
       await button('Continue').click();
       if (receiver?.wholeInstance) {
@@ -1973,7 +1982,7 @@ test('production setup from the client survives a stopped database export and a 
         if (receiver.wholeInstance) {
           assert.match(plan, /accounts, configuration, artwork, cache, logs, plugins and private databases/);
           assert.doesNotMatch(plan, /only the database/);
-          await setupScreen(page, 'jellyfin-ssh-review');
+          await setupScreen(page, receiver.image ? 'jellyfin-' + name + '-review' : 'jellyfin-ssh-review');
         }
         const consent = steps.getByRole('switch', { name: /I approve sending/ });
         const outage = steps.getByRole('switch', { name: /I approve a brief outage/ });
@@ -2102,7 +2111,7 @@ test('production setup from the client survives a stopped database export and a 
           for (const file of ['config/network.xml', 'data/data/device.txt', 'data/data/extension/private.db'])
             assert.deepEqual(await readFile(join(target, file)), await readFile(join(root, file)));
           assert.match(await readFile(join(target, 'config/system.xml'), 'utf8'), /Studio/);
-          await setupScreen(page, 'jellyfin-ssh-done');
+          await setupScreen(page, receiver.image ? 'jellyfin-' + name + '-done' : 'jellyfin-ssh-done');
         }
         const db = new DatabaseSync(receiver.wholeInstance ? join(target, 'data/data/jellyfin.db') : receiver.output, { readOnly: true });
         try {
@@ -2209,8 +2218,15 @@ test('production setup from the client survives a stopped database export and a 
   await guided('to-jellyfin', 'ssh', undefined, receiver);
   await mkdir(join(root, 'data/data/extension'));
   await writeFile(join(root, 'data/data/extension/private.db'), Buffer.from([0, 0x7f, 0xff, 13, 10]));
-  const whole = await receiverFixture(t, seed.serverId, [{ root: films }, { root: extras, allowEmpty: true }, { root: series }]);
+  const libraries = [{ root: films }, { root: extras, allowEmpty: true }, { root: series }];
+  const whole = await receiverFixture(t, seed.serverId, libraries);
   await guided('to-jellyfin', 'ssh-complete', undefined, whole);
+  const image = transferImage();
+  t.diagnostic('SSH transfer runtime ' + image);
+  const databaseTarget = await receiverFixture(t, seed.serverId, undefined, image);
+  await guided('to-jellyfin', 'ssh-docker', undefined, databaseTarget);
+  const instanceTarget = await receiverFixture(t, seed.serverId, libraries, image);
+  await guided('to-jellyfin', 'ssh-docker-complete', undefined, instanceTarget, { image, movies, ssh: instanceTarget.sender });
   const native = await guided('to-jellyfin', 'native');
   // Inspect the persisted identity before a scan can replace the record.
   // Its configuration moved with the instance. Its media did not move.

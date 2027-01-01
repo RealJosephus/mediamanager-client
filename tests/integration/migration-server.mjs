@@ -21,30 +21,35 @@ export async function verifyRemoval(docker, name) {
   }
 }
 
-// Mount the same tested build in each disposable container. Only the data
-// directory and the separate artwork tree can be written by the service.
-function containerServer(env, args, managed, { image, movies, artwork, catalogs }) {
+// Mount the same tested build in each disposable container. The volume holding
+// the server is writable. Movies, stopped catalogs and SSH keys are read-only.
+function containerServer(env, args, managed, { image, movies, artwork, catalogs = [], ssh }) {
   const name = 'manager-setup-' + randomUUID();
   const bind = (source, target = source, readOnly = true) => ['--mount',
     'type=bind,source=' + source + ',target=' + target + (readOnly ? ',readonly' : '')];
   const variables = ['MEDIAMANAGER_POSTGRES', 'MEDIAMANAGER_HTTP_PORT', 'MEDIAMANAGER_DATA_DIR',
-    'MEDIAMANAGER_MIGRATION_WORKSPACE', 'MEDIAMANAGER_MIGRATION_EMBY'];
+    'MEDIAMANAGER_MIGRATION_WORKSPACE', 'MEDIAMANAGER_MIGRATION_EMBY', ...ssh ? [
+      'MEDIAMANAGER_INSTANCE', 'MEDIAMANAGER_STORAGE', 'MEDIAMANAGER_POSTGRES_SCHEMA', 'MEDIAMANAGER_MIGRATION_SSH_CONFIG',
+      'MEDIAMANAGER_MIGRATION_SSH_RECEIVER', 'MEDIAMANAGER_MIGRATION_SSH_INSTANCE_RECEIVER',
+    ] : []];
+  const writable = [managed ?? env.MEDIAMANAGER_MIGRATION_WORKSPACE, ...artwork ? [artwork] : []];
+  const readOnly = [movies, ...catalogs, ...ssh ? [ssh] : []];
   const invoke = (...argv) => execFileSync('docker', argv, { encoding: 'utf8', timeout: 75000 }).trim();
   const child = spawn('docker', ['run', '--name', name, '--init', '--rm', '--network=host', '--read-only',
     '--user', process.getuid() + ':' + process.getgid(), '--cap-drop=ALL', '--security-opt=no-new-privileges',
     '--tmpfs', '/tmp:rw,nosuid,nodev', '--workdir', '/server', '--env', 'HOME=/tmp',
     ...bind(env.MEDIAMANAGER_SERVER_ROOT, '/server'), ...bind(env.MEDIAMANAGER_WEB_DIR, '/web'),
     '--env', 'MEDIAMANAGER_WEB_DIR=/web', ...variables.filter(key => env[key]).flatMap(key => ['--env', key]),
-    ...bind(managed, managed, false), ...bind(artwork, artwork, false), ...bind(movies),
-    ...catalogs.flatMap(folder => bind(folder)), image, 'node', ...args], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    ...writable.flatMap(folder => bind(folder, folder, false)), ...readOnly.flatMap(folder => bind(folder)),
+    image, 'node', ...args], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   return {
     child,
     async verify() {
       const mounts = JSON.parse(invoke('inspect', '--format', '{{json .Mounts}}', name));
-      for (const root of [managed, artwork, movies, ...catalogs]) {
+      for (const root of [...writable, ...readOnly]) {
         const mount = mounts.find(entry => entry.Destination === root);
         assert.equal(mount?.Source, root);
-        assert.equal(mount.RW, root === managed || root === artwork);
+        assert.equal(mount.RW, writable.includes(root));
       }
       const source = env.MEDIAMANAGER_MIGRATION_EMBY;
       if (source) {
