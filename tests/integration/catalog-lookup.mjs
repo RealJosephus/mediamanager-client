@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { channel } from 'node:diagnostics_channel';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,14 +14,27 @@ import managerManifest from '../../packages/plugins/source-mediamanager/manifest
 import jellyfinManifest from '../../packages/plugins/source-jellyfin/manifest.json' with { type: 'json' };
 import embyManifest from '../../packages/plugins/source-emby/manifest.json' with { type: 'json' };
 
-async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
+async function verifyGuideDisconnects(t, hub, slots, postgres, schema, pageContext) {
   const lock = new postgres.Client({ connectionString: process.env.MEDIAMANAGER_TEST_POSTGRES });
   const observer = new postgres.Client({ connectionString: process.env.MEDIAMANAGER_TEST_POSTGRES });
   const table = postgres.escapeIdentifier(schema) + '."BaseItems"';
   await lock.connect();
-  // The scanned runtime also reads BaseItems for scheduled work. Count the
-  // actual navigation statement used by channels, recommendations and both
-  // recording queries. Observe outside the blocker's transaction snapshot.
+  // Scheduled library work can issue the identical navigation statement.
+  // Correlate each real HTTP request with its PostgreSQL backend and still
+  // require the actual statement to be waiting in the database lock queue.
+  const incoming = channel('http.server.request.start'), context = new AsyncLocalStorage();
+  const identify = ({ request }) => context.enterWith(request.headers['x-test-guide-page']);
+  const owners = new Map(), query = postgres.Client.prototype.query;
+  const observed = t.mock.method(postgres.Client.prototype, 'query', function (...args) {
+    const text = typeof args[0] === 'string' ? args[0] : args[0]?.text;
+    if (text?.includes('/* navigation-root-ids */')) {
+      const owner = context.getStore();
+      if (owner) owners.set(this.processID, owner);
+      else owners.delete(this.processID);
+    }
+    return query.apply(this, args);
+  });
+  incoming.subscribe(identify);
   const waiting = async (label, count) => {
     const deadline = Date.now() + 10000;
     for (;;) {
@@ -28,9 +43,11 @@ async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
         FROM pg_locks l JOIN pg_stat_activity a ON l.pid = a.pid
         WHERE NOT l.granted AND l.relation = $1::regclass AND $2 = ANY(pg_blocking_pids(l.pid))`,
       [table, lock.processID]);
-      const readers = rows.filter(row => row.navigation).map(row => row.pid);
-      if (readers.length === count) return readers;
-      assert.ok(Date.now() < deadline, label + ': expected ' + count + ' blocked navigation readers, locks ' + JSON.stringify(rows));
+      const readers = rows.filter(row => row.navigation && owners.has(row.pid)).map(row => row.pid);
+      const current = readers.filter(pid => owners.get(pid) === label);
+      if (readers.length === count && current.length === count - 1 && readers.some(pid => owners.get(pid) === 'retained')) return readers;
+      assert.ok(Date.now() < deadline, label + ': expected ' + count + ' blocked navigation readers, locks ' +
+        JSON.stringify(rows.map(row => ({ ...row, owner: owners.get(row.pid) }))));
       await delay(25, undefined, { signal: t.signal });
     }
   };
@@ -42,7 +59,7 @@ async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
     await observer.connect();
     await lock.query('BEGIN');
     await lock.query('LOCK TABLE ' + table + ' IN ACCESS EXCLUSIVE MODE');
-    retained = hub.liveChannels(slots[0].slotId, 0, false, undefined, kept.signal);
+    retained = pageContext.run('retained', () => hub.liveChannels(slots[0].slotId, 0, false, undefined, kept.signal));
     let releasing = false;
     const premature = retained.then(() => {
       if (!releasing) assert.fail('The retained page returned through the table lock.');
@@ -56,7 +73,7 @@ async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
       ]) {
         const owner = new AbortController();
         const label = pluginId + ' ' + page;
-        const pending = load(owner.signal);
+        const pending = pageContext.run(label, () => load(owner.signal));
         const cancelled = assert.rejects(pending, reason => owner.signal.aborted && reason === owner.signal.reason);
         try {
           const blocked = await Promise.race([waiting(label, readers + 1), premature, cancelled]);
@@ -71,6 +88,9 @@ async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
     assert.ok(Array.isArray((await retained).entries));
     for (const { slotId } of slots) assert.ok(Array.isArray((await hub.liveChannels(slotId)).entries));
   } finally {
+    incoming.unsubscribe(identify);
+    context.disable();
+    observed.mock.restore();
     kept.abort();
     await Promise.all([lock.end(), observer.end()]);
     await retained?.catch(() => {});
@@ -83,6 +103,7 @@ export async function verifyCatalogLookup(t, { provision, address, movie, title,
   const db = new DatabaseSync(':memory:');
   db.exec(await readFile(new URL('../../packages/sqlite-engine/schema/schema.sql', import.meta.url), 'utf8'));
   const requests = [];
+  const pageContext = new AsyncLocalStorage();
   const mediaStore = new ClientMediaStore({
     run(sql, params = []) { db.prepare(sql).run(...params); },
     query: (sql, params = []) => db.prepare(sql).all(...params),
@@ -94,7 +115,11 @@ export async function verifyCatalogLookup(t, { provision, address, movie, title,
       if (pathname.endsWith('/Items/ByProviderIds') || searchParams.has('SearchTerm')) {
         requests.push([plugin, searchParams.get('imdb'), searchParams.get('SearchTerm'), searchParams.get('StartIndex')]);
       }
-      return fetch(input, init);
+      const page = pageContext.getStore();
+      if (!page) return fetch(input, init);
+      const headers = new Headers(init?.headers ?? input.headers);
+      headers.set('x-test-guide-page', page);
+      return fetch(input, { ...init, headers });
     },
   });
   let hub = open();
@@ -129,7 +154,7 @@ export async function verifyCatalogLookup(t, { provision, address, movie, title,
     assert.deepEqual(await order(), [second.slotId, first.slotId, third.slotId]);
     assert.deepEqual(requests, [], 'reopening uses only the saved identities for these accounts');
     await t.test('retiring guide and recording pages cancels only their own SQL readers on all three sources',
-      child => verifyGuideDisconnects(child, hub, slots, postgres, schema));
+      child => verifyGuideDisconnects(child, hub, slots, postgres, schema, pageContext));
     const prefix = (await readFile(file)).subarray(0, 64);
     for (const [index, source] of [manager, jellyfin, emby].entries()) {
       const { slotId, pluginId } = slots[index];
