@@ -12,7 +12,7 @@ import { chromium } from 'playwright';
 import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { beginConnectionFlow } from '../../packages/plugins/source-mediamanager/catalog.mjs';
-import { migrationServer, verifyRemoval } from './migration-server.mjs';
+import { migrationServer, privateWatchHistory, verifyRemoval } from './migration-server.mjs';
 import { metadataScreen, resumeMovie, reviewLine, setupScreen } from './setup-screens.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { watchHandoff } from './handoff-space.mjs';
@@ -398,6 +398,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   const restrictions = { IsAdministrator: false, EnableMediaPlayback: !mayBrowse,
     EnableAllFolders: mayBrowse, EnabledFolders: [], EnableContentDownloading: false, EnableContentDeletion: false };
   let originalId, account, readerId, managerReaderId, managerFilmId;
+  const history = privateWatchHistory(t.signal);
   async function checkReaderLibrary(request, reader, filmId) {
     for (const [key, expected] of Object.entries(restrictions)) {
       if (key !== 'EnabledFolders') assert.equal(reader.Policy[key], expected, key);
@@ -424,6 +425,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     assert.equal(User.Id, expectedId);
     assert.equal(User.Policy.IsAdministrator, false);
     checkPlayback(User);
+    await history(url, { User, AccessToken }, 'absent');
     if (!populated) return;
     const headers = { Authorization: client + ', Token="' + AccessToken + '"' };
     const request = route => fetch(url + '/' + route, { headers, signal: t.signal });
@@ -669,6 +671,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       assert.equal(result.User.Name, name);
       assert.equal(result.User.Policy.IsAdministrator, true);
       assert.equal(result.ServerId, (await (await fetch(base + '/System/Info/Public')).json()).Id);
+      if (again) await history(base, result, 'restored');
       if (populated) {
         const request = async route => {
           const response = await fetch(base + '/' + route, { headers: { Authorization: 'MediaBrowser Token="' + result.AccessToken + '"' } });
@@ -1013,6 +1016,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     assert.equal(reader.Policy.IsDisabled, false);
     assert.equal(reader.Policy.IsAdministrator, false);
     managerReaderId = reader.Id;
+    await history(url, auth, 'record');
     await checkManagerReader(url, managerReaderId);
     // A real local change makes the two credential stores distinguishable.
     // Handback must still sign in to Emby with its original password.
@@ -1066,6 +1070,11 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       assert.equal(reopened.info.Id, managerId);
       assert.equal(reopened.info.StartupWizardCompleted, true);
       await checkManagerReader(reopened.base, managerReaderId);
+      const signedIn = await fetch(reopened.base + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: reviewClient },
+        body: JSON.stringify({ Username: name, Pw: managerPassword }) });
+      assert.equal(signedIn.status, 200);
+      await history(reopened.base, await signedIn.json(), 'restored');
       const browser = await chromium.launch();
       try {
         await checkRetiredPassword(reopened.base);
@@ -1114,10 +1123,12 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="direct", Version="1"' },
         body: JSON.stringify({ Username: name, Pw: credential }) });
       assert.equal(login.status, 200);
-      const { User } = await login.json();
+      const signedIn = await login.json();
+      const { User } = signedIn;
       assert.equal(User.Id, account.Id);
       assert.equal(User.Policy.IsAdministrator, true);
       if (source === returned) assert.equal(User.ServerId, accounts.restoredServerId);
+      await history(url, signedIn, 'absent');
     } finally { await fromCli.close(); }
   }
   await checkSources();

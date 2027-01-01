@@ -10,7 +10,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
-import { migrationServer } from './migration-server.mjs';
+import { migrationServer, privateWatchHistory } from './migration-server.mjs';
 import { verifyFirstStorage } from './first-storage.mjs';
 import { makeSeriesFixture } from './series.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
@@ -1983,6 +1983,7 @@ test('production setup from the client survives a stopped database export and a 
   t.after(() => browser.close());
   const owner = 'Operator', password = randomUUID();
   let userId;
+  const history = privateWatchHistory(t.signal);
   async function visit(name, setup) {
     const runtime = await startProductionInstance({ environment: { ...environment, MEDIAMANAGER_POSTGRES_SCHEMA: name,
       MEDIAMANAGER_WEB_DIR: resolve('apps/web/dist') } });
@@ -2142,6 +2143,7 @@ test('production setup from the client survives a stopped database export and a 
       assert.equal(session.User.Policy.IsAdministrator, true);
       if (setup) userId = session.User.Id;
       else assert.equal(session.User.Id, userId);
+      if (!setup) await history(url, session, name === second ? 'record' : 'restored');
       const folders = await fetch(url + '/Library/VirtualFolders', { headers: { Authorization: 'MediaBrowser Token="' + session.AccessToken + '"' } });
       assert.equal(folders.status, 200);
       const entries = await folders.json();
@@ -2594,6 +2596,7 @@ test('production setup from the client survives a stopped database export and a 
         assert.equal(login.ServerId, seed.serverId);
         assert.equal(login.User.Id, userId);
         assert.equal(login.User.Policy.IsAdministrator, true);
+        await history(base, login, 'restored');
         played = await resumeMovie(browser, base, password, login.User, savedMovie, ticks, 'jellyfin-reinstall', {
           caption: 'Crossing the lake.',
           async inspectDetails(tab) {

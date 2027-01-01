@@ -8,6 +8,61 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
+// Keep the event bodies only in the test process. A fresh client must read
+// the saved state before it attempts a retry, even after a cold restart.
+export function privateWatchHistory(signal) {
+  const originItemId = randomUUID();
+  const event = { eventId: randomUUID(), originServerId: randomUUID(), originProfileId: randomUUID(),
+    originItemId, domain: 'movie', editionKey: 'theatrical', providerIds: { imdb: 'tt0000510' },
+    updatedAt: 1740000000000, played: false, positionSeconds: 148, durationSeconds: 1800 };
+  const favorite = { ...event, eventId: randomUUID(), updatedAt: event.updatedAt + 1, kind: 'favorite',
+    favorite: true, positionSeconds: 0 };
+  let owner;
+  return async (base, login, action) => {
+    const url = base + '/Users/Me/ExternalWatchHistory';
+    const headers = { 'X-Emby-Token': login.AccessToken, 'Content-Type': 'application/json' };
+    async function read() {
+      const response = await fetch(url + '?Domain=movie&Imdb=tt0000510', { headers, signal });
+      assert.equal(response.status, 200);
+      const { Items, NextStartIndex = null } = await response.json();
+      assert.equal(NextStartIndex, null);
+      return Items.filter(row => row.originItemId === originItemId);
+    }
+    if (action === 'absent') {
+      assert.deepEqual(await read(), []);
+      return;
+    }
+    const send = events => fetch(url, { method: 'POST', headers, signal, body: JSON.stringify(events) });
+    const identity = [login.ServerId, login.User.Id];
+    if (action === 'record') {
+      assert.deepEqual(await read(), []);
+      owner = identity;
+      const created = await send([event, favorite]);
+      assert.equal(created.status, 200);
+      assert.deepEqual(await created.json(), { Accepted: 2, Inserted: 2 });
+    } else {
+      assert.equal(action, 'restored');
+      assert.deepEqual(identity, owner);
+    }
+    const records = await read();
+    assert.equal(records.length, 1);
+    const [item] = records;
+    assert.equal(item.originServerId, event.originServerId);
+    assert.equal(item.originProfileId, event.originProfileId);
+    assert.equal(item.editionKey, event.editionKey);
+    assert.deepEqual(item.playback, { eventId: event.eventId, updatedAt: event.updatedAt, played: false,
+      positionSeconds: event.positionSeconds, durationSeconds: event.durationSeconds });
+    assert.deepEqual(item.favorite, { eventId: favorite.eventId, updatedAt: favorite.updatedAt, value: true });
+    const retry = await send([event, favorite]);
+    assert.equal(retry.status, 200);
+    assert.deepEqual(await retry.json(), { Accepted: 2, Inserted: 0 });
+    const changed = await send([{ ...event, positionSeconds: 1 }]);
+    assert.equal(changed.status, 409);
+    await changed.body?.cancel();
+    assert.deepEqual(await read(), records);
+  };
+}
+
 // Docker can return from stop while removal of a detached --rm container
 // is still in progress. Do not mount the volume in another writer until
 // the daemon also reports that the old container is gone.
