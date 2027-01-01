@@ -65,6 +65,7 @@ export function managedBackupExport(request) {
         const status = /** @type {{status?:number}} */ (error)?.status;
         if (status === 401 || status === 403 || error instanceof Error && ['forbidden', 'unauthorized'].includes(error.message)) throw error;
         const message = status === 507 ? tr('Not enough space at the destination.') :
+          status === 422 ? tr('Cannot save the copy. Check write permissions and hard link support at the destination.') :
           status === 409 || status === 412 ? tr('The backup or destination changed. Check for a conflicting file before retrying.') :
           tr('Copy unconfirmed. Check the destination. Copy again to verify an existing file.');
         return { outcome: 'blocked', message, refresh: true };

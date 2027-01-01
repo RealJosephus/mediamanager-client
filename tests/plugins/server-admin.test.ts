@@ -2970,6 +2970,8 @@ test('only the reviewed MediaManager destination can receive a selected archive 
     copies++;
     if (copies === 1) throw Error('connection lost');
     if (copies === 2) throw Object.assign(Error('conflict'), { status: 412 });
+    if (copies === 4) throw Object.assign(Error('unavailable'), { status: 422 });
+    if (copies === 5) throw Object.assign(Error('full'), { status: 507 });
     return Response.json({ ArchiveFileName: archive, Bytes: '721', Sha256: copies === 3 ? 'truncated' : 'a'.repeat(64), AlreadyPresent: true });
   };
   const admin = adminOperations(request, address, { backups: 'required', backupExport: managedBackupExport(request) });
@@ -2978,7 +2980,9 @@ test('only the reviewed MediaManager destination can receive a selected archive 
   assert.ok(!offline.schema.sections.some(section => section.id === 'backupCopy'));
   await assert.rejects(admin.performAdminAction('copyBackup', { copyArchive: archive }, offline.baselineSnapshot), /forbidden/);
   available = true;
-  for (let attempt = 1; attempt <= 4; attempt++) {
+  const expected = [/Copy unconfirmed/, /backup or destination changed/, /Copy unconfirmed/,
+    /write permissions and hard link support/, /Not enough space/, /Existing copy verified/];
+  for (const [index, feedback] of expected.entries()) {
     const form = await load();
     assert.ok(validateUiSchema(form.schema).valid);
     assert.doesNotMatch(JSON.stringify(form), /private-copy-revision/);
@@ -2988,9 +2992,10 @@ test('only the reviewed MediaManager destination can receive a selected archive 
     await assert.rejects(send({ copyArchive: 'other.zip' }), /forbidden/);
     await assert.rejects(send({ copyArchive: archive, copyTarget: '/elsewhere' }), /forbidden/);
     const result = await send({ copyArchive: archive });
-    assert.equal(result.outcome, attempt === 4 ? 'completed' : 'blocked');
+    assert.equal(result.outcome, index === expected.length - 1 ? 'completed' : 'blocked');
+    assert.match(result.message, feedback);
     await assert.rejects(send({ copyArchive: archive }), /configuration-changed/);
-    assert.equal(copies, attempt);
+    assert.equal(copies, index + 1);
   }
   assert.match(String((await load()).values.copyReceipt), /a{64}/);
   latest = '"other"';
