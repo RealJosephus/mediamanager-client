@@ -54,6 +54,7 @@
   }
 
   window.pairing = {
+    invalidate: scene.invalidate,
     async open() {
       video.src = 'clock.webm';
       await video.play();

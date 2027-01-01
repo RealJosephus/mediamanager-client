@@ -321,6 +321,29 @@ test('paused ASS and PGS change display density without changing the viewport or
       return [innerWidth, innerHeight, devicePixelRatio, video.currentTime, video.paused];
     }), [320, 180, density, clock, true]);
     await compareEmbeddedPair(t, page, 'display change', ['PGS', 'ASS'], false, cdp);
+    // Reproduce a late worker repaint while an individual layer is being
+    // examined at its original position, independent of screenshot timing.
+    const [placed, isolated, restored] = await page.evaluate(async () => {
+      const planes = [...document.querySelectorAll('canvas[data-subtitle-slot]')];
+      const offsets = () => planes.map(node => node.style.translate);
+      const before = offsets();
+      const style = document.createElement('style');
+      style.textContent = 'canvas[data-subtitle-slot] { translate: none !important }';
+      document.head.append(style);
+      try {
+        window.pairing.invalidate();
+        await Promise.resolve();
+        const during = offsets();
+        style.remove();
+        window.pairing.invalidate();
+        await Promise.resolve();
+        return [before, during, offsets()];
+      } finally { style.remove(); }
+    });
+    assert.equal(placed.length, 2);
+    assert.notEqual(placed[0], placed[1]);
+    assert.deepEqual(isolated, placed);
+    assert.deepEqual(restored, placed);
     assert.equal(page.workers().length, workers.size);
     assert.ok(page.workers().every(worker => workers.has(worker)));
   }

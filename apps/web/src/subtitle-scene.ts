@@ -267,7 +267,12 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
       }
       const region = ink.element.getBoundingClientRect();
       const sx = ratio * region.width / ink.width, sy = ratio * region.height / ink.height;
-      const dx = ratio * (region.left - box.left - plane.x / cssX), dy = ratio * (region.top - box.top - plane.y / cssY);
+      // An overlay can temporarily suppress translation while a worker
+      // publishes new ink. Undo only the offset present in the measured
+      // rectangle, or a paused cue moves twice on the next paint.
+      const translated = (plane.x || plane.y) && ink.element.ownerDocument.defaultView?.getComputedStyle(ink.element).translate !== 'none';
+      const dx = ratio * (region.left - box.left - (translated ? plane.x / cssX : 0));
+      const dy = ratio * (region.top - box.top - (translated ? plane.y / cssY : 0));
       const src = ink.rects, dst = new Int32Array(solver.memory.buffer, solver.rects(i), 65536 * 4);
       if (src.length > dst.length || src.length % 4) {
         // Never solve a truncated mask. An out-of-range count makes the
