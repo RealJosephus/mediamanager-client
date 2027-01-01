@@ -10,7 +10,7 @@ import { copyFile, mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -286,9 +286,25 @@ test('upstream source plays real media and persists per-account sessions', { tim
       assert.ok(Math.abs(duration - expected) < 0.25, 'Expected ' + name + ' to last ' + expected + 's, got ' + duration);
     }
   });
-  await t.test('two-part movies retain separate playback and resume state', child =>
-    verifyMovieParts(child, reader, parts, plugin.playbackTypes, root.origin,
-      async id => (await admin('Users/' + reader.userId + '/Items/' + id)).json()));
+  await t.test('two-part movies retain separate playback and resume state', async child => {
+    const readItem = async id => (await admin('Users/' + reader.userId + '/Items/' + id)).json();
+    // Emby 4.9 can index cd2 as the main item. Establish the upstream
+    // order independently of the plugin, playback response and downloads.
+    async function readStack(id) {
+      const extra = await (await admin('Videos/' + id + '/AdditionalParts?UserId=' + reader.userId)).json();
+      assert.equal(extra.Items.length, 1);
+      const rows = await Promise.all([readItem(id), readItem(extra.Items[0].Id)]);
+      assert.deepEqual(rows.map(row => row.Id), [id, extra.Items[0].Id]);
+      const names = parts.map(path => join(process.env.SOURCE_SERVER_MEDIA ?? '/media', relative(media, path)).replaceAll('\\', '/'));
+      return rows.map(row => {
+        const path = row.Path ?? row.MediaSources?.find(source => source.Id === row.Id)?.Path;
+        assert.ok(path, 'Expected a file identity from the upstream catalog');
+        return { id: row.Id, index: names.indexOf(path.replaceAll('\\', '/')) };
+      });
+    }
+    await verifyMovieParts(child, reader, parts, plugin.playbackTypes, root.origin,
+      readItem, kind === 'emby' ? readStack : undefined);
+  });
   if (kind === 'emby') await t.test('forced-only playback offers the English rewind sidecar on compatible Emby releases', async child => {
     const path = 'Users/' + reader.userId;
     const initial = (await (await admin(path)).json()).Configuration;

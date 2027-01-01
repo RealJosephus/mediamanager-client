@@ -77,7 +77,7 @@ async function verifyPartDownload(t, open, original, part) {
     validatedResume: resumed.append, requests: requests.length }));
 }
 
-export async function verifyMovieParts(t, source, paths, types, origin, readItem) {
+export async function verifyMovieParts(t, source, paths, types, origin, readItem, readStack) {
   const slotId = 'viewer';
   const client = {
     async details(id, version, slot) {
@@ -93,10 +93,15 @@ export async function verifyMovieParts(t, source, paths, types, origin, readItem
   console.info('Looking up the scanned two-part movie');
   const card = await until('the scanned movie', async () =>
     (await source.browseMovies(title, 0)).entries.find(item => item.title === title));
+  const stack = await readStack?.(card.id);
+  const order = stack ? stack.map(entry => entry.index) : [0, 1];
+  assert.deepEqual([...order].sort(), [0, 1], 'The catalog must list both distinct fixture files exactly once');
+  t.diagnostic(JSON.stringify({ catalogDiscs: order.map(index => index + 1) }));
   const main = await client.details(card.id, undefined, slotId);
   const plan = await videoPlan(client, main, 0, false);
   assert.deepEqual(plan.map(step => step.role), ['main', 'part']);
   assert.notEqual(plan[0].id, plan[1].id);
+  if (stack) assert.deepEqual(plan.map(step => step.id), stack.map(entry => entry.id));
   await t.test('both offline files are authorized originals in the selected order', async child => {
     const selection = downloadableEdition(main);
     assert.ok(selection);
@@ -109,7 +114,7 @@ export async function verifyMovieParts(t, source, paths, types, origin, readItem
       const { url } = await source.downloadSource(item.itemId, item.versionId, mediaSourceId);
       assert.equal(new URL(url).origin, origin);
       await verifyPartDownload(child, request => source.openDownload(item.itemId, item.versionId, { ...request, mediaSourceId }),
-        await readFile(paths[index]), index + 1);
+        await readFile(paths[order[index]]), index + 1);
     }
   });
   const open = async (item, index, position) => {
@@ -119,7 +124,7 @@ export async function verifyMovieParts(t, source, paths, types, origin, readItem
       assert.equal(stream.playMethod, 'DirectPlay');
       assert.equal(stream.mediaSourceId, item.versionId);
       assert.equal(new URL(stream.url).origin, origin);
-      const bytes = await readFile(paths[index]);
+      const bytes = await readFile(paths[order[index]]);
       const start = position ? bytes.length - 2048 : 0;
       const response = await fetch(stream.url, { headers: { Range: 'bytes=' + start + '-' + (start + 2047) }, redirect: 'error' });
       assert.equal(response.status, 206);
@@ -133,7 +138,7 @@ export async function verifyMovieParts(t, source, paths, types, origin, readItem
   };
   for (const [index, step] of plan.entries()) {
     const item = await resolveVideoStep(client, main, step);
-    const expected = 600 + index * 60;
+    const expected = 600 + order[index] * 60;
     if (!(Math.abs(item.duration - expected) < 1) && readItem) {
       const row = await readItem(item.id);
       t.diagnostic(JSON.stringify({ index, ticks: row.RunTimeTicks, parts: row.PartCount,
