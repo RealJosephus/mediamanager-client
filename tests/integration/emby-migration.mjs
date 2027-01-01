@@ -122,6 +122,9 @@ if (process.env.MM_EMBY_DEPLOYMENT === 'native') {
 }
 
 const filmTitle = 'Crête & Soleil';
+const originalTitle = 'La crête en hiver';
+const revisedTitle = 'La crête en hiver · édition longue';
+const imdbId = 'tt0000510';
 const plot = 'A winter walk above the lake.';
 const startingTicks = 120 * 10_000_000;
 const returningTicks = 150 * 10_000_000;
@@ -133,6 +136,7 @@ async function createFilm(movies) {
     '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '360', '-c:v', 'libvpx', '-deadline', 'realtime',
     '-cpu-used', '5', '-b:v', '128k', '-g', '12', '-c:a', 'libopus', film]);
   await writeFile(nfo, '\ufeff<?xml version="1.0" encoding="UTF-8"?>\r\n<movie><title>Crête &amp; Soleil</title>' +
+    '<originaltitle>' + originalTitle + '</originaltitle><imdbid>' + imdbId + '</imdbid><mpaa>PG</mpaa>' +
     '<year>2026</year><plot>' + plot + '</plot><lockdata>true</lockdata><extra keep="true">private</extra></movie>\r\n');
   const captions = join(folder, 'Winter (2026).eng.srt');
   await writeFile(captions, '1\r\n00:01:59,000 --> 00:02:12,000\r\nAbove the lake.\r\n\r\n' +
@@ -155,6 +159,46 @@ async function movieItem(request, user) {
     await sleep(400);
   }
 }
+async function filmMetadata(request, user, item, edited) {
+  const detail = await (await request('Users/' + user.Id + '/Items/' + item.Id)).json();
+  assert.equal(detail.Id, item.Id);
+  assert.equal(detail.Name, filmTitle);
+  assert.equal(detail.OriginalTitle, edited ? revisedTitle : originalTitle);
+  assert.equal(detail.Overview, plot);
+  assert.equal(detail.ProductionYear, 2026);
+  assert.equal(detail.OfficialRating, 'PG');
+  assert.equal(detail.ProviderIds.Imdb, imdbId);
+  assert.equal(detail.LockData, true);
+  assert.deepEqual((detail.LockedFields ?? []).toSorted(), edited ? ['Name', 'Overview'] : []);
+}
+
+async function editFilm(page, step) {
+  const previous = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 640 });
+  const sheet = page.locator('.detail-sheet[open]');
+  await sheet.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  const panel = page.locator('.admin-panel');
+  const original = panel.getByLabel('Original title', { exact: true });
+  assert.equal(await original.inputValue(), originalTitle);
+  await original.fill(revisedTitle);
+  await panel.locator('.admin-picker button').click();
+  await page.getByRole('option', { name: 'Metadata settings', exact: true }).click();
+  assert.equal(await panel.getByRole('switch', { name: 'Lock metadata' }).getAttribute('aria-checked'), 'true');
+  await panel.getByRole('button', { name: /^Locked fields/ }).click();
+  for (const name of ['Title', 'Overview']) {
+    const option = page.getByRole('option', { name, exact: true });
+    await option.click();
+    assert.equal(await option.getAttribute('aria-selected'), 'true');
+  }
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await panel.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  await panel.getByText('Changes saved.', { exact: true }).waitFor();
+  await setupScreen(page, step + '-field-locks', 'Review saved field locks');
+  await panel.locator('.mm-topbar-end').getByRole('button', { name: 'Back to library' }).click();
+  await sheet.getByRole('heading', { name: filmTitle, exact: true }).waitFor();
+  await page.setViewportSize(previous);
+}
+
 async function imagePixels(request, path, width, height) {
   const response = await request(path + '?format=Png');
   assert.match(response.headers.get('content-type'), /^image\//iu);
@@ -206,6 +250,7 @@ async function seedLibrary(request, user, movies) {
   });
   await request('Library/Refresh', {});
   const item = await movieItem(request, user);
+  await filmMetadata(request, user, item, false);
   await request('Items/' + item.Id + '/Images/Primary', makePoster());
   for (const sample of artworkSamples()) await request('Items/' + item.Id + '/Images/Backdrop', sample);
   const images = await backdrops(request, item, [
@@ -479,6 +524,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         };
         const item = await movieItem(request, result.User);
         assert.equal(item.Path, moviePath);
+        await filmMetadata(request, result.User, item, again);
         if (container) {
           const definition = JSON.parse(await readFile(target.storageConfigurationPath, 'utf8'));
           assert.equal(definition.prefixes[0].identityRoot, mediaPath);
@@ -503,7 +549,11 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
               await sheet.getByRole('heading', { name: filmTitle, exact: true }).waitFor();
               await sheet.locator('.detail-summary .detail-synopsis').getByText(plot, { exact: true }).waitFor();
               await tab.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
-              if (!again) await sheet.getByRole('button', { name: 'Favorite', exact: true }).click();
+              if (!again) {
+                await editFilm(tab, prefix);
+                await filmMetadata(request, result.User, item, true);
+                await sheet.getByRole('button', { name: 'Favorite', exact: true }).click();
+              }
               await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
               await sheet.getByRole('button', { name: /^Subtitles / }).click();
               await tab.getByRole('option', { name: /English|\beng\b|\bSRT\b/i }).click();
@@ -825,6 +875,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       const item = await movieItem(request, user);
       assert.equal(item.Id, sourceMovie.id);
       assert.equal(item.Path, moviePath);
+      await filmMetadata(request, user, item, true);
       assert.ok((await posterPixels(request, item)).equals(updatedPoster), 'The returned poster changed');
       await backdrops(request, item, sourceMovie.images.toReversed());
       await request('Items/' + item.Id + '/Images/Backdrop/1/Delete', {});
@@ -861,6 +912,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
             await page.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
             const item = await movieItem(request, account);
             assert.equal(item.Id, reopenedMovie.Id);
+            await filmMetadata(request, account, item, true);
             assert.equal(item.Path, moviePath);
             assert.equal(item.UserData.IsFavorite, true);
             assert.equal(item.UserData.PlaybackPositionTicks, played);
