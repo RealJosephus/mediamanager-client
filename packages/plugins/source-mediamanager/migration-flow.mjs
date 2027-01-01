@@ -429,7 +429,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         }
         if (checked.problem === 'mounts') {
           const next = checked.mediaIssues === undefined ? data : { ...data, receipt: { ...result, mediaIssues: checked.mediaIssues } };
-          return outcome(next, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
+          // A replacement may be readable and full of files. Keep the
+          // original-mount instructions alongside the affected paths.
+          const replaced = Array.isArray(checked.mediaIssues) && checked.mediaIssues.some(row => row?.status === 'changed');
+          return outcome(next, replaced ? '' : tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
         }
         if (checked.problem) return show(4, 'Review on the server', [reason(checked.problem), clean(result.output)]);
         if (checked.id !== running || checked.direction !== direction || checked.state !== 'done' ||

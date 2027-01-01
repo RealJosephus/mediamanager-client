@@ -574,8 +574,9 @@ test('mount repair pinpoints only affected folders and never displays an unappro
   assert.match(initial.description, /\/series\nMissing/);
   assert.doesNotMatch(initial.description, /\/films|\/archive/);
   const changed = await flow.submit({}, signal);
+  assert.match(changed.description, /The database is imported\. Restore the mounts/);
   assert.match(changed.description, /\/archive\nFolder changed/);
-  assert.doesNotMatch(changed.description, /\/films|\/series|\/unreviewed/);
+  assert.doesNotMatch(changed.description, /\/films|\/series|\/unreviewed|still empty or unavailable/);
 });
 
 test('a late mount can be rechecked without a new import or an automatic switch', async () => {
@@ -2421,6 +2422,26 @@ test('production setup from the client survives a stopped database export and a 
           assert.ok(!(await steps.innerText()).includes(films) && !(await steps.innerText()).includes(extras));
           await setupScreen(page, 'jellyfin-mount-retry');
           await rename(series + '-offline', series);
+          // Restoring Series does not approve an unrelated, readable volume
+          // with a matching movie name at the previously verified film path.
+          const originalFilms = join(work, 'offline-films');
+          await rename(films, originalFilms);
+          try {
+            await mkdir(films);
+            await writeFile(film, 'different volume');
+            await check.click();
+            await steps.getByText(/Folder changed\. Reconnect the original mount\./).waitFor();
+            const notice = await steps.innerText();
+            assert.ok(notice.includes(films) && !notice.includes(series) && !notice.includes(extras));
+            assert.doesNotMatch(notice, /still empty or unavailable/);
+            assert.equal(await button('Switch and sign in').count(), 0);
+            assert.deepEqual(JSON.parse(await readFile(join(work, 'current.json'), 'utf8')), selected);
+            await assert.rejects(readFile(join(work, name + '.storage.json')), { code: 'ENOENT' });
+            await setupScreen(page, 'jellyfin-replaced-mount');
+          } finally {
+            await rename(films, join(work, 'replaced-films'));
+            await rename(originalFilms, films);
+          }
           // Lose the response after the storage definition commits. The
           // wizard must query the completed job without resubmitting it.
           await page.route(url => url.pathname === endpoint, async route => {
@@ -2436,7 +2457,7 @@ test('production setup from the client survives a stopped database export and a 
           assert.ok(ready.code !== resumed.code);
           assert.equal(ready.receipt.schema, saved.receipt.schema);
           assert.equal(ready.id, saved.id);
-          assert.equal(operations.filter(action => action === 'recheck').length, 2);
+          assert.equal(operations.filter(action => action === 'recheck').length, 3);
           assert.equal(operations.at(-1), 'status');
         }
         await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 });
