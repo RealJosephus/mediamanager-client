@@ -1070,6 +1070,65 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
     assert.equal(reopenedAdmin.sampleTransfer, undefined);
+    await t.test('every advertised management page reads live state and loses access with its key', async child => {
+      const expected = ['system', 'migration-inventory', 'counts', 'activity', 'logs', 'users', 'libraries', 'sessions',
+        'devices', 'keys', 'tasks', 'plugins', 'server', 'encoding', 'network', 'metadata', 'xbmcmetadata', 'LiveTv',
+        'Branding', 'storage-connections'];
+      const token = (await runtime.apiKeys.create('Page audit')).AccessToken;
+      const reads = [], writes = [], report = [];
+      let revoked = false;
+      child.after(async () => { if (!revoked) await runtime.apiKeys.revoke(token); });
+      const editor = await connectSource({ address, loginMethod: 'api-key', apiKey: token }, {
+        ...adminContext, deviceId: randomUUID(),
+        storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'review-pages'),
+        async fetch(input, init) {
+          const method = init?.method ?? 'GET';
+          const response = await fetch(input, init);
+          if (method === 'GET' || method === 'HEAD') reads.push(response.status);
+          else writes.push(method);
+          return response;
+        },
+      });
+      try {
+        const view = async page => {
+          const first = reads.length;
+          const state = await editor.loadAdminState(page, 'form', 'en-US');
+          const name = page ?? 'overview';
+          assert.ok(reads.slice(first).some(status => status === 200), name + ' needs a successful live read');
+          assert.ok(validateUiSchema(state.schema).valid, name + ' must be a standard form');
+          assert.equal(state.baselineSnapshot.page, name);
+          const links = (state.pages ?? []).map(row => row.value);
+          assert.equal(new Set(links).size, links.length, name + ' has ambiguous navigation');
+          const fields = state.schema.sections.flatMap(section => section.fields);
+          assert.ok(fields.length || links.length, name + ' has no visible controls or destinations');
+          const published = JSON.stringify(state);
+          assert.ok([admin, token, secret, sealing, edgeSigning, edgeSealing].every(value => !published.includes(value)),
+            name + ' must not expose management or delivery credentials');
+          report.push({ name, links: links.length, sections: state.schema.sections.length,
+            actions: fields.filter(field => field.kind === 'danger-action').length, edits: state.editableFields?.length ?? 0 });
+          return state;
+        };
+        const overview = await view();
+        const pages = overview.pages.map(entry => entry.value);
+        assert.deepEqual([...pages].sort(), [...expected].sort());
+        for (const page of pages) await view(page);
+        assert.deepEqual(writes, []);
+        const originalName = (await readConfiguration()).ServerName;
+        assert.equal(await runtime.apiKeys.revoke(token), 1n);
+        revoked = true;
+        await assert.rejects(editor.saveAdminState({ ServerName: 'Revoked edit' }, overview.baselineSnapshot), /unauthorized|forbidden/);
+        assert.equal((await readConfiguration()).ServerName, originalName);
+        for (const page of [undefined, ...pages]) {
+          const before = reads.length;
+          await assert.rejects(editor.loadAdminState(page, 'form', 'en-US'), /unauthorized|forbidden/, page ?? 'overview');
+          assert.ok(reads.slice(before).some(status => status === 401 || status === 403), page ?? 'overview');
+        }
+        assert.deepEqual(writes, []);
+      } finally {
+        child.diagnostic(JSON.stringify({ management: report }));
+        await editor.signOut();
+      }
+    });
     await t.test('publish branding and reject an edit overtaken after the conditional read', async () => {
       const path = '/System/Configuration/branding';
       const publicOptions = async () => (await fetch(address + '/Branding/Configuration')).json();
