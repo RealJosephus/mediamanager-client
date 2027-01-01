@@ -300,6 +300,8 @@ async function roundTrip(t, populated, runtime) {
       await steps.locator('details summary').click();
       const details = await steps.innerText();
       assert.match(details, /Storage on this server/);
+      assert.match(details, /Storage volume 1\s+Free space · /);
+      assert.match(details, /SQLite · File size [^\n]+ · Size on disk /);
       assert.doesNotMatch(details, /MediaManager program folder/);
       if (container) {
         for (const role of ['Program data', 'Configuration', 'SQLite', 'Metadata', 'New folder'])
@@ -311,6 +313,7 @@ async function roundTrip(t, populated, runtime) {
       assert.equal(details.includes(join(workspace, destination, 'data/metadata')), !populated);
       if (populated) {
         assert.match(details, /Metadata files · [1-9]\d*/);
+        assert.match(details, /Metadata · File size [^\n]+ · Size on disk /);
         assert.match(details, /(?:PNG|JPE?G|WEBP) × [1-9]\d*/);
         assert.match(details, /PostgreSQL needs additional space/);
       }
@@ -443,6 +446,8 @@ async function roundTrip(t, populated, runtime) {
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       assert.match(await steps.innerText(), /After handover/);
       assert.match(await steps.innerText(), /MediaManager program folder/);
+      assert.match(await steps.innerText(), /Emby SQLite · File size [^\n]+ · Size on disk /);
+      assert.equal((await steps.innerText()).match(/Metadata · File size /g)?.length, 1);
       if (container) {
         assert.match(await steps.innerText(), /MediaManager program folder\s+\/server\b/);
         assert.match(await steps.innerText(), /Emby SQLite · Mounted storage/);

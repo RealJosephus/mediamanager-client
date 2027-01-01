@@ -13,7 +13,8 @@ import { connectionCopy } from '../connection-copy.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
 /** @typedef {{count:number,bytes:string}} DatabaseUsage */
-/** @typedef {{program?:string,folders:{role:string,location:string,path:string}[]}} Preservation */
+/** @typedef {{availableBytes?:string,files:{kind:string,bytes:string,allocatedBytes?:string}[]}} Volume */
+/** @typedef {{program?:string,folders:{role:string,location:string,path:string,volume?:number}[],volumes?:Volume[]}} Preservation */
 /** @typedef {{identityRoot:string, root:string, status:string, ready?:boolean, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
@@ -107,8 +108,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   if (recovering && !firstRun) throw Error('forbidden');
   const returning = direction.startsWith('to-');
   const product = direction.endsWith('jellyfin') ? 'Jellyfin' : 'Emby';
-  /** @param {Preservation | undefined} review */
-  function protection(review) {
+  /** @param {Preservation | undefined} review @param {string | undefined} copies */
+  function protection(review, copies) {
     if (review === undefined) return { notice: '', inventory: '' };
     const roles = new Map([
       ['source', tr('Program data')], ['configuration', tr('Configuration')], ['catalog', 'SQLite'],
@@ -122,14 +123,44 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     ]);
     if (!review || !Array.isArray(review.folders) || review.folders.length > roles.size ||
       review.program !== undefined && typeof review.program !== 'string') throw Error('response');
-    const inventory = [], risks = [];
+    if (review.volumes !== undefined && !Array.isArray(review.volumes)) throw Error('response');
+    /** @param {string} bytes */
+    const size = bytes => {
+      if (typeof bytes !== 'string' || !/^\d{1,24}$/u.test(bytes)) throw Error('response');
+      return capacity(bytes);
+    };
+    const groups = (review.volumes ?? []).map((volume, index) => {
+      const kinds = new Map([
+        ['catalog', 'SQLite'], ['metadata', tr('Metadata')], ['journal', tr('SQLite journals')],
+        ['templateCatalog', 'Emby SQLite'], ['templateMetadata', 'Emby · ' + tr('Metadata')],
+        ['templateJournal', 'Emby · ' + tr('SQLite journals')],
+      ]);
+      if (!volume || !Array.isArray(volume.files) || volume.files.length > kinds.size) throw Error('response');
+      const rows = [tr('Storage volume') + ' ' + (index + 1)];
+      if (volume.availableBytes !== undefined) rows.push(tr('Free space') + ' · ' + size(volume.availableBytes));
+      for (const file of volume.files) {
+        const label = kinds.get(file?.kind);
+        if (!label) throw Error('response');
+        kinds.delete(file.kind);
+        rows.push(label + ' · ' + tr('File size') + ' ' + size(file.bytes) +
+          (file.allocatedBytes === undefined ? '' : ' · ' + tr('Size on disk') + ' ' + size(file.allocatedBytes)));
+      }
+      return rows;
+    });
+    /** @type {string[]} */
+    const inventory = [];
+    const risks = [];
     if (!firstRun && review.program) inventory.push(tr('MediaManager program folder') + '\n' + clean(review.program));
     for (const folder of review.folders) {
       const label = roles.get(folder?.role), location = locations.get(folder?.location);
       if (!label || !location || typeof folder.path !== 'string' || !folder.path.trim()) throw Error('response');
       roles.delete(folder.role);
       const entry = label + ' · ' + tr(location);
-      inventory.push(entry + '\n' + clean(folder.path));
+      if (folder.volume !== undefined && (!Number.isSafeInteger(folder.volume) || !groups[folder.volume])) throw Error('response');
+      const rows = folder.volume === undefined ? inventory : groups[folder.volume];
+      if (folder.role === 'destination' && folder.volume !== undefined && copies !== undefined)
+        rows.push(tr('Estimated database and metadata copies') + ' · ' + size(copies));
+      rows.push(entry + '\n' + clean(folder.path));
       if (['memory', 'program', 'container', 'unknown'].includes(folder.location)) risks.push(entry);
     }
     if (roles.has('destination')) throw Error('response');
@@ -137,7 +168,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       tr('Before uninstalling, check which folders and volumes will be removed. Protect your data, PostgreSQL and keys.'),
       ...risks, risks.length && tr('Verify persistent storage before removing the program or container.'),
     ].filter(Boolean).join('\n');
-    return { notice, inventory: inventory.join('\n') };
+    return { notice, inventory: [inventory, ...groups].filter(rows => rows.length).map(rows => rows.join('\n')).join('\n\n') };
   }
   /** @param {Folder} f */
   function mediaPath(f) {
@@ -665,7 +696,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const destination = { kind: 'path', label: remote ? 'SSH · ' + clean(remote) : tr('New folder'), text: clean(plan.output) };
     /** @type {Block} */
     const available = { kind: 'fact', label: tr('Available space'), text: capacity(plan.availableBytes) };
-    const { notice, inventory: pathsToKeep } = protection(plan.preservation);
+    const { notice, inventory: pathsToKeep } = protection(plan.preservation, copies);
     const issues = [warning(problem), warning(copyWarning), warning(notice)];
     const mounts = !plan.wholeInstance && storage && !storage.ready
       ? warning(tr('Resolve all issues and mount original paths before scanning.')) : '';

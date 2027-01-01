@@ -45,6 +45,7 @@ export async function setupScreen(page, step, adminTitle, surface) {
 export async function metadataScreen(page, source) {
   await reviewLine(page, source + '-metadata', 'Metadata files · ');
   await reviewLine(page, source + '-storage', 'Storage on this server');
+  await reviewLine(page, source + '-volume', 'Size on disk');
 }
 
 async function reviewLine(page, name, label) {

@@ -315,12 +315,17 @@ test('both local imports reuse one artwork volume and require explicit consent e
           embyAccounts: [], managerAccounts: [], originalLogins: true, metadataMode: 'reuse',
           databaseMode: direction === 'from-emby' ? 'retained-source' : 'reserved-source',
           metadata: '/old/metadata', metadataOutput: '/old/metadata', databaseBytes: String(40 * 2 ** 30),
-          preservation: { program: '/private/server', folders: [
-            { role: 'source', path: '/old', location: 'container' },
-            { role: 'configuration', path: '/old/config', location: 'program' },
-            { role: 'catalog', path: '/old/data', location: 'unknown' },
-            { role: 'metadata', path: '/old/metadata', location: 'mounted' },
-            { role: 'destination', path: '/new', location: 'memory' },
+          preservation: { program: '/private/server', volumes: [
+            { availableBytes: '3072', files: [{ kind: 'catalog', bytes: String(40 * 2 ** 30) },
+              { kind: 'journal', bytes: '4608', allocatedBytes: '8192' }] },
+            { availableBytes: '4096', files: [{ kind: 'metadata', bytes: String(100 * 2 ** 30) }] },
+            { availableBytes: String(60 * 2 ** 30), files: [] },
+          ], folders: [
+            { role: 'source', path: '/old', location: 'container', volume: 0 },
+            { role: 'configuration', path: '/old/config', location: 'program', volume: 0 },
+            { role: 'catalog', path: '/old/data', location: 'unknown', volume: 0 },
+            { role: 'metadata', path: '/old/metadata', location: 'mounted', volume: 1 },
+            { role: 'destination', path: '/new', location: 'memory', volume: 2 },
           ] },
           metadataBytes: String(100 * 2 ** 30), estimatedCopyBytes: '0', copySpaceWarning: false,
           availableBytes: String(60 * 2 ** 30) } };
@@ -344,6 +349,10 @@ test('both local imports reuse one artwork volume and require explicit consent e
     assert.match(review.description, /New folder · Temporary memory/);
     assert.match(review.description, /Verify persistent storage/);
     assert.match(review.details.text, /Metadata · Mounted storage\n\/old\/metadata/);
+    assert.match(review.details.text, /Storage volume 1\nFree space · 3\.0 KiB\nSQLite · File size 40\.00 GiB/);
+    assert.match(review.details.text, /SQLite journals · File size 4\.5 KiB · Size on disk 8\.0 KiB/);
+    assert.match(review.details.text, /Storage volume 2\nFree space · 4\.0 KiB\nMetadata · File size 100\.00 GiB/);
+    assert.match(review.details.text, /Storage volume 3\nFree space · 60\.00 GiB\nEstimated database and metadata copies · 0 B/);
     assert.doesNotMatch(review.details.text, /private\/server/);
     assert.match(review.description, /PostgreSQL/);
     assert.doesNotMatch(review.description, /240\.00 GiB|working copy|may fill this drive/);
@@ -2225,6 +2234,8 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, 'jellyfin-review');
         await steps.locator('details summary').click();
         assert.match(await steps.innerText(), /Metadata files · \d+/);
+        assert.match(await steps.innerText(), /Storage volume 1\s+Free space · /);
+        assert.match(await steps.innerText(), /SQLite · File size [^\n]+ · Size on disk /);
         assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB/);
         assert.match(await steps.innerText(), /Keep the previous PostgreSQL database/);
         assert.match(await steps.innerText(), /PostgreSQL setup databases \(1\) · [\d.]+ [KMG]iB/);

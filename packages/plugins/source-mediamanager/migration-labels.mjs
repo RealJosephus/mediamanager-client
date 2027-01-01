@@ -1,5 +1,10 @@
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Storage volume": ["Storage volume", "存储卷", "儲存磁碟區", "儲存卷宗", "ストレージボリューム", "스토리지 볼륨", "Speichervolumen", "Volume de stockage", "Volumen de almacenamiento", "وحدة التخزين", "אמצעי אחסון"],
+  "Free space": ["Free space", "可用空间", "可用空間", "可用空間", "空き容量", "여유 공간", "Freier Speicherplatz", "Espace libre", "Espacio libre", "المساحة المتاحة", "שטח פנוי"],
+  "File size": ["File size", "文件大小", "檔案大小", "檔案大小", "ファイルサイズ", "파일 크기", "Dateigröße", "Taille des fichiers", "Tamaño de los archivos", "حجم الملفات", "גודל הקבצים"],
+  "Size on disk": ["Size on disk", "占用空间", "磁碟占用空間", "磁碟佔用空間", "ディスク上のサイズ", "디스크 할당 크기", "Größe auf Datenträger", "Taille sur le disque", "Tamaño en disco", "الحجم على القرص", "גודל בדיסק"],
+  "SQLite journals": ["SQLite journals", "SQLite 日志", "SQLite 日誌", "SQLite 日誌", "SQLite ジャーナル", "SQLite 저널", "SQLite-Journale", "Journaux SQLite", "Registros de SQLite", "سجلات SQLite", "יומני SQLite"],
   "Configuration": ["Configuration", "配置", "設定", "設定", "設定", "설정", "Konfiguration", "Configuration", "Configuración", "الإعدادات", "הגדרות"],
   "Host filesystem": ["Host filesystem", "宿主机文件系统", "主機檔案系統", "主機檔案系統", "ホストのファイルシステム", "호스트 파일 시스템", "Dateisystem des Hosts", "Système de fichiers de l’hôte", "Sistema de archivos del host", "نظام ملفات المضيف", "מערכת הקבצים של המארח"],
   "Mounted storage": ["Mounted storage", "已挂载存储", "已掛載的儲存空間", "已掛載的儲存空間", "マウント済みストレージ", "마운트된 저장소", "Eingebundener Speicher", "Stockage monté", "Almacenamiento montado", "وحدة تخزين مركّبة", "אחסון מעוגן"],
