@@ -457,7 +457,8 @@ test('a first import returns to sign-in only after the same address serves the r
       if (body.action === 'status') {
         assert.deepEqual(body, { action: 'status', startupServerId: 'blank', direction: 'from-jellyfin' });
         return Response.json({ ticket, state: 'done', id: 'review', direction: body.direction,
-          activation: { serverId: 'destination', serverName: 'Imported', remote, httpPort: 8096, previous: '/private' },
+          activation: { serverId: 'destination', serverName: 'Imported', remote, httpPort: 8097, httpsPort: 8921,
+            baseUrl: '/relocated', previous: '/private' },
           receipt: { output: '/ready', serverId: 'destination', verified: true, ready: true } });
       }
       assert.deepEqual(body, { action: 'activate', id: 'review', serverId: 'destination', confirm: true, remote,
@@ -485,6 +486,10 @@ test('a first import returns to sign-in only after the same address serves the r
       let stalled = next;
       for (let i = 1; i < 20; i++) stalled = await connection.poll(AbortSignal.timeout(2000));
       assert.match(stalled.description!, /could not be verified/);
+      assert.match(stalled.description!, /HTTP · 8097\s+HTTPS · 8921\s+\/relocated/);
+      assert.match(stalled.description!, /Imported · destination/);
+      assert.ok(!JSON.stringify(stalled).includes(ticket));
+      assert.equal(stalled.returnToSignIn, undefined);
       assert.equal(stalled.pollIntervalMs, undefined);
       assert.ok((await connection.submit({}, AbortSignal.timeout(2000))).pollIntervalMs);
     } else if (!next.returnToSignIn) {

@@ -1591,14 +1591,19 @@ async function blankSetup(t, mode) {
   await setupScreen(page, 'recovery-switch');
   assert.equal((await selected()).postgresSchema, initial);
   assert.match(await steps.innerText(), /account and password from the backup/);
-  // Lose the response after the real switch commits. During the first
-  // public probe, route this address to an unrelated, live installation.
+  // Lose the response after the real switch commits. A proxy redirects the
+  // first probe to another port, then serves that installation at the old URL.
   const otherSchema = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
   const other = { ...env, MEDIAMANAGER_INSTANCE: join(work, 'other'), MEDIAMANAGER_POSTGRES_SCHEMA: otherSchema };
   await prepareInstance(['--new', other.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', otherSchema], other);
   schemas.push(otherSchema);
   const unrelated = await migrationServer(t, other);
   const login = page.getByRole('button', { name: 'Sign in', exact: true });
+  let probes = 0, forwarded = 0;
+  const observeDestination = request => {
+    if (new URL(request.url()).origin === unrelated.base) forwarded++;
+  };
+  page.on('request', observeDestination);
   try {
     assert.notEqual(unrelated.info.Id, running.info.Id);
     assert.notEqual(unrelated.info.Id, ServerId);
@@ -1611,15 +1616,21 @@ async function blankSetup(t, mode) {
       await route.abort('connectionreset');
     }, { times: 1 });
     await page.route(address => address.pathname === '/System/Info/Public', async route => {
+      assert.equal(route.request().url(), url + '/System/Info/Public');
       assert.equal(route.request().method(), 'GET');
       assert.equal(route.request().postData(), null);
       assert.doesNotMatch(route.request().headers().authorization ?? '', /\bToken\s*=/i);
+      if (++probes === 1) return route.fulfill({ status: 307, headers: {
+        Location: unrelated.base + '/relocated/System/Info/Public', 'Cache-Control': 'no-store',
+      } });
       const response = await route.fetch({ url: unrelated.base + '/System/Info/Public' });
       assert.equal((await response.json()).Id, unrelated.info.Id);
       await route.fulfill({ response });
-    }, { times: 1 });
+    }, { times: 2 });
     await button('Switch and sign in').click();
     await steps.getByText(/Do not enter your password/).waitFor();
+    assert.equal(probes, 2);
+    assert.equal(forwarded, 0, 'A migration probe must not follow the redirect to another origin');
     const warning = await steps.innerText();
     assert.ok(warning.includes(ServerId));
     assert.match(warning, /save changes made since the switch/);
@@ -1627,7 +1638,10 @@ async function blankSetup(t, mode) {
     assert.equal(await login.count(), 0);
     assert.deepEqual(writes.slice(sent), ['/Startup/Import']);
     await setupScreen(page, 'recovery-wrong-server');
-  } finally { await unrelated.close(); }
+  } finally {
+    page.off('request', observeDestination);
+    await unrelated.close();
+  }
   await button('Check progress').click();
   await login.waitFor({ timeout: 40000 });
   const target = await selected();
