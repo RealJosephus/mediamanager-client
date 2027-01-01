@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -1986,29 +1986,46 @@ test('production setup from the client survives a stopped database export and a 
         }
         const consent = steps.getByRole('switch', { name: /I approve sending/ });
         const outage = steps.getByRole('switch', { name: /I approve a brief outage/ });
-        await consent.click();
-        await outage.click();
+        async function rejectChange(change, problem, message) {
+          await consent.click();
+          await outage.click();
+          await change();
+          const refused = page.waitForResponse(response => new URL(response.url()).pathname === endpoint &&
+            response.request().method() === 'POST' && response.request().postDataJSON().action === 'execute');
+          await button('Start migration').click();
+          const rejection = await refused;
+          assert.equal(rejection.status(), 200);
+          assert.deepEqual(await rejection.json(), { problem });
+          await steps.getByRole('heading', { name: 'Folders', exact: true }).waitFor();
+          assert.match(await steps.innerText(), message);
+          assert.deepEqual(await readdir(receiver.volume), []);
+          assert.equal((await (await fetch(base + '/System/Info/Public')).json()).Id, seed.serverId);
+        }
+        async function reviewAgain() {
+          await button('Review').click();
+          await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
+          assert.equal(await consent.getAttribute('aria-checked'), 'false');
+          assert.equal(await outage.getAttribute('aria-checked'), 'false');
+        }
+        if (receiver.wholeInstance) {
+          // A new sender configuration generation must invalidate the review
+          // before the running server is asked to stop, even on an unchanged mount.
+          const changed = new Date(Date.now() - 60000);
+          await rejectChange(() => utimes(join(root, 'config/system.xml'), changed, changed),
+            'changed', /The source or plan changed/);
+          await reviewAgain();
+        }
         // The SSH account and output path stay the same while the destination
         // volume changes. No restart or database transfer is authorized.
-        await rename(receiver.volume, receiver.volume + '-original');
-        await mkdir(receiver.volume, { mode: 0o700 });
-        const refused = page.waitForResponse(response => new URL(response.url()).pathname === endpoint &&
-          response.request().method() === 'POST' && response.request().postDataJSON().action === 'execute');
-        await button('Start migration').click();
-        const rejection = await refused;
-        assert.equal(rejection.status(), 200);
-        assert.deepEqual(await rejection.json(), { problem: 'receiver-destination' });
-        await steps.getByRole('heading', { name: 'Folders', exact: true }).waitFor();
-        assert.match(await steps.innerText(), /SSH destination changed.*mounted drive/);
-        assert.deepEqual(await readdir(receiver.volume), []);
+        await rejectChange(async () => {
+          await rename(receiver.volume, receiver.volume + '-original');
+          await mkdir(receiver.volume, { mode: 0o700 });
+        }, 'receiver-destination', /SSH destination changed.*mounted drive/);
         assert.deepEqual(await readdir(receiver.volume + '-original'), []);
         await setupScreen(page, 'jellyfin-' + name + '-replaced');
         await rename(receiver.volume, receiver.volume + '-replacement');
         await rename(receiver.volume + '-original', receiver.volume);
-        await button('Review').click();
-        await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
-        assert.equal(await consent.getAttribute('aria-checked'), 'false');
-        assert.equal(await outage.getAttribute('aria-checked'), 'false');
+        await reviewAgain();
         await consent.click();
       }
       if (!receiver) {
@@ -2094,9 +2111,9 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, 'jellyfin-interrupted-' + name, 'Migration interrupted', '.connection-steps');
         throw error;
       }
-      assert.equal(operations.filter(action => action === 'execute').length, receiver ? 2 : 1);
+      assert.equal(operations.filter(action => action === 'execute').length, receiver?.wholeInstance ? 3 : receiver ? 2 : 1);
       if (receiver) assert.deepEqual(operations.slice(operations.indexOf('execute'), operations.lastIndexOf('execute') + 1),
-        ['execute', 'review', 'execute']);
+        receiver.wholeInstance ? ['execute', 'review', 'execute', 'review', 'execute'] : ['execute', 'review', 'execute']);
       assert.ok(operations.slice(operations.lastIndexOf('execute') + 1).includes('status'));
       assert.ok(!operations.includes('activate'));
       assert.match(await steps.innerText(), /Verification complete/);
