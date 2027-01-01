@@ -659,11 +659,20 @@ for (const engine of [chromium, webkit, firefox]) {
     const first = steps.getByLabel('New password', { exact: true });
     const repeat = steps.getByLabel('Repeat new password', { exact: true });
     await owner.fill('Owner');
+    for (const [field, autocomplete, hint] of [[owner, 'username', 'next'], [first, 'new-password', 'next'], [repeat, 'new-password', 'go']]) {
+      assert.equal(await field.getAttribute('autocomplete'), autocomplete);
+      assert.equal(await field.getAttribute('enterkeyhint'), hint);
+    }
+    await owner.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+    assert.ok(await owner.evaluate(input => input.matches(':focus')));
     await owner.press('Enter');
-    assert.ok(await first.evaluate(input => input.matches(':focus') && input.autocomplete === 'new-password'));
+    const focusedCredential = () => steps.evaluate(dialog => [...dialog.querySelectorAll('.login-field input')].map(input =>
+      input.matches(':focus') && input.ownerDocument.activeElement === input));
+    assert.deepEqual(await focusedCredential(), [false, true, false]);
     await first.fill('first-secret');
     await first.press('Enter');
-    assert.ok(await repeat.evaluate(input => input.matches(':focus')));
+    assert.deepEqual(await focusedCredential(), [false, false, true]);
+    assert.deepEqual(posts, []);
     await repeat.fill('wrong');
     await button('Create administrator and finish').click();
     await repeat.evaluate(input => input.ownerDocument.fonts.ready.then(() => undefined));

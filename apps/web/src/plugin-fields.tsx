@@ -158,12 +158,18 @@ const loginControls: FieldControls = {
       autoComplete={field.autocomplete ?? 'off'} disabled={props.disabled}
       value={props.value} onChange={event => props.change(event.currentTarget.value)}
       onKeyDown={event => {
-        if (!(username || newPassword) || !props.value.trim() || event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-        const fields = event.currentTarget.form?.querySelectorAll<HTMLInputElement>(
-          'input:is([autocomplete=username],[autocomplete=current-password],[autocomplete=new-password]):enabled');
-        if (!fields) return;
-        const next = fields[Array.from(fields).indexOf(event.currentTarget) + 1];
-        if (next) { event.preventDefault(); next.focus(); }
+        const input = event.currentTarget;
+        if (!(username || newPassword) || !input.value.trim() || event.key !== 'Enter' || event.defaultPrevented ||
+          event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !input.form) return;
+        // Use the rendered controls, including passwords revealed as text.
+        // Never wrap to the username or advance into a different login.
+        const fields = [...input.form.querySelectorAll<HTMLInputElement>('.login-field input:enabled')];
+        const index = fields.indexOf(input);
+        const next = index < 0 ? undefined : fields[index + 1];
+        if (!next || !['current-password', 'new-password'].includes(next.getAttribute('autocomplete') ?? '')) return;
+        event.preventDefault();
+        next.focus({ preventScroll: true });
+        revealFormControl(next);
       }} />;
   },
 };
