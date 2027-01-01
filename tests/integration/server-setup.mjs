@@ -1804,6 +1804,9 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, 'jellyfin-review');
         await steps.locator('details summary').click();
         assert.match(await steps.innerText(), /Metadata files · \d+/);
+        assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB/);
+        assert.match(await steps.innerText(), /Keep the previous PostgreSQL database/);
+        assert.ok(!(await steps.innerText()).includes(second));
         assert.ok((await steps.innerText()).includes(join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata')));
         assert.match(await steps.innerText(), /No extra copy of the original database or artwork/);
         await metadataScreen(page, 'jellyfin');
