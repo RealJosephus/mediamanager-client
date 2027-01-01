@@ -770,6 +770,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Refresh').click();
     await scheduleInFlight.received();
     assert.equal(await broadcast.count(), 0, 'Unconfirmed listings cannot be selected during a refresh');
+    assert.equal(await bulletin.count(), 0);
+    assert.equal(await page.locator('.live-guide .live-list button').count(), 0);
     const beforePlayer = requests.length;
     await button('Watch live').click();
     await button('Stop playback').waitFor();
@@ -827,6 +829,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Stop playback').click();
     await button('Watch live').and(page.locator(':focus')).waitFor();
     await broadcast.waitFor();
+    await bulletin.waitFor();
     assert.equal(scheduleReads(), 1);
     assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.PlaySessionId === play).length, 1);
     assert.equal(requests.filter(req => req.path === 'LiveStreams/Close').length, 0);

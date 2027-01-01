@@ -468,7 +468,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     setupRead.current?.abort(); setupRead.current = undefined; setSetup(undefined);
   }
   function chooseProgram(value: SourceEpgProgram) {
-    if (pendingWrite.current) return;
+    if (pendingWrite.current || loading || !programs.includes(value)) return;
     detailRead.current = { id: value.id, version: pageRead.current };
     clearSetup(); staleTimer.current = false; setProgram(value); setAnyTime(true); setNotice(undefined);
   }
@@ -654,6 +654,9 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
         const rows = channel && !error && byChannel.get(channel.id);
         setInterrupted(rows ? { scope: scheduleScope, rows } : undefined);
       }
+      // Invalidate the selectable rows in the same commit as the refresh.
+      // The next read can reach the server before its effect's updates paint.
+      setPrograms([]); setSuggestions([]);
       setLoading(true); setNotice(undefined); setRevision(value => value + 1);
     },
     // Keep the guide and the retry control in place. If only listings failed, the channels are still usable.
