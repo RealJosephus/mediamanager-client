@@ -1422,6 +1422,66 @@ test('returning to Emby distinguishes new accounts from problems that prevent st
   await assert.rejects(show(true, 0, ['one', 'two']), /response/);
 });
 
+test('long Emby login lists remain readable without contacting a stopped writer or authorizing a switch', async () => {
+  const signal = new AbortController().signal;
+  const loginNames = Array.from({ length: 330 }, (_, i) => 'Member ' + i + ' ' + 'x'.repeat(48));
+  const loginReviews = loginNames.length, id = randomUUID(), serverId = randomUUID();
+  const issueCounts = { conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': loginReviews, retained: 0, inferred: 0 };
+  for (const direction of ['from-emby', 'to-emby']) {
+    const inbound = direction === 'from-emby', calls = [];
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      calls.push(body);
+      if (body.action !== 'status') return { id, state: 'switching' };
+      return { id, direction, state: 'done',
+        ...inbound && { activation: { disabledAccounts: loginReviews, loginNames, serverId, serverName: 'Imported', httpPort: 8096 } },
+        receipt: { ready: true, verified: false, output: '/returned', report: '/private/report.json',
+          issues: loginReviews, conflicts: 0, loginReviews, issueCounts,
+          ...!inbound && { handedOff: true, loginNames, metadata: '/artwork', managedSetup: true, returnFolders: [
+            { root: '/current', identityRoot: '/original', status: 'readable', returnAction: 'restore-original-path' },
+          ] } } };
+    });
+    const first = await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
+    let page = first;
+    const submit = async values => {
+      if (page.schema) {
+        assert.ok(validateUiSchema(page.schema).valid);
+        values = pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...values });
+      }
+      page = await flow.submit(values, signal);
+    };
+    const seen = [];
+    for (let i = 0; ; i++) {
+      assert.ok(i < 12 && page.description.length <= 8192 && page.blocks.length <= 128);
+      assert.doesNotMatch(JSON.stringify(page), /switchServer|manual inventory/);
+      if (!inbound) {
+        assert.match(page.description, /has stopped writing.*Restore the original path/s);
+        if (!i) assert.match(page.description, /--setup-after-handoff.*\/current.*\/original/s);
+      }
+      seen.push(...migrationBody(page).filter(block => block.text.startsWith('• Member ')).map(block => block.text.slice(2)));
+      if (page.submitLabel === (inbound ? 'Review' : 'First page')) break;
+      assert.equal(page.submitLabel, 'Next page');
+      await submit({});
+    }
+    assert.deepEqual(seen, loginNames);
+    const last = page.description;
+    await submit({});
+    if (!inbound) {
+      assert.equal(page.description, first.description);
+      assert.equal(calls.length, 1);
+      continue;
+    }
+    assert.equal(defaultValuesForSchema(page.schema).switchServer, false);
+    await submit({ navigation: 'back', switchServer: true });
+    assert.equal(page.description, last);
+    await submit({});
+    assert.equal(calls.length, 1);
+    assert.equal(defaultValuesForSchema(page.schema).switchServer, false);
+    await submit({ switchServer: true });
+    assert.equal(page.title, 'Switch requested');
+    assert.deepEqual(calls.slice(1), [{ action: 'activate', id, serverId, confirm: true, remote: false }]);
+  }
+});
+
 test('database-only SSH delivery is opt-in and bound to the receiver advertised by the server', async () => {
   const receiver = 'remote-library', output = '/private/returned.db', id = randomUUID(), serverId = randomUUID();
   const signal = new AbortController().signal;

@@ -425,14 +425,15 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     return pages;
   }
   // The writer may already be stopped. Page the received result locally,
-  // retaining the instructions and every path even after the listener exits.
+  // retaining every instruction, path and login even after the listener exits.
   /** @param {string} title @param {string} stopped @param {boolean} restore
-   * @param {string[]} details @param {Folder[]} folders @returns {Page} */
-  function handoffPages(title, stopped, restore, details, folders) {
+   * @param {string[]} details @param {Folder[]} folders @param {Block[]} [logins]
+   * @param {(previous: () => Page) => Page} [finish] @returns {Page} */
+  function resultPages(title, stopped, restore, details, folders, logins = [], finish) {
     const notices = [stopped, restore ? warning(tr('Restore the original path before scanning')) : ''].filter(Boolean);
     /** @param {number} index @param {number} count */
     const heading = (index, count) => tr('Result') + ' · ' + (index + 1) + ' / ' + count;
-    const maxRows = folders.length * 4 + details.reduce((count, text) => count + text.split('\n').length, 0);
+    const maxRows = folders.length * 4 + logins.length + details.reduce((count, text) => count + text.split('\n').length, 0);
     const fixed = [...notices, heading(maxRows, maxRows)];
     const limit = descriptionLimit - connectionCopy(...fixed).description.length - 2;
     /** @type {Block[]} */
@@ -446,14 +447,16 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     folders.forEach((folder, i) => rows.push(...folderBlocks(folder, i, mediaPath(folder), limit)));
     if (rows.some(row => connectionCopy(row).description.length > limit))
       return show(4, 'Review on the server', [...notices, warning(tr('Use the manual inventory for this large plan.'))]);
-    const pages = blockPages(rows, fixed);
+    const pages = blockPages(rows.concat(logins), fixed);
     /** @param {number} index @returns {Page} */
     function display(index) {
       const current = pages[index];
       if (!current) throw Error('invalid-setting');
       const last = index + 1 === pages.length;
-      const step = show(4, title, [...notices, heading(index, pages.length), ...current], [],
-        last ? 'First page' : 'Next page', async () => display(last ? 0 : index + 1));
+      const content = [...notices, heading(index, pages.length), ...current];
+      if (!finish && pages.length === 1) return show(4, title, content);
+      const step = show(4, title, content, [], last ? finish ? 'Review' : 'First page' : 'Next page',
+        async () => last && finish ? finish(() => display(index)) : display(last ? 0 : index + 1));
       return index ? navigable(step, 'Previous page', () => display(index - 1)) : step;
     }
     return display(0);
@@ -634,7 +637,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.')];
       const lines = [notice, restorePaths ? warning(mounts) : '', ...details, restorePaths ? '' : mounts];
       if (connectionCopy(...lines).description.length > descriptionLimit)
-        return handoffPages(title, notice, restorePaths, details, ordered);
+        return resultPages(title, notice, restorePaths, details, ordered);
       return show(4, title, lines);
     }
     const target = data.activation;
@@ -698,12 +701,21 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       result.ready === true && target?.disabledAccounts === result.loginReviews;
     const newLogins = direction === 'to-emby' && result.loginReviews > 0;
     const loginOnly = newLogins && result.ready === true && result.issues === result.loginReviews && !restorePaths;
-    if (!firstRun && followUps && result.loginReviews || newLogins && result.loginNames !== undefined) {
+    /** @type {Block[]} */
+    const logins = [];
+    if (!firstRun && (followUps && result.loginReviews || newLogins && result.loginNames !== undefined)) {
       const names = newLogins ? result.loginNames : target.loginNames;
       if (!Array.isArray(names) || names.length !== result.loginReviews ||
         names.some(name => typeof name !== 'string' || !name.trim()) || new Set(names).size !== names.length) throw Error('response');
-      const affected = names.map(name => '• ' + clean(name)).join('\n');
-      if (affected.length <= 2048) actions += '\n' + affected;
+      const affected = names.map(name => '• ' + clean(name));
+      if (affected.join('\n').length <= 2048) actions += '\n' + affected.join('\n');
+      else for (const [i, name] of affected.entries()) {
+        // Keep one account per block. A single unusually long Unicode name
+        // may span blocks, each marked with the same account number.
+        const label = tr('Account review required') + ' · ' + (i + 1) + ' / ' + affected.length;
+        for (const [part, text] of (name.match(/.{1,2048}/gsu) ?? []).entries())
+          logins.push({ kind: 'text', label, text: part ? '…' + text : text });
+      }
     }
     const retryHint = retry ? reason('startup') + '\n' +
       tr('Check the port and mounts, then approve another switch. The imported database will be reused.') : '';
@@ -734,8 +746,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (returning) {
       const title = loginOnly ? 'Account review required' : restorePaths && result.verified === true && !actions
         ? 'Restore media paths' : okay ? 'Verification complete' : 'Review on the server';
-      if (connectionCopy(...lines).description.length > descriptionLimit)
-        return handoffPages(title, stopped, restorePaths, [...receipt, ...instructions], ordered);
+      if (logins.length || connectionCopy(...lines).description.length > descriptionLimit)
+        return resultPages(title, stopped, restorePaths, [...receipt, ...instructions], ordered, logins);
       return show(4, title, lines);
     }
     if (!target || !okay && !followUps || !direction?.startsWith('from-'))
@@ -765,7 +777,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const summary = firstRun ? [problem, retryHint, playback, clean(target.serverName), details[1] ?? '',
       target.remote ? tr('The imported server allows remote connections.') : '', actions, retry ? '' : signIn(result.restoredServerId)]
       : [problem, playback, keep, ...details, ...lines];
-    const decision = show(4, heading, firstRun ? [
+    const decisionPage = () => show(4, heading, firstRun ? [
       warning(problem), warning(retryHint), playback,
       { kind: retry ? 'identity' : 'success', label: clean(target.serverName), text: details[1] ?? '' },
       target.remote ? warning(tr('The imported server allows remote connections.')) : '', actions, retry ? '' : signIn(result.restoredServerId),
@@ -776,6 +788,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         if (firstRun ? values.decision === 'stay' : values.switchServer !== true) {
           await send({ action: 'acknowledge', id: running }, signal);
           completed = '';
+          if (logins.length) return resultPages(heading, tr('The current server is unchanged.'), false,
+            [...details, ...receipt, ...instructions], [], logins);
           return show(4, heading, [tr('The current server is unchanged.'), ...lines]);
         }
         if (!firstRun && target.remote && values.remote !== true)
@@ -812,6 +826,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           verified: [signIn(result.restoredServerId), actions, ...details, keep] };
         return reconnect(progress);
       });
+    if (logins.length && !awaitingConsent) return resultPages(heading, actions, false, [problem, retryHint, playback], [], logins,
+      previous => navigable(decisionPage(), 'Previous page', previous));
+    const decision = decisionPage();
     if (!firstRun || !decision.schema) return decision;
     const text = [resumeHint,
       ...details, ...lines].filter(line => line && !summary.includes(line)).join('\n\n');

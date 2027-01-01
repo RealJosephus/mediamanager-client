@@ -916,8 +916,19 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       await steps.getByRole('switch', { name: /allow only one server/ }).click();
       await approval.click();
       await setupScreen(tab, 'emby-handoff-confirm');
-      await button('Start migration').click();
-      await steps.getByRole('heading', { name: /^(Verification complete|Review on the server|Restore media paths)$/ }).waitFor({ timeout: 60000 });
+      const [sealed] = await Promise.all([
+        tab.waitForResponse(async response => {
+          if (new URL(response.url()).pathname !== '/System/Migrations' || response.request().method() !== 'POST' ||
+            response.request().postDataJSON().action !== 'status' || !response.ok()) return false;
+          return (await response.json().catch(() => undefined))?.receipt?.handedOff === true;
+        }, { timeout: 60000 }),
+        button('Start migration').click(),
+        steps.getByRole('heading', { name: /^(Verification complete|Review on the server|Restore media paths)$/ }).waitFor({ timeout: 60000 }),
+      ]);
+      const { receipt } = await sealed.json();
+      assert.equal(receipt.output, returned);
+      assert.equal(receipt.loginReviews, 0);
+      assert.ok(!('loginAccountIds' in receipt) && !('administratorIds' in receipt));
       assert.equal(requests.filter(action => action === 'execute').length, 1);
       const result = await steps.innerText();
       assert.match(result, /MediaManager has stopped writing/);
