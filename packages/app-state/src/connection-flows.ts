@@ -34,6 +34,8 @@ interface Pending {
 }
 
 const inputs = new Set(['text', 'secret', 'number', 'switch', 'select', 'multiselect']);
+const symbols = new Set(['plus', 'server', 'library', 'history', 'folder', 'edit', 'settings', 'user', 'check', 'download', 'link']);
+const blockKinds = new Set(['text', 'identity', 'path', 'fact', 'note', 'warning', 'success']);
 function checkedPage(page: SourceConnectionPage, revision: number): ConnectionStep {
   const validText = (value: string, limit: number) => typeof value === 'string' && value.trim() && value.length <= limit;
   if (!page || !validText(page.title, 256)
@@ -41,6 +43,17 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
     || page.description !== undefined && !validText(page.description, 8192)
     || page.submitLabel !== undefined && !validText(page.submitLabel, 128)) throw Error('response');
   let schema: UiSchemaDocument | undefined;
+  let blocks: SourceConnectionPage['blocks'], choiceHints: SourceConnectionPage['choiceHints'];
+  if (page.blocks !== undefined) {
+    if (!Array.isArray(page.blocks) || !page.blocks.length || page.blocks.length > 128) throw Error('response');
+    blocks = Array.from(page.blocks, block => {
+      if (!block || !blockKinds.has(block.kind) || !validText(block.text, 8192) ||
+        block.label !== undefined && !validText(block.label, 256)) throw Error('response');
+      return { kind: block.kind, text: block.text, ...block.label && { label: block.label } };
+    });
+    if (blocks.map(row => (row.label ? row.label + '\n' : '') + row.text).join('\n\n') !== page.description)
+      throw Error('response');
+  }
   let externalUrl: string | undefined;
   let progress: SourceConnectionPage['progress'];
   const interval = page.pollIntervalMs;
@@ -78,6 +91,7 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
   if (page.returnToSignIn && (schema || externalUrl || page.submitLabel || interval)) throw Error('response');
   if (page.choiceButtons !== undefined && typeof page.choiceButtons !== 'boolean') throw Error('response');
   if (page.formButtons !== undefined && typeof page.formButtons !== 'boolean') throw Error('response');
+  if (page.choiceHints !== undefined && !page.choiceButtons) throw Error('response');
   if (page.choiceButtons || page.formButtons) {
     const section = schema?.sections[0], field = section?.fields[0];
     if (schema?.sections.length !== 1 || !section || field?.kind !== 'select' ||
@@ -85,11 +99,21 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
       !field.required || field.visibleWhen || field.conditions || !field.options || field.options.length < 2 ||
       field.options.length > 6 || field.options.some(option => option.disabled || !validText(option.label, 128)))
       throw Error('response');
+    if (page.choiceHints !== undefined) {
+      if (!Array.isArray(page.choiceHints) || page.choiceHints.length !== field.options.length) throw Error('response');
+      choiceHints = Array.from(page.choiceHints, hint => {
+        if (!hint || !symbols.has(hint.icon) || hint.description !== undefined && !validText(hint.description, 192)
+          || hint.primary !== undefined && typeof hint.primary !== 'boolean' || hint.primary && hint.description) throw Error('response');
+        return { icon: hint.icon, ...hint.description && { description: hint.description }, ...hint.primary && { primary: true } };
+      });
+      if (choiceHints.filter(hint => hint.primary).length > 1) throw Error('response');
+    }
     if (page.formButtons && (field.options.length !== 2 || field.defaultValue !== field.options[0]?.value ||
       section.fields.slice(1).some(input => input.visibleWhen?.fieldId !== field.id || input.visibleWhen.equals !== field.defaultValue)))
       throw Error('response');
   }
   return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
+    ...blocks && { blocks }, ...choiceHints && { choiceHints },
     ...page.details && { details: { label: page.details.label, text: page.details.text } },
     ...page.formButtons && { formButtons: true },
     ...page.choiceButtons && { choiceButtons: true }, ...page.returnToSignIn && { returnToSignIn: true },

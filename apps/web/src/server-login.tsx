@@ -4,7 +4,7 @@ import { withoutSecrets, type ConnectionFlowRequest, type ConnectionForm } from 
 import { schemaFieldError, schemaText } from '@mediamanager/app-state/schema-fields';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { MessageKey } from '@mediamanager/i18n';
-import { isUiFieldVisible, pluginInputValues, resolveSchemaText, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
+import { isUiFieldVisible, pluginInputValues, resolveSchemaText, type ConnectionBlock, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createDeviceId, type ConnectSlotRequest, type RegisteredSourcePluginInfo } from './library-source';
 import { defaultValuesForSchema, PluginFields, useConnectionFeedback, type PluginFieldValues } from './plugin-fields';
@@ -12,6 +12,7 @@ import { InlineError } from './empty-state';
 import { revealFormControl } from './modal';
 import { ChoiceMenu } from './selection-controls';
 import { Icon } from './icon';
+import { observeScrollEdges } from './element-observers';
 
 type Plugin = RegisteredSourcePluginInfo;
 
@@ -315,21 +316,36 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   </form>;
 }
 
+function ConnectionSummary({ blocks }: { blocks: readonly ConnectionBlock[] }) {
+  return <div className="connection-summary">{blocks.map(({ kind, text, label }, index) => {
+    const symbol = kind === 'warning' ? 'warning' : kind === 'success' ? 'check' : kind === 'identity' ? 'server'
+      : kind === 'path' ? 'folder' : undefined;
+    return <div key={index} data-kind={kind} role={kind === 'warning' ? 'alert' : undefined}>
+      {symbol && <Icon name={symbol} size={kind === 'identity' ? 20 : 16} />}
+      {label && <bdi>{label}</bdi>}
+      <span dir="auto">{text}</span>
+    </div>;
+  })}</div>;
+}
+
 export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale: string }) {
   const t = useMessages(), form = useRef<HTMLFormElement>(null);
   const { page, busy, error, values, issue, externalImage } = flow.form!;
+  const content = useRef<HTMLDivElement>(null), id = useId();
+  const primary = flow.choices?.find(choice => choice.hint?.primary);
   const watching = useRef(false);
   useConnectionFeedback(form, busy, issue, error && t(error));
+  useLayoutEffect(() => content.current ? observeScrollEdges(content.current) : undefined, [page, error, issue]);
   useLayoutEffect(() => {
     const owner = form.current;
+    if (!owner || !page) return;
     const refreshing = watching.current && !!page?.pollIntervalMs;
     watching.current = !!page?.pollIntervalMs;
     if (refreshing) return;
-    if (!owner || busy) return;
-    owner.querySelector('.connection-step-content')?.scrollTo(0, 0);
+    content.current?.scrollTo(0, 0);
     owner.closest('.connection-body')?.scrollTo(0, 0);
     owner.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
-  }, [page, busy]);
+  }, [page]);
   useLayoutEffect(() => {
     const hide = () => { if (document.hidden) flow.clearSecrets(); };
     document.addEventListener('visibilitychange', hide);
@@ -337,10 +353,10 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
   }, [flow.clearSecrets]);
   return <form ref={form} className="server-login connection-form connection-steps" noValidate autoComplete="off"
     aria-busy={busy} onSubmit={event => { event.preventDefault(); if (!flow.choices) flow.submit(); }}>
-    <div className="connection-step-content">
-    {busy && <p role="status">{t('library:loading')}</p>}
+    <div className="connection-step-content" ref={content}>
+    {busy && !page && <p className="connection-loading" role="status"><span className="mm-spinner" />{t('library:loading')}</p>}
     {page && <>
-      <h3 dir="auto" tabIndex={-1}>{page.title}</h3>
+      <header className="connection-heading">
       {page.progress && <ol className="connection-progress">
         {page.progress.labels.map((label, index) => <li key={index}
           aria-current={index === page.progress!.current ? 'step' : undefined}
@@ -349,7 +365,10 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
           <bdi>{label}</bdi>
         </li>)}
       </ol>}
-      {page.description && <p className="connection-instructions" dir="auto">{page.description}</p>}
+      <h3 dir="auto" tabIndex={-1}>{page.title}</h3>
+      </header>
+      {page.blocks ? <ConnectionSummary blocks={page.blocks} />
+        : page.description && <p className="connection-instructions" dir="auto">{page.description}</p>}
       {page.externalUrl && <div className="mm-connect-qr-card connection-portal">
         {externalImage && <img alt={t('library:externalPageQr', { host: new URL(page.externalUrl).hostname })}
           width={196} height={196} src={'data:image/png;base64,' + btoa(Array.from(externalImage, b => String.fromCharCode(b)).join(''))} />}
@@ -360,21 +379,30 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
           </a>
         </div>
       </div>}
-      {flow.choices ? <div className="connection-choices">
-        {flow.choices.map((choice, index) => <button key={index} className="secondary" type="button" disabled={busy}
+      {flow.choices ? <div className="connection-choices" data-illustrated={flow.choices.every(choice => choice.hint?.description) || undefined}>
+        {flow.choices.map((choice, index) => choice === primary ? null : <button key={index} className="secondary" type="button" disabled={busy}
+          aria-label={choice.label} aria-describedby={choice.hint?.description ? id + '-hint-' + index : undefined}
           onClick={() => flow.submit(choice.values)}>
-          <bdi>{choice.label}</bdi><Icon name="chevron-right" size={18} />
+          {choice.hint && <span className="connection-symbol"><Icon name={choice.hint.icon} size={20} /></span>}
+          <span className="connection-choice-copy"><bdi>{choice.label}</bdi>
+            {choice.hint?.description && <span dir="auto" id={id + '-hint-' + index}>{choice.hint.description}</span>}
+          </span>
+          <Icon name="chevron-right" size={17} />
         </button>)}
       </div> : flow.inputs && <PluginFields schema={flow.inputs} locale={locale} scope={'connection-' + page.revision}
         values={values} busy={busy} change={flow.change} validation={{ issue }} />}
       {page.details && <details key={page.revision} className="connection-details">
-        <summary dir="auto">{page.details.label}</summary>
+        <summary><bdi>{page.details.label}</bdi><Icon name="down" size={16} /></summary>
         <p dir="auto" className="connection-instructions">{page.details.text}</p>
       </details>}
     </>}
     {error && <p role="alert" className="login-error">{t(error)}</p>}
     </div>
-    <div className="login-actions">
+    <div className="login-actions" data-choices={!!flow.choices && !primary || undefined}>
+      {busy && page && <span role="status" className="connection-working" aria-label={t('library:loading')}><span className="mm-spinner" /></span>}
+      {primary && <button className="primary" type="button" disabled={busy} onClick={() => flow.submit(primary.values)}>
+        <Icon name={primary.hint!.icon} size={17} /><bdi>{primary.label}</bdi>
+      </button>}
       {page?.submitLabel && !flow.choices && <button className="primary" type="submit" disabled={busy}>{page.submitLabel}</button>}
       {flow.back ? <button className="secondary" type="button" disabled={busy}
         onClick={() => flow.submit(flow.back?.values)}>{flow.back.label}</button> :

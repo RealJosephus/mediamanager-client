@@ -113,6 +113,20 @@ export interface SourcePluginConnectContext {
   webEngine?: WebEngineController;
 }
 
+/** Text-only presentation hints for connection flows. No HTML, asset URLs or event handlers. */
+export interface ConnectionBlock {
+  readonly kind: 'text' | 'identity' | 'path' | 'fact' | 'note' | 'warning' | 'success';
+  readonly label?: string;
+  readonly text: string;
+}
+
+export interface ConnectionChoiceHint {
+  readonly icon: 'plus' | 'server' | 'library' | 'history' | 'folder' | 'edit' | 'settings' | 'user' | 'check' | 'download' | 'link';
+  readonly description?: string;
+  /** Show a concise action in the footer. Omit description on this option. */
+  readonly primary?: boolean;
+}
+
 /** A pre-sign-in step. Omit both submitLabel and schema on a terminal page. */
 export interface SourceConnectionPage {
   readonly title: string;
@@ -122,6 +136,8 @@ export interface SourceConnectionPage {
   readonly returnToSignIn?: boolean;
   /** Present the single required select as direct actions, one per option. */
   readonly choiceButtons?: boolean;
+  /** One hint per direct action, in option order. At most one may be emphasized. */
+  readonly choiceHints?: readonly ConnectionChoiceHint[];
   /** Show the first select's default as submit and its alternative as back.
    * Other fields must be conditional on the default action. */
   readonly formButtons?: boolean;
@@ -130,6 +146,8 @@ export interface SourceConnectionPage {
   /** Optional ordered milestones, with a zero-based current index. */
   readonly progress?: { readonly labels: readonly string[]; readonly current: number };
   readonly description?: string;
+  /** Optional formatting of description. Join label and text with LF, blocks with two LFs. */
+  readonly blocks?: readonly ConnectionBlock[];
   /** Absolute HTTPS address on a terminal page. Opening it always requires user action. */
   readonly externalUrl?: string;
   readonly schema?: UiSchemaDocument;

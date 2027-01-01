@@ -194,6 +194,32 @@ test('a guide action can only use its current administrative slot and its own re
   } finally { await hub.close(); }
 });
 
+test('connection presentation preserves the plain review and can only annotate declared actions', async () => {
+  const options = ['new', 'existing'].map(value => ({ value, label: value }));
+  const blocks = [{ kind: 'path' as const, label: 'Destination', text: '/movies' }];
+  const choiceHints = [{ icon: 'folder' as const, primary: true }, { icon: 'server' as const, description: 'Existing server' }];
+  const page: SourceConnectionPage = { title: 'Choose', submitLabel: 'Continue', choiceButtons: true, choiceHints,
+    description: 'Destination\n/movies', blocks, schema: { version: 1, sections: [{ id: 'home', title: 'Home', fields: [
+      { id: 'start', kind: 'select', label: 'Start', required: true, options },
+    ] }] } };
+  for (const change of [{ choiceHints: choiceHints.slice(1) }, { choiceButtons: false },
+    { choiceHints: [choiceHints[0], choiceHints[0]] }, { choiceHints: [choiceHints[0], { icon: 'https://example.test' }] },
+    { description: 'Hidden decision' }, { blocks: [{ kind: 'html', label: 'Destination', text: '/movies' }] }]) {
+    const invalid = createLibraryHub([provider(async () => ({
+      page: { ...page, ...change } as SourceConnectionPage, async submit() { throw Error('Must never submit'); },
+    }))], '1');
+    try { await assert.rejects(invalid.beginConnectionFlow(request), /response/); } finally { await invalid.close(); }
+  }
+  const hub = createLibraryHub([provider(async () => ({ page, async submit() { return { title: 'Done' }; } }))], '1');
+  try {
+    const first = await hub.beginConnectionFlow(request);
+    blocks[0].text = 'Changed';
+    choiceHints.reverse();
+    assert.equal(first.blocks?.[0].text, '/movies');
+    assert.equal(first.choiceHints?.[0].icon, 'folder');
+  } finally { await hub.close(); }
+});
+
 test('direct choices submit one explicit option and cannot conceal other inputs', async () => {
   const options = ['new', 'existing', 'restore'].map(value => ({ value, label: value }));
   const field = { id: 'start', kind: 'select' as const, label: 'Start', required: true, options };

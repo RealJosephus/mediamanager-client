@@ -1526,6 +1526,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {assistancePage?.externalUrl && <ConnectionPortal url={assistancePage.externalUrl} image={assistance.form.externalImage} />}
       {assistance.choices ? assistance.choices.map((choice, index) =>
         <Action key={index} preferred={index === 0} label={choice.label} disabled={!!assistance.form?.busy}
+          icon={choice.hint?.icon} description={choice.hint?.description} primary={choice.hint?.primary}
           press={() => assistance.submit(choice.values)} />) : assistancePage && assistance.inputs && <PluginFields scope={'connection-' + assistancePage.revision}
         schema={assistance.inputs} locale={locales.uiLocale} busy={assistance.form.busy}
         values={assistance.form.values} change={assistance.change} validation={{ issue: assistance.form.issue }}

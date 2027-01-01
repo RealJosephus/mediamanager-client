@@ -83,7 +83,8 @@ export function useConnectionForm() {
   }, [advance, form?.page]);
 
   const selection = form?.page?.choiceButtons ? form.page.schema?.sections[0]?.fields[0] : undefined;
-  const choices = selection?.options?.map(option => ({ label: option.label, values: { [selection.id]: option.value } }));
+  const choices = selection?.options?.map((option, index) => ({ label: option.label,
+    hint: form?.page?.choiceHints?.[index], values: { [selection.id]: option.value } }));
   const schema = form?.page?.schema;
   const action = form?.page?.formButtons ? schema?.sections[0]?.fields[0] : undefined;
   const secondary = action?.options?.[1];
