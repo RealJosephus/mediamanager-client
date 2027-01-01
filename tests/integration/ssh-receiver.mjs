@@ -212,7 +212,7 @@ export async function verifyTransferRecovery(t, { server, serverId, source, work
     return saved;
   }
   const broken = await receiverFixture(t, serverId, libraries);
-  const stop = await watchHandoff(work, artwork, 'jellyfin-ssh-resume', broken);
+  const stop = await watchHandoff(work, artwork, 'jellyfin-ssh-resume', { receiver: broken });
   let completed = false;
   try {
     const saved = await disrupt(broken, false);
@@ -239,7 +239,7 @@ export async function verifyTransferRecovery(t, { server, serverId, source, work
   } finally { await stop(completed); }
 
   const changed = await receiverFixture(t, serverId, libraries);
-  const stopChange = await watchHandoff(work, artwork, 'jellyfin-ssh-source-change', changed);
+  const stopChange = await watchHandoff(work, artwork, 'jellyfin-ssh-source-change', { receiver: changed });
   try {
     const saved = await disrupt(changed, true);
     await assert.rejects(deliver(changed), { problem: 'receiver-generation' });

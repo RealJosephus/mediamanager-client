@@ -17,7 +17,7 @@ import { verifyFirstStorage } from './first-storage.mjs';
 import { makeSeriesFixture } from './series.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { receiverFixture, transferImage, verifyTransferRecovery } from './ssh-receiver.mjs';
-import { handoffCategory, receiverCategory, watchHandoff } from './handoff-space.mjs';
+import { catalogMember, checkCatalogs, durableSchemas, handoffCategory, observedSpace, receiverCategory, watchHandoff } from './handoff-space.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
@@ -26,6 +26,38 @@ import { migrationFlow } from '../../packages/plugins/source-mediamanager/migrat
 
 const manifest = JSON.parse(await readFile('packages/plugins/source-mediamanager/manifest.json', 'utf8'));
 const guide = manifest.connectionGuide;
+
+test('handoff evidence distinguishes the original, returned, temporary and unaccounted catalogs on each volume', () => {
+  const paths = new Map([['/private/one/library.db', 'original'], ['/private/two/library.db', 'returned']]);
+  assert.deepEqual(catalogMember(paths, '/private/one/library.db'), { role: 'original', part: 'main' });
+  for (const suffix of ['wal', 'shm', 'journal'])
+    assert.deepEqual(catalogMember(paths, '/private/two/library.db-' + suffix), { role: 'returned', part: suffix });
+  assert.equal(catalogMember(paths, '/private/three/library.db'), undefined);
+  const volumes = {
+    volume1: { logical: { installationCatalogs: 120 }, catalogs: { original: { main: { logicalBytes: 120 } } },
+      availableBytes: 100, allocated: { installationCatalogs: 128 } },
+    volume2: { logical: { installationCatalogs: 147 }, catalogs: { returned: { main: { logicalBytes: 140 }, wal: { logicalBytes: 7 } } },
+      availableBytes: 160, allocated: { installationCatalogs: 192 } },
+  };
+  const roles = [...paths.values()];
+  checkCatalogs(volumes, roles);
+  const summary = observedSpace([{ volumes }, { volumes: { volume1: { availableBytes: 36,
+    allocated: { installationCatalogs: 128, buildingCatalog: 64 } }, volume2: volumes.volume2 } }, { volumes }], 'volumes');
+  assert.deepEqual(summary.volume1, { initialAllocated: 128, observedMaxAllocated: 192, finalAllocated: 128,
+    observedMaxBuildingCatalog: 64, observedMinAvailable: 36 });
+  assert.equal(summary.volume2.observedMaxBuildingCatalog, 0);
+  assert.deepEqual(durableSchemas({ before: { kind: 'runtime' }, first: { kind: 'catalog' }, second: { kind: 'control' } }),
+    ['first', 'second']);
+  assert.doesNotMatch(JSON.stringify(summary), /private/);
+  volumes.volume2.logical.buildingCatalog = 1;
+  assert.throws(() => checkCatalogs(volumes, roles), /temporary catalog/);
+  volumes.volume2.logical.buildingCatalog = 0;
+  volumes.volume1.logical.installationCatalogs += 120;
+  assert.throws(() => checkCatalogs(volumes, roles), /unexpected installation/);
+  volumes.volume1.logical.installationCatalogs = 120;
+  delete volumes.volume2.catalogs.returned.main;
+  assert.throws(() => checkCatalogs(volumes, roles), /Missing main/);
+});
 
 test('storage evidence separates generated SDK modules from extra artwork and retained catalogs', () => {
   const sdk = '/setup/data/plugins/node/node_modules/@mediamanager/plugin-sdk/metadata/';
@@ -3089,6 +3121,10 @@ test('production setup from the client survives a stopped database export and a 
   const restored = transfer('import-jf', 'instance:prepare', ['--jellyfin', 'D:/exchange/media', '--paths', 'unchanged'], second);
   assert.equal(restored.serverId, seed.serverId);
   await visit(second, false);
+  // The earlier standalone import/export intentionally retained its seed
+  // and a manual copy. Neither file belongs to the subsequent guided return.
+  const originalCatalogs = { initialSeed: join(work, 'offline-seed.db'), manualExport: returned, secondImport: database };
+  const returnedCatalogs = { ...originalCatalogs, returned: join(work, 'native/instance/data/data/jellyfin.db') };
 
   async function guided(topic, name, extra, receiver, container) {
     const inbound = topic === 'from-jellyfin';
@@ -3102,8 +3138,10 @@ test('production setup from the client survives a stopped database export and a 
     if (inbound) assert.ok(port > 0);
     let runtime = await migrationServer(t, source, receiver ? undefined : work, port, inbound ? 'after-handoff' : false, container);
     const { base, info } = runtime;
+    let catalogs = receiver ? originalCatalogs : returnedCatalogs;
     if (inbound) {
       const current = JSON.parse(await readFile(join(work, 'current.json'), 'utf8'));
+      catalogs = { ...catalogs, reinstallSeed: join(current.instancePath, 'data/data/jellyfin.db') };
       assert.notEqual(current.postgresSchema, second);
       seedSchema = current.postgresSchema;
       schemas.push(seedSchema);
@@ -3300,8 +3338,12 @@ test('production setup from the client survives a stopped database export and a 
           await steps.getByRole('switch', { name: /allow only one server/ }).click();
           await steps.getByRole('switch', { name: /I checked the mounts/ }).click();
           await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
-          await rename(subtitle, disconnected);
+          const stopRejected = await watchHandoff(work, join(root, 'data/metadata'), 'jellyfin-rejected-import',
+            { catalogs, sameSchemas: true });
+          let rejected = false, moved = false;
           try {
+            await rename(subtitle, disconnected);
+            moved = true;
             await button('Start migration').click();
             await button('Review folders again').waitFor({ timeout: 60000 });
             assert.match(await steps.innerText(), /No switch was made/);
@@ -3312,7 +3354,11 @@ test('production setup from the client survives a stopped database export and a 
             assert.equal(JSON.parse(await readFile(join(work, 'current.json'), 'utf8')).postgresSchema, seedSchema);
             await assert.rejects(readdir(join(work, name)), { code: 'ENOENT' });
             await setupScreen(page, 'jellyfin-missing-subtitle');
-          } finally { await rename(disconnected, subtitle); }
+            rejected = true;
+          } finally {
+            try { await stopRejected(rejected); }
+            finally { if (moved) await rename(disconnected, subtitle); }
+          }
           const importStatus = url => url.pathname === endpoint;
           const loseStatus = async route => {
             const request = route.request();
@@ -3359,7 +3405,8 @@ test('production setup from the client survives a stopped database export and a 
       const needsMount = receiver && !receiver.wholeInstance;
       const resultTitle = needsMount ? 'Restore media paths' : 'Verification complete';
       stopSampling = await watchHandoff(work, join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata'),
-        receiver ? 'jellyfin-' + name : inbound ? 'jellyfin-in' : 'jellyfin-out', receiver);
+        receiver ? 'jellyfin-' + name : inbound ? 'jellyfin-in' : 'jellyfin-out',
+        { receiver, catalogs });
       await button('Start migration').click();
       try {
         if (inbound) {
@@ -3620,7 +3667,8 @@ test('production setup from the client survives a stopped database export and a 
     assert.ok(archiveId);
   } finally { sqlite.close(); }
   const artwork = join(root, 'data/metadata');
-  const stopReferenceSampling = await watchHandoff(work, artwork, 'jellyfin-cold-start');
+  const stopReferenceSampling = await watchHandoff(work, artwork, 'jellyfin-cold-start',
+    { catalogs: returnedCatalogs, sameSchemas: true });
   try {
     nativeEdits = await verifyJellyfinReturn(t, server, { root: native, serverId: seed.serverId, userId,
       account: { Username: owner, Pw: password }, movies, artwork, image,

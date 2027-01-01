@@ -30,12 +30,59 @@ export function receiverCategory(local) {
   return handoffCategory(local, false);
 }
 
+// Only fixture roles leave the runner. Track side files separately so that
+// a growing journal cannot look like another copy of a stopped main file.
+export function catalogMember(catalogs, file) {
+  const suffix = /-(wal|shm|journal)$/.exec(file);
+  const main = suffix ? file.slice(0, suffix.index) : file;
+  const role = catalogs.get(main);
+  if (role) return { role, part: suffix?.[1] ?? 'main' };
+}
+
+export function checkCatalogs(volumes, roles) {
+  const found = [];
+  for (const { logical, catalogs } of Object.values(volumes)) {
+    let accounted = 0;
+    for (const [role, files] of Object.entries(catalogs)) {
+      assert.ok(files.main?.logicalBytes > 0, 'Missing main file for ' + role);
+      found.push(role);
+      for (const member of Object.values(files)) accounted += member.logicalBytes;
+    }
+    assert.equal(logical.installationCatalogs ?? 0, accounted, 'An unexpected installation catalog remained');
+    assert.equal(logical.buildingCatalog ?? 0, 0, 'A temporary catalog remained');
+  }
+  assert.deepEqual(found.sort(), [...roles].sort());
+}
+
+export function observedSpace(samples, field) {
+  const result = {};
+  for (const sample of samples) {
+    for (const [device, disk] of Object.entries(sample[field])) {
+      const allocated = Object.values(disk.allocated).reduce((sum, size) => sum + size, 0);
+      const row = result[device] ??= { initialAllocated: allocated, observedMaxAllocated: 0,
+        observedMaxBuildingCatalog: 0, observedMinAvailable: disk.availableBytes };
+      row.observedMaxAllocated = Math.max(row.observedMaxAllocated, allocated);
+      row.observedMaxBuildingCatalog = Math.max(row.observedMaxBuildingCatalog, disk.allocated.buildingCatalog ?? 0);
+      row.observedMinAvailable = Math.min(row.observedMinAvailable, disk.availableBytes);
+      row.finalAllocated = allocated;
+    }
+  }
+  return result;
+}
+
+// Restarting the process changes its linked-children cache. Keep that
+// allocation in the samples, separate from the durable catalog and control.
+export function durableSchemas(sizes) {
+  return Object.keys(sizes).filter(key => sizes[key].kind !== 'runtime').sort();
+}
+
 // Measure only disposable CI fixtures. PG lives in a service container.
 // Allocated file bytes can double-count reflinks. Free space also sees
 // unrelated activity and open temporary files. Neither is a peak guarantee.
-export async function watchHandoff(work, artwork, name, receiver) {
+export async function watchHandoff(work, artwork, name, { receiver, catalogs, sameSchemas } = {}) {
   const output = process.env.MM_SETUP_SCREENSHOTS;
   if (!output) return async () => {};
+  const roles = new Map(Object.entries(catalogs ?? {}).map(([role, file]) => [file, role]));
   const { Client } = createRequire(join(process.env.MEDIAMANAGER_SERVER_ROOT, 'package.json'))('pg');
   const pg = new Client({ connectionString: process.env.MEDIAMANAGER_TEST_POSTGRES });
   await pg.connect();
@@ -53,7 +100,8 @@ export async function watchHandoff(work, artwork, name, receiver) {
     const sizes = {};
     for (const row of result.rows) {
       if (!schemas.has(row.nspname)) schemas.set(row.nspname, 'schema' + (schemas.size + 1));
-      sizes[schemas.get(row.nspname)] = { tableBytes: Number(row.tables), indexBytes: Number(row.indexes) };
+      const kind = /^mm_links_[a-f0-9]{32}$/u.test(row.nspname) ? 'runtime' : row.nspname.endsWith('__mm') ? 'control' : 'catalog';
+      sizes[schemas.get(row.nspname)] = { kind, tableBytes: Number(row.tables), indexBytes: Number(row.indexes) };
     }
     return sizes;
   }
@@ -69,7 +117,7 @@ export async function watchHandoff(work, artwork, name, receiver) {
         const device = devices.get(info.dev);
         if (!volumes[device]) {
           const fs = await statfs(file);
-          volumes[device] = { availableBytes: fs.bavail * fs.bsize, allocated: {}, logical: {} };
+          volumes[device] = { availableBytes: fs.bavail * fs.bsize, allocated: {}, logical: {}, catalogs: {} };
         }
         if (info.isDirectory()) {
           for (const entry of await readdir(file)) {
@@ -82,8 +130,14 @@ export async function watchHandoff(work, artwork, name, receiver) {
         }
         if (!info.isFile()) return;
         const local = '/' + relative(root, file).split(sep).join('/');
-        const category = destination ? receiverCategory(local) : handoffCategory(local, file.startsWith(artwork + sep));
-        const { logical, allocated } = volumes[device];
+        const member = !destination && catalogMember(roles, file);
+        const category = destination ? receiverCategory(local) : member ? 'installationCatalogs'
+          : handoffCategory(local, file.startsWith(artwork + sep));
+        const { logical, allocated, catalogs } = volumes[device];
+        if (member) {
+          const files = catalogs[member.role] ??= {};
+          files[member.part] = { logicalBytes: Number(info.size), allocatedBytes: Number(info.blocks) * 512 };
+        }
         logical[category] = (logical[category] ?? 0) + Number(info.size);
         allocated[category] = (allocated[category] ?? 0) + Number(info.blocks) * 512;
       } catch (error) {
@@ -116,9 +170,14 @@ export async function watchHandoff(work, artwork, name, receiver) {
       await mkdir(output, { recursive: true });
       await writeFile(join(output, name + '-space.json'), JSON.stringify({ completed, intervalMs: 200,
         scope: 'Workspace and receiver files per device, PostgreSQL database size and WAL delta, initial and final schema sizes. Samples can miss short-lived files.',
+        volumes: observedSpace(samples, 'volumes'), receiving: receiver && observedSpace(samples, 'receiving'),
+        observedMaxDatabaseBytes: Math.max(...samples.map(row => row.databaseBytes)),
         samples }, null, 2) + '\n');
       if (completed) {
         assert.ok(Object.keys(samples[0].schemas).length);
+        if (catalogs) checkCatalogs(samples.at(-1).volumes, Object.keys(catalogs));
+        if (sameSchemas) assert.deepEqual(durableSchemas(samples.at(-1).schemas), durableSchemas(samples[0].schemas),
+          'The database schemas changed outside a successful import');
         if (externalArtwork) {
           for (const { volumes } of [samples[0], samples.at(-1)]) {
             const disks = Object.values(volumes);

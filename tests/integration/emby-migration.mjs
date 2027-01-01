@@ -396,6 +396,10 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'mm-emby-')));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
+  const stoppedCatalogs = { originalLibrary: join(original, 'data/library.db'), originalUsers: join(original, 'data/users.db'),
+    setupSeed: join(workspace, 'setup/data/data/jellyfin.db') };
+  const deliveredCatalogs = { ...stoppedCatalogs, returnedLibrary: join(returned, 'data/library.db'),
+    returnedUsers: join(returned, 'data/users.db') };
   // Keep the native library outside the writable workspace. Its host path
   // must be absent in Docker until the operator maps it to the media mount.
   const movies = release ? await realpath(await mkdtemp(join(tmpdir(), 'mm-native-films-')))
@@ -996,10 +1000,12 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     let flow, ticket;
     try {
       if (populated) {
+        let catalogs = inbound && !again ? stoppedCatalogs : deliveredCatalogs;
         if (again) {
           // Use the installer entry point against the real previous selection.
           // Never substitute a hand-built second wizard for a reinstall.
           const current = JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8'));
+          catalogs = { ...catalogs, reinstallSeed: join(current.instancePath, 'data/data/jellyfin.db') };
           assert.notEqual(current.postgresSchema, selected.MEDIAMANAGER_POSTGRES_SCHEMA);
           t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({
             connectionString: selected.MEDIAMANAGER_POSTGRES, schema: current.postgresSchema })));
@@ -1008,7 +1014,8 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
           assert.equal(old.instancePath, selected.MEDIAMANAGER_INSTANCE);
           assert.equal(server.info.StartupWizardCompleted, false);
         }
-        const stop = await watchHandoff(workspace, artworkSource, again ? 'emby-reinstall' : inbound ? 'emby-in' : 'emby-out');
+        const stop = await watchHandoff(workspace, artworkSource, again ? 'emby-reinstall' : inbound ? 'emby-in' : 'emby-out',
+          { catalogs, sameSchemas: !inbound });
         let completed = false;
         try {
           if (inbound) await importInBrowser(server.base, again);
@@ -1165,7 +1172,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   } finally { await server.close(); }
   await perform('to-emby', 'returned');
   await checkSources();
-  await withEmby(returned, async (request, info) => {
+  async function checkReturnedServer(request, info) {
     assert.equal(info.Id, originalId);
     const user = await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
     checkServerSettings(await (await request('System/Configuration')).json());
@@ -1194,8 +1201,15 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     assert.equal(reader.Policy.IsAdministrator, false);
     checkPlayback(reader);
     if (populated) await checkReaderLibrary(request, reader, sourceMovie.id);
-  }, deployment, artwork);
-  latest = await stoppedSnapshot(returned);
+  }
+  const stopColdStart = populated && await watchHandoff(workspace, artworkSource, 'emby-cold-start',
+    { catalogs: deliveredCatalogs, sameSchemas: true });
+  try {
+    await withEmby(returned, checkReturnedServer, deployment, artwork);
+    latest = await stoppedSnapshot(returned);
+  } finally {
+    if (stopColdStart) await stopColdStart(!!latest);
+  }
   if (packets) assert.deepEqual(storedBitmapTracks(returned, moviePath), sourceMovie.stored);
   if (populated) {
     if (container) container.catalogs.push(returned);
