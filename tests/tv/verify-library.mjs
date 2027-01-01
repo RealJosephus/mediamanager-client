@@ -73,8 +73,17 @@ const accessChecks = requests.filter(r => r.path === 'Users/Me');
 assert.ok(accessChecks.length && accessChecks.every(r => r.method === 'GET' && !r.status),
   'Restore the current user and verify the saved account on the server');
 assert.ok(requests.indexOf(accessChecks[0]) < requests.indexOf(selections[0]), 'Review access before editing server settings');
-if (!sqlite) assert.deepEqual(requests.filter(r => r.path.startsWith('Users/ForgotPassword')).map(r => r.path),
-  ['Users/ForgotPassword', 'Users/ForgotPassword/Pin', 'Users/ForgotPassword']);
+if (!sqlite) {
+  const access = requests.filter(r => r.path.startsWith('Users/ForgotPassword') || r.path === 'Users/AuthenticateByName');
+  assert.deepEqual(access.map(r => [r.path, r.method, r.status, r.reset]), [
+    ['Users/ForgotPassword', 'POST', undefined, undefined],
+    ['Users/ForgotPassword/Pin', 'POST', undefined, false],
+    ['Users/ForgotPassword', 'POST', undefined, undefined],
+    ['Users/ForgotPassword', 'POST', undefined, undefined],
+    ['Users/ForgotPassword/Pin', 'POST', undefined, true],
+    ['Users/AuthenticateByName', 'POST', undefined, undefined],
+  ]);
+}
 const offers = requests.filter(r => r.path === 'Items/' + '2'.repeat(32) + '/PlaybackInfo');
 assert.equal(offers.length, 5);
 const [denied, first, preferred, separate, restored] = offers;

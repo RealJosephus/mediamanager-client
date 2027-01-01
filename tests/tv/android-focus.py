@@ -617,6 +617,23 @@ def receiver_remote(playing):
 
 def test_network_library():
     address = sys.argv[2]
+
+    def request_code(username):
+        select_button("Set up or recover access", scroll=True)
+        wait_text("Account recovery")
+        select_button("Username", activate=False, scroll=True)
+        adb("shell", "input", "text", username)
+        wait_input("Username", username)
+        remote("ENTER")
+
+    def enter_code(code):
+        select_button("Recovery code", activate=False, scroll=True)
+        wait_secret("Recovery code", 0)
+        for position, digit in enumerate(code, 1):
+            remote(digit)
+            wait_secret("Recovery code", position)
+        remote("ENTER")
+
     reopen_library()
     select_button("Media library")
     select_button("Sign in to MediaManager Server")
@@ -627,35 +644,27 @@ def test_network_library():
     wait_input("Server URL", address)
     remote("ENTER")
     wait_focus("Username")
-    select_button("Set up or recover access", scroll=True)
-    wait_text("Account recovery")
-    select_button("Username", activate=False, scroll=True)
-    adb("shell", "input", "text", "viewer")
-    wait_input("Username", "viewer")
-    remote("ENTER")
-    select_button("Recovery code", activate=False, scroll=True)
-    wait_secret("Recovery code", 0)
-    for position, digit in enumerate("123456", 1):
-        remote(digit)
-        wait_secret("Recovery code", position)
-    remote("ENTER")
+    request_code("viewer")
+    enter_code("123456")
     wait_text(r"(?s).*rejected or expired.*")
     select_button("Recovery code", activate=False, scroll=True)
     wait_secret("Recovery code", 0)
     select_button("Cancel", scroll=True)
-    select_button("Set up or recover access", scroll=True)
-    wait_text("Account recovery")
-    select_button("Username", activate=False, scroll=True)
-    adb("shell", "input", "text", "directory")
-    wait_input("Username", "directory")
-    remote("ENTER")
+    request_code("directory")
     wait_text(r"(?s).*accounts\.example\.test.*")
     select_button("Open in browser", activate=False, scroll=True)
+    select_button("Done", scroll=True)
+    request_code("viewer")
+    new_password = "69380527"
+    enter_code(new_password)
+    wait_text("Password reset")
+    wait_text(r"viewer\s+Sign in with the code you entered and change your password\.")
+    assert not any(new_password in control_label(node) for node in window())
     select_button("Done", scroll=True)
     select_button("Server URL", activate=False)
     wait_input("Server URL", address)
     remote("ENTER")
-    for label, credential in [("Username", "viewer"), ("Password", "tv-fixture-password")]:
+    for label, credential in [("Username", "viewer"), ("Password", new_password)]:
         wait_focus(label)
         if label == "Password":
             wait_secret(label, 0)

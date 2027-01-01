@@ -6,17 +6,22 @@ const first = Number(offset);
 assert.ok(Number.isSafeInteger(first) && first >= 0);
 const requests = (await readFile(log, 'utf8')).trimEnd().split('\n').slice(first).map(line => JSON.parse(line));
 const access = requests.filter(row => row.path.startsWith('Users/ForgotPassword') || row.path === 'Users/AuthenticateByName');
-assert.deepEqual(access.map(row => [row.path, row.method, row.status]), [
-  ['Users/ForgotPassword', 'POST', undefined],
-  ['Users/AuthenticateByName', 'POST', undefined],
-], 'Cancel recovery without submitting a PIN. Sign in exactly once across both launches.');
-const restored = requests.slice(requests.indexOf(access[1]) + 1).filter(row => row.path === 'Users/Me');
+assert.deepEqual(access.map(row => [row.path, row.method, row.status, row.reset]), [
+  ['Users/ForgotPassword', 'POST', undefined, undefined],
+  ['Users/ForgotPassword', 'POST', undefined, undefined],
+  ['Users/ForgotPassword/Pin', 'POST', 404, undefined],
+  ['Users/ForgotPassword/Pin', 'POST', undefined, true],
+  ['Users/AuthenticateByName', 'POST', undefined, undefined],
+], 'Cancel the first request, retry a rejected code and sign in exactly once across both launches.');
+const restored = requests.slice(requests.indexOf(access.at(-1)) + 1).filter(row => row.path === 'Users/Me');
 assert.ok(restored.length && restored.every(row => row.method === 'GET' && !row.status));
 for (const suffix of ['', '-wal', '-journal']) {
   const contents = await readFile(database + suffix).catch(error => {
     if (!suffix || error.code !== 'ENOENT') throw error;
   });
   if (!suffix) assert.ok(contents.length);
-  assert.ok(!contents?.includes('tv-fixture-password'), 'The login password must stay out of the media database');
+  for (const secret of ['tv-fixture-password', '98765432', '69380527']) {
+    assert.ok(!contents?.includes(secret), 'Recovery codes and passwords must stay out of the media database');
+  }
 }
-console.log('Verified recovery cancellation, one interactive login and saved access after a cold launch.');
+console.log('Verified cancellation, recovery retry, sign-in with the reset password and saved access after a cold launch.');

@@ -20,6 +20,7 @@ const log = join(output, 'requests.jsonl');
 await writeFile(log, '');
 const userId = '1'.repeat(32), movieId = '2'.repeat(32), playSessionId = '3'.repeat(32);
 const token = 'tv-fixture-token', title = 'Network television';
+let viewerPassword = 'tv-fixture-password', recoveryCode;
 const viewer = {
   Id: userId, Name: 'viewer', ServerId: 'native-tv-library', Configuration: { HidePlayedInLatest: true },
   Policy: { IsAdministrator: true, EnableContentDownloading: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
@@ -180,15 +181,23 @@ const server = createServer(async (req, res) => {
     if (!['viewer', 'directory'].includes(body?.EnteredUsername) || req.headers.authorization?.includes('Token=')) return json(403, {});
     record();
     if (body.EnteredUsername === 'directory') return json(200, { Action: 'PinCode', PinFile: 'https://accounts.example.test/recover' });
+    recoveryCode = '69380527';
     return json(200, { Action: 'PinCode', PinFile: '/data/recovery.json' });
   }
   if (path === 'Users/ForgotPassword/Pin' && req.method === 'POST') {
-    if (body?.Pin !== '123456' || req.headers.authorization?.includes('Token=')) return json(403, {});
-    record();
-    return json(200, { Success: false, UsersReset: [] });
+    if (!recoveryCode || req.headers.authorization?.includes('Token=')) return json(403, {});
+    if (body?.Pin === '123456') {
+      record({ reset: false });
+      return json(200, { Success: false, UsersReset: [] });
+    }
+    if (body?.Pin !== recoveryCode) return json(404, {});
+    viewerPassword = recoveryCode;
+    recoveryCode = undefined;
+    record({ reset: true });
+    return json(200, { Success: true, UsersReset: ['viewer'] });
   }
   if (path === 'Users/AuthenticateByName' && req.method === 'POST') {
-    if (body?.Username !== 'viewer' || body.Pw !== 'tv-fixture-password') return json(401, {});
+    if (body?.Username !== 'viewer' || body.Pw !== viewerPassword) return json(401, {});
     record();
     return json(200, { User: viewer, AccessToken: token, ServerId: viewer.ServerId });
   }

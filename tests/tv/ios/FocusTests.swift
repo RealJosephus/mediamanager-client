@@ -467,9 +467,27 @@ final class FocusTests: XCTestCase {
         selectButton("Cancel")
         XCTAssertTrue(app.textFields["Server URL"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.secureTextFields["Recovery code"].exists)
-        // The original address must survive cancelling the independent form.
+        // The original address must survive both cancellation and a completed reset.
+        selectButton("Set up or recover access")
+        XCTAssertTrue(app.staticTexts["Account recovery"].waitForExistence(timeout: 15), app.debugDescription)
         enter("Username", "viewer")
-        enter("Password", "tv-fixture-password", secure: true)
+        selectButton("Continue")
+        enter("Recovery code", "98765432", secure: true)
+        selectButton("Reset password")
+        let rejected = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'rejected or expired'")).firstMatch
+        XCTAssertTrue(rejected.waitForExistence(timeout: 15), app.debugDescription)
+        let password = "69380527"
+        enter("Recovery code", password, secure: true)
+        selectButton("Reset password")
+        XCTAssertTrue(app.staticTexts["Password reset"].waitForExistence(timeout: 15), app.debugDescription)
+        let reset = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'viewer' AND label CONTAINS 'Sign in with the code'")).firstMatch
+        XCTAssertTrue(reset.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.debugDescription.contains(password))
+        selectButton("Done")
+        XCTAssertTrue(app.textFields["Server URL"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.secureTextFields["Recovery code"].exists)
+        enter("Username", "viewer")
+        enter("Password", password, secure: true)
         selectButton("Sign in")
         XCTAssertTrue(focused("Network television").waitForExistence(timeout: 45), app.debugDescription)
         app.terminate()
