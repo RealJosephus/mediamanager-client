@@ -82,6 +82,17 @@ export async function checkEmptySetup(browser, base) {
     await button('Set up a new server').waitFor();
     for (const product of ['Jellyfin', 'Emby']) await button('Import from ' + product).waitFor();
     await setupScreen(page, 'first-run');
+    await page.setViewportSize({ width: 360, height: 640 });
+    await setupScreen(page, 'first-run-phone');
+    assert.ok(await form.evaluate(node => {
+      const actions = node.querySelectorAll('.connection-choices button');
+      const footer = node.querySelector('.login-actions').getBoundingClientRect();
+      return actions.length === 4 && footer.bottom <= innerHeight + 1 && Array.from(actions).every(action => {
+        const rect = action.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth && rect.height >= 44 && rect.bottom <= footer.top;
+      });
+    }), 'All four Chinese setup choices fit above the phone footer');
+    await page.setViewportSize({ width: 1280, height: 800 });
     await button('Set up a new server').click();
     await form.getByLabel(tr('Server name'), { exact: true }).fill('Studio');
     await setupScreen(page, 'server-settings');

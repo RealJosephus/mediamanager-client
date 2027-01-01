@@ -612,12 +612,22 @@ for (const engine of [chromium, webkit, firefox]) {
     assert.equal(await password.count(), 0);
     await button('Set up server').click();
     await steps.getByRole('heading', { name: 'Set up server' }).waitFor();
-    assert.deepEqual(await steps.locator('.connection-choices button').allTextContents(),
+    const choices = steps.locator('.connection-choices button');
+    assert.deepEqual(await choices.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
       ['Set up a new server', 'Import from Jellyfin', 'Import from Emby', 'Restore from a backup']);
+    assert.ok(await choices.evaluateAll(buttons => buttons.every(button => {
+      const hint = document.getElementById(button.getAttribute('aria-describedby'));
+      return hint && button.contains(hint) && hint.innerText.trim() && button.clientHeight >= 44 &&
+        button.scrollWidth <= button.clientWidth + 1;
+    })));
     assert.equal(await steps.getByRole('textbox').count(), 0);
     assert.deepEqual(posts, []);
     assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
-    await button('Set up a new server').click();
+    await choices.first().focus();
+    await page.keyboard.press('Enter');
+    await steps.getByRole('heading', { name: 'Set up server' }).waitFor();
+    await steps.locator('[aria-current=step]').waitFor();
+    assert.ok(await steps.locator('h3').evaluate(title => document.activeElement === title));
     assert.match(await active.innerText(), /Server settings/);
     await steps.getByLabel('Server name', { exact: true }).fill('Family');
     await button('Continue').click();

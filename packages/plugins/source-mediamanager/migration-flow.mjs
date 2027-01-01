@@ -4,8 +4,10 @@ import labels from '../media-browser-labels.mjs';
 import access from '../access-labels.mjs';
 import messages from './migration-labels.mjs';
 import { migrationRoute } from './migration-route.mjs';
+import { connectionCopy } from '../connection-copy.mjs';
 
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceConnectionPage} Page */
+/** @typedef {import('../../plugin-sdk/src/index.ts').ConnectionBlock} Block */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceConnectionFlow} Flow */
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
@@ -73,7 +75,14 @@ export function importChoice(locale) {
     options: [{ value: 'empty', label: tr('Set up a new server') },
       { value: 'from-jellyfin', label: tr('Import from Jellyfin') }, { value: 'from-emby', label: tr('Import from Emby') },
       { value: 'from-backup', label: tr('Restore from a backup') }] };
-  return { field };
+  /** @type {Page['choiceHints']} */
+  const choiceHints = [
+    { icon: 'plus', description: tr('Create an administrator and choose your media folders.') },
+    { icon: 'library', description: tr('Bring your libraries, users and watch history from Jellyfin.') },
+    { icon: 'server', description: tr('Use an existing Emby data folder and its media.') },
+    { icon: 'history', description: tr('Recover your server from a MediaManager backup.') },
+  ];
+  return { field, choiceHints };
 }
 
 /** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
@@ -128,13 +137,15 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   let delivery;
   /** @type {{ expected: string, page: Page, attempts:number, verified:string[] } | undefined} */
   let switching;
-  /** @param {number} current @param {string} title @param {string[]} lines
+  /** @param {string} [message] @returns {Block|''} */
+  const warning = message => message ? { kind: 'warning', text: message } : '';
+  /** @param {number} current @param {string} title @param {(string|Block)[]} lines
    * @param {Field[]} [fields] @param {string} [next] @param {Flow['submit']} [action] @returns {Page} */
   function show(current, title, lines, fields, next, action) {
     if (action) submit = action;
-    const description = lines.filter(Boolean).join('\n\n');
-    if (description.length > 8150) return { title: tr('Review on the server'), description: tr('Use the manual inventory for this large plan.') };
-    return { title: tr(title), description, progress: { labels: labelsForSteps, current: current > 0 ? current - 1 : current },
+    const copy = connectionCopy(...lines);
+    if (copy.description.length > 8150) return { title: tr('Review on the server'), description: tr('Use the manual inventory for this large plan.') };
+    return { title: tr(title), ...copy, progress: { labels: labelsForSteps, current: current > 0 ? current - 1 : current },
       ...next && { submitLabel: tr(next) },
       ...fields?.length && { schema: { version: 1, sections: [{ id: 'migrate', title: tr(title), fields }] } } };
   }
@@ -389,7 +400,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     const summary = firstRun ? [problem, retryHint, playback, clean(target.serverName), details[1] ?? '',
       target.remote ? tr('The imported server allows remote connections.') : '', actions, retry ? '' : signIn(result.restoredServerId)]
       : [problem, playback, ...details, ...lines];
-    const decision = show(4, heading, summary, choices,
+    const decision = show(4, heading, firstRun ? [
+      warning(problem), warning(retryHint), playback,
+      { kind: retry ? 'identity' : 'success', label: clean(target.serverName), text: details[1] ?? '' },
+      target.remote ? warning(tr('The imported server allows remote connections.')) : '', actions, retry ? '' : signIn(result.restoredServerId),
+    ] : summary, choices,
       'Continue', async (values, signal) => {
         if (firstRun && values.decision !== 'switch' && values.decision !== 'stay') throw Error('invalid-setting');
         if (firstRun ? values.decision === 'stay' : values.switchServer !== true) {
@@ -430,7 +445,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     const text = [resumeHint,
       ...details, ...lines].filter(line => line && !summary.includes(line)).join('\n\n');
     if (text.length > 8192) return show(4, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
-    return { ...decision, choiceButtons: true, details: { label: tr('Server details'), text } };
+    return { ...decision, choiceButtons: true, choiceHints: [{ icon: 'server' }, { icon: 'history' }],
+      details: { label: tr('Server details'), text } };
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem]
    * @param {string[]} [draft] @returns {Page} */
@@ -441,7 +457,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         folders.every(f => f.root === f.identityRoot && !f.rcloneMount && f.status === 'readable')) return review(route, id, plan);
     if (folders.length > 120 || folders.some(f => clean(f.root) !== f.root || f.identityRoot.length > 220))
       return show(2, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
-    return show(2, 'Media folders', [problem,
+    return show(2, 'Media folders', [warning(problem),
       tr('Enter the folders visible to the destination service. Media stays in place. The saved connections will be read-only.'),
       tr('Do not start a scan until all missing mounts are restored.')],
     folders.map((f, index) => ({ id: 'folder' + index, kind: 'text', label: clean(f.identityRoot),
@@ -582,13 +598,17 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         '\n' + tr('After handover, only this result will be available. Keep the metadata mounted at the same path.')
         : tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ];
+    /** @type {(string|Block)[]} */
     const summary = firstRun ? [
-      [problem, copyWarning, tr('Source') + ' · ' + product, clean(plan.source), tr('New folder'), clean(plan.output)].filter(Boolean).join('\n'),
-      [tr('Available space') + ' · ' + capacity(plan.availableBytes), retainedDetails, database, artwork,
-        reused && clean(plan.metadata), copyEstimate, temporary,
-        folders.length && tr('Media folders') + ' · ' + folders.length,
-        storage && !storage.ready && tr('Resolve all issues and mount original paths before scanning.'),
-        ...storage?.folders.filter(folder => folder.status !== 'readable').map(mediaPath) ?? []].filter(Boolean).join('\n'),
+      warning(problem), warning(copyWarning),
+      { kind: 'path', label: tr('Source') + ' · ' + product, text: clean(plan.source) },
+      { kind: 'path', label: tr('New folder'), text: clean(plan.output) },
+      { kind: 'fact', label: tr('Available space'), text: capacity(plan.availableBytes) },
+      ...folders.length ? [/** @type {Block} */ ({ kind: 'fact', label: tr('Media folders'), text: String(folders.length) })] : [],
+      storage && !storage.ready ? warning(tr('Resolve all issues and mount original paths before scanning.')) : '',
+      ...storage?.folders.filter(folder => folder.status !== 'readable').map(folder => warning(mediaPath(folder))) ?? [],
+      retainedDetails, database, [artwork, reused && clean(plan.metadata)].filter(Boolean).join('\n'),
+      copyEstimate ? { kind: 'note', text: copyEstimate } : '', temporary,
       signIn(plan.restoredServerId),
     ] : details;
     if (reused && returning && storage && !storage.ready)
@@ -707,7 +727,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       : 'Create the matching users in Emby, then stop it. MediaManager reads this folder and writes the result to a new one.'),
       settings.templatePath ? tr('Emby program data folder') + '\n' + clean(settings.templatePath) : ''] : [];
     const fixedArtwork = route.inbound && settings.metadataPath ? tr('Metadata') + '\n' + clean(settings.metadataPath) : '';
-    return show(2, 'Folders', [problem, clean(settings.workspace), fixedArtwork, ...tips, ...preparation], fields, 'Review', async (values, signal) => {
+    return show(2, 'Folders', [warning(problem), { kind: 'path', text: clean(settings.workspace) }, fixedArtwork,
+      ...tips, ...preparation], fields, 'Review', async (values, signal) => {
       if (external && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
       const { installation, separateMetadata, metadataFolder, delivery: choice, receiver: selected, name, ...input } = values;
       const full = !!instance && choice === 'instance';
@@ -870,10 +891,12 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       return outcome(started);
     });
     if (!decision.schema) return decision;
-    return { ...decision, choiceButtons: true, details: { label: tr('Server details'),
+    return { ...decision, choiceButtons: true, choiceHints: editable.length
+      ? [{ icon: 'history' }, { icon: 'folder' }, { icon: 'server' }] : [{ icon: 'history' }, { icon: 'server' }],
+      details: { label: tr('Server details'),
       text: 'ID · ' + clean(data.serverId) + '\n' + capacity(String(data.bytes)) } };
   }
-  const page = recovering ? backup() : show(0, 'Deployment', [clean(context.address),
+  const page = recovering ? backup() : show(0, 'Deployment', [{ kind: 'identity', text: clean(context.address) },
     tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue', deploy);
   /** @param {Page} page @returns {Page} */
   function reconnect(page) {
