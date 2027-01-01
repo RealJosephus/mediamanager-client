@@ -226,6 +226,24 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     }
     return location + (f.rcloneMount ? '\n' + tr('Keep this mount available to the destination service.') : '');
   }
+  // Two full filesystem paths can exceed the text limit together. In
+  // that case number the two ends of the mapping and keep each path whole.
+  /** @param {Folder} folder @param {number} index @param {string} text @returns {Block[]} */
+  function folderBlocks(folder, index, text) {
+    const remount = folder.returnAction === 'restore-original-path' && returning;
+    const kind = folder.status !== 'readable' || remount ? 'warning' : 'path';
+    if (text.length <= 8000) return [{ kind, text }];
+    const label = tr('Server folder') + ' ' + (index + 1) + ' · ';
+    /** @type {Block[]} */
+    const blocks = [
+      { kind, label: label + tr('Source'), text: clean(returning ? folder.root : folder.identityRoot) },
+      { kind, label: label + tr('Destination'), text: clean(returning ? folder.identityRoot : folder.root) },
+      { kind, label: tr('Server folder') + ' ' + (index + 1), text: [tr(folder.status),
+        remount && tr('Restore the original path before scanning')].filter(Boolean).join('\n') },
+    ];
+    if (folder.rcloneMount) blocks.push({ kind: 'path', label: label + 'rclone', text: clean(folder.rcloneMount) });
+    return blocks;
+  }
   /** @param {string | undefined} previous */
   const signIn = previous => recovering ? tr('After switching, sign in with the account and password from the backup.')
     : previous && direction === 'from-emby'
@@ -377,32 +395,39 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (problem === 'previous-schema') return tr('Reconnect the previous MediaManager database on this server.') +
       '\nMEDIAMANAGER_MIGRATION_PREVIOUS_SCHEMA';
     if (problem === 'changed') return tr('The source or plan changed. Review it again.');
+    if (problem === 'mapping-interrupted') return tr('The server did not confirm the folders. Check the connection and review the paths again.');
     if (problem === 'source') return tr('Choose one source under the workspace or set it on the server.');
     return tr('Check the server permissions, space and original files before retrying.');
   }
-  // The import has already committed. A long list of missing mounts must
-  // not turn a recoverable receipt into a terminal manual-inventory page.
-  // Keep the entire approved path with its diagnostic on the same page.
-  /** @param {string[]} notices @param {Block[]} rows @param {Flow['submit']} check @returns {Page} */
-  function mountRepair(notices, rows, check) {
-    const [prompt, ...notes] = notices.filter(Boolean);
-    const budget = descriptionLimit - connectionCopy(prompt, ...notes).description.length;
-    /** @type {Block[][]} */
-    const pages = [[]];
+  // Keep paths and their diagnostics intact. Always reserve room for the
+  // endpoint and any warnings that must accompany every page.
+  /** @param {Block[]} rows @param {string[]} fixed */
+  function blockPages(rows, fixed) {
+    const budget = descriptionLimit - connectionCopy(...fixed).description.length;
+    /** @type {Block[]} */
+    let group = [];
+    const pages = [group];
     let remaining = budget;
     for (const row of rows) {
       const size = connectionCopy(row).description.length + 2;
       if (size > budget) throw Error('response');
-      // Leave one block for the selected endpoint and one for the prompt.
-      if (remaining < size || pages[pages.length - 1].length + notes.length >= 126) {
-        pages.push([]);
+      if (remaining < size || group.length + fixed.length >= 127) {
+        group = [];
+        pages.push(group);
         remaining = budget;
       }
-      pages[pages.length - 1].push(row);
+      group.push(row);
       remaining -= size;
     }
+    return pages;
+  }
+  /** @param {string[]} notices @param {Block[]} rows @param {Flow['submit']} check @returns {Page} */
+  function mountRepair(notices, rows, check) {
+    const [prompt, ...notes] = notices.filter(Boolean);
+    if (!prompt) throw Error('response');
+    const pages = blockPages(rows, [prompt, ...notes]);
     const label = 'Recheck media folders';
-    if (pages.length === 1) return show(4, 'Media folders', [prompt, ...pages[0], ...notes], [], label, check);
+    if (pages.length === 1) return show(4, 'Media folders', [prompt, ...rows, ...notes], [], label, check);
     /** @param {number} index @returns {Page} */
     function display(index) {
       const options = [
@@ -412,7 +437,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       ];
       /** @type {Field} */
       const field = { id: 'action', kind: 'select', required: true, label: tr('Action'), options };
-      const page = show(4, 'Media folders', [prompt, ...pages[index], ...notes], [field], label, async (values, signal) => {
+      const current = pages[index];
+      if (!current) throw Error('invalid-setting');
+      const page = show(4, 'Media folders', [prompt, ...current, ...notes], [field], label, async (values, signal) => {
         if (values.action === 'previous' && index > 0) return display(index - 1);
         if (values.action === 'next' && index + 1 < pages.length) return display(index + 1);
         if (values.action !== 'recheck') throw Error('invalid-setting');
@@ -704,31 +731,126 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     return { ...decision, choiceButtons: true, choiceHints: [{ icon: 'server' }, { icon: 'history' }],
       details: { label: tr('Server details'), text } };
   }
+  // The host sends only the back choice. Keep submitted folder pages in
+  // this flow, never credentials, approvals or values from other forms.
+  /** @param {(string|Block)[]} notes @param {Field[]} fields @param {Flow['submit']} finish
+   * @param {(() => Page) | undefined} back @param {boolean} [last] @param {Field[]} [confirm] @returns {Page} */
+  function editFolders(notes, fields, finish, back, last = false, confirm = []) {
+    const size = 24;
+    const count = Math.max(1, Math.ceil(fields.length / size));
+    /** @type {Record<string, string>} */
+    const saved = {};
+    for (const field of fields) {
+      if (field.kind !== 'text' || typeof field.defaultValue !== 'string') throw Error('response');
+      saved[field.id] = field.defaultValue;
+    }
+    /** @param {number} index @returns {Page} */
+    function display(index) {
+      const inputs = fields.slice(index * size, (index + 1) * size)
+        .map(field => ({ ...field, defaultValue: saved[field.id] ?? field.defaultValue }));
+      const final = index + 1 === count;
+      const step = show(2, 'Media folders', count > 1 ? [pageNumber(index, count), ...notes] : notes,
+        final ? [...inputs, ...confirm] : inputs, final ? 'Review' : 'Next page', async (values, signal) => {
+          for (const { id } of inputs) {
+            const value = values[id];
+            if (typeof value !== 'string' || !value.trim()) throw Error('invalid-setting');
+            saved[id] = value;
+          }
+          if (!final) return display(index + 1);
+          return finish({ ...saved, ...Object.fromEntries(confirm.map(f => [f.id, values[f.id]])) }, signal);
+        });
+      if (index) return navigable(step, 'Previous page', () => display(index - 1));
+      return back ? navigable(step, recovering ? 'Previous page' : 'Folders', back) : step;
+    }
+    return display(last ? count - 1 : 0);
+  }
+  /** @param {number} index @param {number} count */
+  function pageNumber(index, count) {
+    return tr('Media folders') + ' · ' + (index + 1) + ' / ' + count;
+  }
+  // Only the final review may expose confirmation fields. Walking the
+  // inventory or returning to it never submits a plan or retains consent.
+  /** @param {Block[]} rows @param {(() => Page) | undefined} back @param {string} backLabel
+   * @param {(previous: () => Page) => Page} finish @param {boolean} [retry] @returns {Page} */
+  function readFolders(rows, back, backLabel, finish, retry = false) {
+    const pages = blockPages(rows, [pageNumber(rows.length, rows.length)]);
+    /** @param {number} index @returns {Page} */
+    function display(index) {
+      const final = index + 1 === pages.length;
+      const current = pages[index];
+      if (!current) throw Error('invalid-setting');
+      const step = show(recovering ? 2 : 3, 'Media folders', [pageNumber(index, pages.length), ...current], [],
+        final ? 'Review' : 'Next page', async () => final ? finish(() => display(index)) : display(index + 1));
+      if (index) return navigable(step, 'Previous page', () => display(index - 1));
+      return back ? navigable(step, backLabel, back) : step;
+    }
+    return retry ? finish(() => display(pages.length - 1)) : display(0);
+  }
+  // Large path arrays can exceed the server's 65536-character request
+  // envelope. Only a complete, newly reviewed plan can lead to approval.
+  /** @param {string} id @param {string[]} paths @param {AbortSignal} signal */
+  async function submitFolders(id, paths, signal) {
+    let start = 0;
+    /** @type {string|undefined} */
+    let cursor;
+    while (start < paths.length) {
+      let end = start, length = 0;
+      while (end < paths.length) {
+        length += JSON.stringify(paths[end]).length + 1;
+        if (length > 60000) break;
+        end++;
+      }
+      if (start === end) throw Error('invalid-setting');
+      const more = end < paths.length;
+      let result;
+      try {
+        result = await send({ action: 'folders', id, paths: paths.slice(start, end),
+          ...more && { more: true }, ...cursor && { cursor } }, signal);
+      } catch (error) {
+        if (signal.aborted || error instanceof Error && ['forbidden', 'unauthorized', 'address'].includes(error.message)) throw error;
+        return { problem: 'mapping-interrupted' };
+      }
+      if (result.problem) return result;
+      if (!more) {
+        if (result.cursor !== undefined) throw Error('response');
+        return result;
+      }
+      if (result.id !== id || result.accepted !== end || typeof result.cursor !== 'string' ||
+          !/^[0-9a-f-]{36}$/.test(result.cursor) || result.cursor === cursor || result.plan || result.backup)
+        throw Error('response');
+      cursor = result.cursor;
+      start = end;
+    }
+    throw Error('invalid-setting');
+  }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem]
-   * @param {string[]} [draft] @returns {Page} */
-  function mapFolders(route, id, plan, problem = '', draft) {
+   * @param {string[]} [draft] @param {boolean} [last] @returns {Page} */
+  function mapFolders(route, id, plan, problem = '', draft, last = false) {
     reviewed = id;
     const folders = plan.storage?.folders ?? [];
     if (!route.inbound || !folders.length || !draft && !problem && !route.reviewPaths && plan.storage?.ready &&
         folders.every(f => f.root === f.identityRoot && !f.rcloneMount && f.status === 'readable')) return review(route, id, plan);
-    if (folders.length > 120 || folders.some(f => clean(f.root) !== f.root || f.identityRoot.length > 220))
+    if (folders.some(f => clean(f.root) !== f.root || clean(f.identityRoot) !== f.identityRoot))
       return show(2, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
-    const step = show(2, 'Media folders', [warning(problem),
+    return editFolders([warning(problem),
       tr('Enter the folders visible to the destination service. Media stays in place. The saved connections will be read-only.'),
       tr('Do not start a scan until all missing mounts are restored.')],
-    folders.map((f, index) => ({ id: 'folder' + index, kind: 'text', label: clean(f.identityRoot),
-      description: [tr(f.status), f.rcloneMount && 'rclone · ' + clean(f.rcloneMount)].filter(Boolean).join(' · '),
-      defaultValue: draft?.[index] ?? f.root, required: true })), 'Review', async (values, signal) => {
+    folders.map((f, index) => ({ id: 'folder' + index, kind: 'text',
+      label: f.identityRoot.length > 220 ? tr('Server folder') + ' ' + (index + 1) : f.identityRoot,
+      description: [f.identityRoot.length > 220 && f.identityRoot, tr(f.status),
+        f.rcloneMount && 'rclone · ' + clean(f.rcloneMount)].filter(Boolean).join(' · '),
+      defaultValue: draft?.[index] ?? f.root, required: true })), async (values, signal) => {
       const paths = folders.map((_, i) => String(values['folder' + i] ?? ''));
-      const data = await send({ action: 'folders', id, paths }, signal);
+      const data = await submitFolders(id, paths, signal);
       if (data.problem === 'changed') return reopenFolders?.(reason(data.problem)) ?? show(2, 'Review on the server', [reason(data.problem)]);
       if (data.problem) return mapFolders(route, id, plan, reason(data.problem), paths);
-      if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
+      const updated = data.plan?.storage?.folders;
+      if (!data.id || data.plan?.direction !== direction || !Array.isArray(updated) || updated.length !== folders.length ||
+          folders.some((f, i) => updated[i]?.identityRoot !== f.identityRoot)) throw Error('response');
       if (!data.plan.storage?.ready && folders.some((f, i) => paths[i] !== f.root))
         return mapFolders(route, data.id, data.plan, tr('Resolve all issues and mount original paths before scanning.'));
       return review(route, data.id, data.plan);
-    });
-    return reopenFolders ? navigable(step, 'Folders', reopenFolders) : step;
+    }, reopenFolders, last);
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan
    * @param {string} [problem] @param {Values} [prior] @returns {Page} */
@@ -791,8 +913,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (empty) fields.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
     fields.push(toggle('confirm', reused && returning ? 'Stop MediaManager and hand over this folder.' :
       'I approve a brief outage and writing to the new destination.'));
-    const folders = (storage?.folders ?? []).map(folder => plan.wholeInstance
-      ? 'Jellyfin · ' + clean(folder.identityRoot) : mediaPath(folder));
+    const locations = storage?.folders ?? [];
+    /** @param {Folder} folder */
+    const folderText = folder => plan.wholeInstance ? 'Jellyfin · ' + clean(folder.identityRoot) : mediaPath(folder);
+    const folders = locations.map(folderText);
     const copies = plan.estimatedCopyBytes;
     if (copies !== undefined && (!route.inbound || typeof copies !== 'string' || !/^\d{1,24}$/u.test(copies) ||
       typeof plan.copySpaceWarning !== 'boolean')) throw Error('response');
@@ -851,6 +975,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const issues = [warning(problem), warning(copyWarning), warning(notice)];
     const mounts = !plan.wholeInstance && storage && !storage.ready
       ? warning(tr('Resolve all issues and mount original paths before scanning.')) : '';
+    /** @type {Block|''} */
+    const folderList = folders.length ? { kind: 'path', label: tr('Media folders'), text: folders.join('\n') } : '';
+    /** @type {Block|''} */
+    const count = folders.length ? { kind: 'fact', label: tr('Media folders'), text: String(folders.length) } : '';
+    const alerts = locations.filter(folder => folder.status !== 'readable').map(folder => warning(mediaPath(folder)));
     /** @type {(string|Block)[]} */
     const details = [
       ...issues,
@@ -865,7 +994,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       pathsToKeep ? { kind: 'path', label: tr('Storage on this server'), text: pathsToKeep } : '',
       !firstRun && copyEstimate ? { kind: 'note', text: copyEstimate } : '',
       route.inbound && (firstRun || !copyEstimate) ? tr('PostgreSQL needs additional space for the imported data, indexes and logs.') : '',
-      folders.length ? { kind: 'path', label: tr('Media folders'), text: folders.join('\n') } : '', mounts,
+      folderList, mounts,
       signIn(plan.restoredServerId),
       onlyAdmin && !current && !original.length ? tr('Administrator') + ' · ' + clean(onlyAdmin.name) : '',
       direction === 'from-emby' && admins.length > 1 && original.length
@@ -881,16 +1010,18 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       ...issues,
       { kind: 'path', label: tr('Source') + ' · ' + product, text: clean(plan.source) },
       destination, available,
-      ...folders.length ? [/** @type {Block} */ ({ kind: 'fact', label: tr('Media folders'), text: String(folders.length) })] : [],
-      mounts,
-      ...storage?.folders.filter(folder => folder.status !== 'readable').map(folder => warning(mediaPath(folder))) ?? [],
+      count, mounts, ...alerts,
       retainedDetails, database, [artwork, reused && clean(plan.metadata)].filter(Boolean).join('\n'),
       copyEstimate ? { kind: 'note', text: copyEstimate } : '', temporary,
       signIn(plan.restoredServerId),
     ] : details;
-    if (reused && returning && storage && !storage.ready)
-      return show(3, 'Review on the server', [reason('mounts'), ...folders]);
-    const step = show(3, 'Review migration', summary, fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
+    const unavailable = reused && returning && storage && !storage.ready;
+    const paged = folderList && (connectionCopy(...summary).description.length > descriptionLimit ||
+      connectionCopy(...details).description.length > 8192 || summary.filter(Boolean).length > 127);
+    const back = route.inbound && locations.length ? () => mapFolders(route, id, plan, '', [], !!paged) : reopenFolders;
+    const backLabel = route.inbound && locations.length ? 'Media folders' : 'Folders';
+    /** @type {Flow['submit']} */
+    const execute = async (values, signal) => {
       if (remote && (plan.wholeInstance ? values.transferInstance : values.transfer) !== true)
         return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
       if (!values.confirm || reused && !values.exclusive || empty && !values.allowEmpty)
@@ -933,14 +1064,23 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         if (signal.aborted || error instanceof Error && ['forbidden', 'unauthorized'].includes(error.message)) throw error;
         return outcome(await status(signal));
       }
-    });
-    const decision = route.inbound && storage?.folders.length
-      ? navigable(step, 'Media folders', () => mapFolders(route, id, plan, '', []))
-      : reopenFolders ? navigable(step, 'Folders', reopenFolders) : step;
-    if (!firstRun || !decision.schema) return decision;
-    const text = connectionCopy(...details).description;
-    if (text.length > 8192) return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
-    return { ...decision, details: { label: tr('Server details'), text } };
+    };
+    /** @param {(() => Page) | undefined} previous @returns {Page} */
+    function confirmReview(previous) {
+      if (unavailable) return show(3, 'Review on the server', [reason('mounts'), ...paged ? [count] : folders]);
+      /** @param {(string|Block)[]} lines */
+      const compact = lines => paged ? lines.filter(line => typeof line === 'string' || !alerts.includes(line))
+        .map(line => line === folderList ? count : line) : lines;
+      const step = show(3, 'Review migration', compact(summary), fields, fresh ? 'Create server' : 'Start migration', execute);
+      const decision = previous ? navigable(step, paged ? 'Previous page' : backLabel, previous) : step;
+      if (!firstRun || !decision.schema) return decision;
+      const text = connectionCopy(...compact(details)).description;
+      if (text.length > 8192) return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
+      return { ...decision, details: { label: tr('Server details'), text } };
+    }
+    if (!paged) return confirmReview(back);
+    return readFolders(locations.flatMap((folder, i) => folderBlocks(folder, i, folderText(folder))),
+      back, backLabel, confirmReview, !!problem);
   }
   /** @param {ReturnType<typeof migrationRoute>} route
    * @param {{workspace:string,receiver?:string,instanceReceiver?:string,template?:boolean,templatePath?:string,installations?:string[],suggestedName?:string,
@@ -1124,7 +1264,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (!Array.isArray(rows) || rows.some(row => typeof row?.root !== 'string' || !row.root ||
       typeof row.identityRoot !== 'string' || !row.identityRoot || typeof row.editable !== 'boolean' ||
       !['missing', 'denied', 'other-platform', 'linked', 'unavailable', 'empty', 'readable'].includes(row.status))) throw Error('response');
-    if (rows.length > 120 || rows.some(row => row.root.length > 4096 || clean(row.root) !== row.root))
+    if (rows.some(row => row.root.length > 4096 || clean(row.root) !== row.root))
       return show(2, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
     const editable = rows.filter(row => row.editable);
     const missing = rows.filter(row => !['readable', 'empty'].includes(row.status));
@@ -1132,32 +1272,47 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const scope = [tr('Database'), data.options.Metadata && tr('Metadata'), data.options.Subtitles && tr('Subtitles'),
       data.options.Trickplay && tr('Preview thumbnails')].filter(Boolean).join(' · ');
     const title = new Date(data.date).toLocaleString(context.locale) + ' · MediaManager ' + clean(data.version);
-    if (missing.some(row => !row.editable)) return backup([tr('Check the storage connections for this virtual folder.'),
-      ...missing.map(mediaPath), 'MEDIAMANAGER_RECOVERY_STORAGE'].join('\n'));
+    /** @param {Folder[]} folders @returns {Block[]} */
+    const inventoryRows = folders => folders.flatMap((row, i) => folderBlocks(row, i, mediaPath(row)));
+    if (missing.some(row => !row.editable)) {
+      const notice = tr('Check the storage connections for this virtual folder.') + '\nMEDIAMANAGER_RECOVERY_STORAGE';
+      const lines = [notice, ...missing.map(mediaPath)].join('\n');
+      return lines.length <= 7000 ? backup(lines) : readFolders(inventoryRows(missing), undefined, '', () => backup(notice));
+    }
     if (edit || missing.length || empty && !acceptedEmpty) {
       /** @type {Field[]} */
       const paths = editable.map((row, i) => ({ id: 'folder' + i, label: tr('Server folder') + (editable.length > 1 ? ' ' + (i + 1) : ''),
         description: tr('Source') + ' · ' + clean(row.identityRoot) + '\n' + tr(row.status),
         defaultValue: prior['folder' + i] ?? row.root, kind: 'text', required: true }));
-      if (empty) paths.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
-      return show(2, 'Media folders', [message, title, tr('Enter the folders visible to the destination service. Media stays in place. The saved connections will be read-only.'),
-        ...rows.filter(row => !row.editable).map(mediaPath)], paths, 'Review', async (values, signal) => {
+      const confirm = empty ? [toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.')] : [];
+      const fixed = rows.filter(row => !row.editable);
+      const notes = [message, title, tr('Enter the folders visible to the destination service. Media stays in place. The saved connections will be read-only.')];
+      const instructions = [...notes, ...fixed.map(mediaPath)];
+      const paged = fixed.length > 0 && (instructions.length > 125 || connectionCopy(...instructions).description.length > 8000);
+      /** @type {Flow['submit']} */
+      const remap = async (values, signal) => {
         const paths = editable.map((_, i) => String(values['folder' + i] ?? '').trim());
         const consent = empty && values.allowEmpty === true && paths.every((path, i) => path === editable[i]?.root);
         if (!editable.length) return backupReview(result, false, consent ? '' : reason('confirm'), values, consent);
-        const next = await send({ action: 'folders', id: reviewed, paths }, signal);
+        const next = await submitFolders(reviewed, paths, signal);
         if (next.problem === 'changed') return backup(reason(next.problem));
         if (next.problem) return backupReview(result, true, reason(next.problem), values);
-        return backupReview(next, false, '', {}, consent);
-      });
+        const updated = next.backup?.mappings;
+        if (!Array.isArray(updated) || updated.length !== rows.length || next.backup.serverId !== data.serverId ||
+            rows.some((row, i) => updated[i]?.identityRoot !== row.identityRoot || updated[i]?.editable !== row.editable))
+          throw Error('response');
+        return backupReview(next, false, '', {}, consent &&
+          rows.every((row, i) => row.root === updated[i].root && row.status === updated[i].status));
+      };
+      return paged ? readFolders(inventoryRows(fixed), undefined, '',
+        previous => editFolders(notes, paths, remap, previous, false, confirm))
+        : editFolders(instructions, paths, remap, undefined, false, confirm);
     }
-    const lines = [title, scope + '\n' + tr('Media folders') + ' · ' + data.folders,
-      ...rows.map(mediaPath),
-      tr('The server will restart at this address. Your current instance stays available until you choose to switch.')];
-    const decision = show(2, 'Review', lines, [{ id: 'decision', kind: 'select', label: tr('Action'), required: true,
-      defaultValue: 'cancel', options: [{ value: 'restore', label: tr('Restore to a new instance') },
-        ...editable.length ? [{ value: 'folders', label: tr('Change media folders') }] : [],
-        { value: 'cancel', label: tr('Keep the current server') }] }], 'Continue', async (values, signal) => {
+    const summary = [title, scope + '\n' + tr('Media folders') + ' · ' + data.folders];
+    const notice = tr('The server will restart at this address. Your current instance stays available until you choose to switch.');
+    const lines = [...summary, ...rows.map(mediaPath), notice];
+    /** @type {Flow['submit']} */
+    const restore = async (values, signal) => {
       if (values.decision === 'folders' && editable.length) return backupReview(result, true);
       if (values.decision === 'cancel') {
         await send({ action: 'cancel', id: reviewed }, signal);
@@ -1176,12 +1331,24 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       if (started.problem) return outcome(started);
       if (started.id !== running || started.direction !== direction) throw Error('response');
       return outcome(started);
-    });
-    if (!decision.schema) return decision;
-    return { ...decision, choiceButtons: true, choiceHints: editable.length
-      ? [{ icon: 'history' }, { icon: 'folder' }, { icon: 'server' }] : [{ icon: 'history' }, { icon: 'server' }],
-      details: { label: tr('Server details'),
-      text: 'ID · ' + clean(data.serverId) + '\n' + capacity(String(data.bytes)) } };
+    };
+    /** @param {() => Page} [previous] @returns {Page} */
+    function choose(previous) {
+      const decision = show(2, 'Review', previous ? [...summary, notice] : lines,
+        [{ id: 'decision', kind: 'select', label: tr('Action'), required: true,
+          defaultValue: 'cancel', options: [{ value: 'restore', label: tr('Restore to a new instance') },
+            ...editable.length ? [{ value: 'folders', label: tr('Change media folders') }] : [],
+            { value: 'cancel', label: tr('Keep the current server') },
+            ...previous ? [{ value: 'previous', label: tr('Previous page') }] : []] }], 'Continue',
+        (values, signal) => previous && values.decision === 'previous' ? Promise.resolve(previous()) : restore(values, signal));
+      if (!decision.schema) return decision;
+      return { ...decision, choiceButtons: true, ...previous && { backChoice: 'previous' },
+        choiceHints: [{ icon: 'history' }, ...editable.length ? [{ icon: /** @type {const} */ ('folder') }] : [],
+          { icon: 'server' }, ...previous ? [{ icon: /** @type {const} */ ('folder') }] : []],
+        details: { label: tr('Server details'), text: 'ID · ' + clean(data.serverId) + '\n' + capacity(String(data.bytes)) } };
+    }
+    return lines.length > 127 || connectionCopy(...lines).description.length > descriptionLimit
+      ? readFolders(inventoryRows(rows), undefined, '', choose) : choose();
   }
   /** @param {Values} values @returns {Page} */
   function deploymentPage(values) {

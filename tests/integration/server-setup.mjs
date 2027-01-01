@@ -167,6 +167,120 @@ test('correcting one media path keeps other paths until a new plan is returned',
   assert.deepEqual(defaultValuesForSchema(retry.schema), paths);
 });
 
+test('a multipart mapping retries an interrupted preview without carrying a cursor or activating the old plan', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['from-jellyfin', 'from-emby']) for (const firstRun of [false, true]) {
+    const calls = [], id = randomUUID(), next = randomUUID(), serverId = randomUUID();
+    const roots = Array.from({ length: 130 }, (_, i) => '/old/' + i + '/' + 'collection/'.repeat(49) + 'files');
+    let cursor, attempts = 0;
+    const plan = paths => ({ direction, output: '/local/New', source: '/local/Original', serverId,
+      originalLogins: true, managerAccounts: [], embyAccounts: [], metadataMode: 'reuse', availableBytes: '1024',
+      storage: { ready: true, folders: roots.map((identityRoot, index) => ({ identityRoot,
+        root: paths[index], status: index === 110 ? 'empty' : 'readable', ready: true })) } });
+    const proposed = [...roots];
+    proposed[0] = '/corrected/first';
+    proposed[129] = '/corrected/last';
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      calls.push(body);
+      if (body.action === 'status') return { state: 'idle', workspace: '/local', canHandoff: true };
+      if (body.action === 'review') return { id, plan: plan(roots) };
+      if (body.action === 'execute') return { id: next, direction, state: 'running' };
+      if (body.more) {
+        attempts++;
+        if (attempts === 1) throw Error('request');
+        cursor = randomUUID();
+        return { id, accepted: body.paths.length, cursor };
+      }
+      return { id: next, plan: plan(proposed) };
+    }, firstRun);
+    await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
+    let page = await flow.submit({ name: 'New', stopped: true }, signal);
+    async function proceed(values = {}) {
+      assert.equal(validateUiSchema(page.schema).valid, true);
+      const inputs = pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...values });
+      page = await flow.submit(inputs, signal);
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      for (let index = 0; index < 6; index++) {
+        const fields = page.schema.sections[0].fields.slice(1);
+        assert.ok(fields.every(field => field.kind === 'text' && field.description.includes(roots[Number(field.id.slice(6))])));
+        if (attempt) assert.ok(fields.every(field => field.defaultValue === proposed[Number(field.id.slice(6))]));
+        await proceed(index === 0 ? { folder0: proposed[0] } : index === 5 ? { folder129: proposed[129] } : {});
+      }
+      if (!attempt) assert.match(page.description, /did not confirm the folders/);
+    }
+    const parts = calls.filter(body => body.action === 'folders');
+    assert.equal(parts.length, 3);
+    assert.deepEqual(parts[0], parts[1]);
+    assert.ok(parts.every(body => body.id === id && JSON.stringify(body).length < 65536));
+    assert.equal(parts[2].cursor, cursor);
+    assert.deepEqual([...parts[1].paths, ...parts[2].paths], proposed);
+    const rows = [];
+    for (let i = 0; page.title === 'Media folders'; i++) {
+      assert.ok(i < roots.length && page.description.length <= 8192);
+      assert.deepEqual(defaultValuesForSchema(page.schema), { navigation: 'continue' });
+      rows.push(...page.blocks.filter(block => ['path', 'warning'].includes(block.kind)));
+      await proceed();
+    }
+    assert.equal(rows.length, roots.length);
+    assert.ok(rows.every((row, i) => row.text.startsWith(roots[i]) && row.text.includes(proposed[i])));
+    assert.equal(rows[110].kind, 'warning');
+    assert.equal(page.title, 'Review migration');
+    assert.match(page.description, /Media folders\s+130/);
+    if (firstRun) assert.match(page.details.text, /\/local\/New/);
+    await proceed({ navigation: 'back', exclusive: true, allowEmpty: true, confirm: true });
+    assert.equal(page.title, 'Media folders');
+    await proceed();
+    assert.deepEqual(defaultValuesForSchema(page.schema), { navigation: 'continue', exclusive: false, allowEmpty: false, confirm: false });
+    assert.deepEqual(calls.map(body => body.action), ['status', 'review', 'folders', 'folders', 'folders']);
+    await proceed({ exclusive: true, allowEmpty: true, confirm: true });
+    assert.deepEqual(calls.at(-1), { action: 'execute', id: next, confirm: true, maintenance: true, exclusive: true,
+      allowEmpty: true, ...!firstRun && { users: {} } });
+  }
+});
+
+test('backup folder review asks again when the empty volume changes and keeps the selected ZIP through paging', async () => {
+  const direction = 'from-backup', signal = new AbortController().signal, calls = [];
+  const mappings = Array.from({ length: 128 }, (_, i) => ({ identityRoot: '/archive/' + i,
+    root: '/current/' + i, status: i === 1 ? 'empty' : 'readable', editable: i !== 82 }));
+  const backup = { mappings, serverId: randomUUID(), bytes: 42, folders: mappings.length, date: '2026-12-01',
+    options: { Database: true }, version: '13.0.0' };
+  const changed = mappings.map((row, i) => ({ ...row, status: i === 117 ? 'empty' : 'readable' }));
+  const flow = migrationFlow({ guideTopic: direction, locale: 'en-US', address: 'https://library.invalid' }, async body => {
+    calls.push(body);
+    if (body.action === 'status') return { state: 'idle' };
+    if (body.action === 'review') return { id: 'initial', backup };
+    if (body.action === 'folders') return { id: body.id === 'initial' ? 'changed' : 'updated', backup: { ...backup, mappings: changed } };
+    return { state: 'idle' };
+  }, true);
+  let page = await flow.submit({}, signal);
+  const visit = async values => {
+    if (page.schema) assert.ok(validateUiSchema(page.schema).valid);
+    page = await flow.submit(pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...values }), signal);
+  };
+  for (let i = 0; i < 2; i++) {
+    for (let j = 0; page.submitLabel === 'Next page'; j++) {
+      assert.ok(j < 6 && page.description.includes('/current/82'));
+      await visit({});
+    }
+    assert.equal(defaultValuesForSchema(page.schema).allowEmpty, false);
+    await visit({ allowEmpty: true });
+    assert.deepEqual(calls.at(-1).paths, mappings.filter(row => row.editable).map(row => row.root));
+  }
+  assert.equal(page.title, 'Media folders');
+  assert.ok(page.blocks.some(block => block.kind === 'warning' && block.text.includes('/current/117')));
+  assert.equal(page.submitLabel, 'Next page');
+  await visit({});
+  assert.ok(page.description.includes('/current/127'));
+  await visit({});
+  assert.equal(page.backChoice, 'previous');
+  await visit({ decision: 'previous' });
+  await visit({});
+  await visit({ decision: 'cancel' });
+  assert.deepEqual(calls.map(body => body.action), ['status', 'review', 'folders', 'folders', 'cancel']);
+  assert.equal(calls.at(-1).id, 'updated');
+});
+
 test('migration back actions discard consent, recheck changed inputs and cancel the latest mapping', async () => {
   const signal = new AbortController().signal;
   for (const direction of ['from-jellyfin', 'from-emby']) {
@@ -1343,6 +1457,116 @@ async function verifyBusyBackup(base, token) {
   assert.equal(listing.status, 200);
   assert.deepEqual(await listing.json(), []);
 }
+
+test('a narrow setup screen reviews a stopped catalog beyond the HTTP body limit before asking for consent',
+  { timeout: 120000 }, async t => {
+    const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
+    assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
+    const server = file => import(pathToFileURL(resolve(cwd, file)).href);
+    const { prepareInstance } = await server('tools/database/prepare-instance.ts');
+    const { createInstanceSeed, writeInitialSettings } = await server('src/migration/instance-seed.js');
+    const { PostgresDatabase } = await server('src/database/postgres.js');
+    const { dropPostgresTestDatabase } = await server('tests/database/postgres-fixture.ts');
+    const work = await realpath(await mkdtemp(join(tmpdir(), 'mm-folders-')));
+    const instance = join(work, 'instance'), native = join(work, 'stopped'), output = join(work, 'Reviewed');
+    const schema = 'folders_' + randomUUID().replaceAll('-', '').slice(0, 20);
+    const env = { ...process.env, MEDIAMANAGER_INSTANCE: instance, MEDIAMANAGER_POSTGRES_SCHEMA: schema,
+      MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES, MEDIAMANAGER_MIGRATION_WORKSPACE: work,
+      MEDIAMANAGER_MIGRATION_JELLYFIN: native };
+    delete env.MEDIAMANAGER_STORAGE;
+    delete env.MEDIAMANAGER_TARGET;
+    let runtime, browser;
+    t.after(async () => {
+      await browser?.close();
+      await runtime?.close();
+      const owner = await PostgresDatabase.open({ connectionString: env.MEDIAMANAGER_POSTGRES, schema });
+      await dropPostgresTestDatabase(owner);
+      await rm(work, { recursive: true, force: true });
+    });
+    await prepareInstance(['--new', instance, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', schema], env);
+    await createInstanceSeed(native, randomUUID().replaceAll('-', ''));
+    await writeInitialSettings(native, 8096, false);
+    const library = join(native, 'data/root/default/Archive');
+    await mkdir(library, { recursive: true });
+    const names = Array.from({ length: 132 }, (_, i) => 'volume-' + String(i).padStart(3, '0'));
+    const roots = names.map(name => join(work, ...Array(5).fill('collection-'.repeat(10)), name));
+    const replacement = join(work, 'relocated');
+    await mkdir(replacement);
+    await writeFile(join(replacement, 'marker'), 'mounted');
+    for (const [i, path] of roots.entries()) {
+      await mkdir(path, { recursive: true });
+      if (i !== 61 && i !== 82) await writeFile(join(path, 'marker'), 'mounted');
+      await writeFile(join(library, names[i] + '.mblink'), path);
+    }
+    const digest = async () => createHash('sha256').update(await readFile(join(native, 'data/data/jellyfin.db'))).digest('hex');
+    const original = await digest();
+    runtime = await migrationServer(t, env);
+    browser = await chromium.launch();
+    const page = await browser.newPage({ locale: 'en-US', viewport: { width: 320, height: 480 } });
+    page.setDefaultTimeout(15000);
+    const dialog = page.locator('.connection-steps'), button = name => dialog.getByRole('button', { name, exact: true });
+    const requests = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/Startup/Import')
+        requests.push(request.postDataJSON());
+    });
+    await page.goto(runtime.base);
+    await button('Import from Jellyfin').click();
+    await button('Continue').click();
+    await dialog.getByLabel('New folder', { exact: true }).fill('Reviewed');
+    await dialog.getByRole('switch', { name: 'The other server is stopped' }).click();
+    const initial = await submitAndRead(page, runtime.base, '/Startup/Import', button('Review'), 'review');
+    const ordered = initial.plan.storage.folders.map(row => row.root);
+    assert.deepEqual(new Set(ordered), new Set(roots));
+    const input = dialog.getByRole('textbox').first();
+    await dialog.getByRole('heading', { name: 'Media folders' }).waitFor();
+    assert.equal(await input.inputValue(), ordered[0]);
+    await input.fill(replacement);
+    await button('Next page').click();
+    await dialog.getByText('Media folders · 2 / 6', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.getByText('Media folders · 1 / 6', { exact: true }).waitFor();
+    assert.equal(await input.inputValue(), replacement);
+    for (let i = 1; i < 6; i++) {
+      await button('Next page').click();
+      await dialog.getByText('Media folders · ' + (i + 1) + ' / 6', { exact: true }).waitFor();
+    }
+    assert.deepEqual(requests.map(row => row.action), ['status', 'review']);
+    await button('Review').click();
+    const inventory = dialog.locator('.connection-summary [data-kind=path], .connection-summary [data-kind=warning]');
+    await inventory.first().waitFor();
+    const batches = requests.filter(row => row.action === 'folders');
+    assert.ok(batches.length >= 2 && batches.every(row => row.id === initial.id && JSON.stringify(row).length <= 65536));
+    assert.equal(batches[0].more, true);
+    assert.ok(batches.at(-1).cursor && !batches.at(-1).more);
+    assert.deepEqual(batches.flatMap(row => row.paths), [replacement, ...ordered.slice(1)]);
+    const seen = [];
+    for (let i = 1; ; i++) {
+      assert.ok(i <= roots.length);
+      assert.equal(await button('Start migration').count(), 0);
+      assert.ok(await dialog.locator('.connection-body').evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      seen.push(...await inventory.locator('span').allTextContents());
+      if (i === 1) await setupScreen(page, 'jellyfin-many-folders');
+      if (!(await button('Next page').count())) break;
+      await button('Next page').click();
+      await dialog.getByText(new RegExp('^Media folders · ' + (i + 1) + ' / ')).waitFor();
+    }
+    assert.equal(seen.length, roots.length);
+    assert.ok(seen.every((line, i) => line.startsWith(ordered[i])));
+    assert.ok(seen[0].includes(replacement));
+    await button('Review').click();
+    const allow = dialog.getByRole('switch', { name: /I checked the mounts/ });
+    await allow.click();
+    await page.keyboard.press('Escape');
+    await inventory.first().waitFor();
+    await button('Review').click();
+    await button('Start migration').waitFor();
+    assert.equal(await allow.getAttribute('aria-checked'), 'false');
+    assert.equal(requests.length, batches.length + 2);
+    assert.equal(await digest(), original);
+    await assert.rejects(readFile(join(output, 'instance/config/system.xml')), { code: 'ENOENT' });
+    assert.equal((await readdir(work)).includes('Reviewed'), false);
+  });
 
 test('a blank server connects a folder, reopens it and restores its backup on a new installation',
   { timeout: 360000 }, t => blankSetup(t, 'connect'));
