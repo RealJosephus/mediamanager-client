@@ -100,6 +100,8 @@ let movieRevision = 0, recordingRevision = 0, encoding;
 // edition. Only fetching a master playlist starts an encoding.
 const vodOffers = new Map();
 let lockMetadata = false;
+let originalTitle;
+const metadataRevision = () => originalTitle ? '"titled"' : lockMetadata ? '"locked"' : '"unlocked"';
 const certificatePath = '/keys/TV & cinema.pfx';
 const network = { CertificatePath: '', CertificatePassword: 'server-private', InternalHttpPort: 8096 };
 let networkRevision = 1;
@@ -259,7 +261,7 @@ const server = createServer(async (req, res) => {
   }
   if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
   if (path === 'Items/' + movieId + '/Download') {
-    if (!lockMetadata || req.method !== 'GET' || req.headers.range || query.has('ApiKey')) return json(403, {});
+    if (!lockMetadata || !originalTitle || req.method !== 'GET' || req.headers.range || query.has('ApiKey')) return json(403, {});
     record({ bytes: video.length, position });
     return res.writeHead(200, { 'Content-Type': 'video/x-matroska', 'Content-Length': video.length,
       'Accept-Ranges': 'bytes', ETag: '"original"' }).end(video);
@@ -346,7 +348,7 @@ const server = createServer(async (req, res) => {
     return res.writeHead(204).end();
   }
   const movie = { Id: movieId, Type: 'Movie', Name: title, LockData: lockMetadata, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
-    CanDownload: lockMetadata,
+    OriginalTitle: originalTitle, CanDownload: lockMetadata && !!originalTitle,
     LocalTrailerCount: 1, RemoteTrailers: [{ Url: 'https://example.invalid/preview', Name: 'Festival preview' }],
     GenreItems: [{ Name: 'Ocean stories', Id: 'c'.repeat(32) }], Studios: [{ Name: 'Harbor Films', Id: 'd'.repeat(32) }],
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };
@@ -420,7 +422,7 @@ const server = createServer(async (req, res) => {
     return json(200, viewer);
   }
   if (path === 'Items/' + movieId + '/MetadataEditor') {
-    const tag = lockMetadata ? '"locked"' : '"unlocked"';
+    const tag = metadataRevision();
     const match = req.headers['if-match'];
     if (match && match !== tag) return json(412, {});
     record({ match, tag });
@@ -428,11 +430,13 @@ const server = createServer(async (req, res) => {
     return json(200, { ExternalIdInfos: [{ Key: 'Tmdb', Name: 'TMDB' }], Countries: [], Cultures: [], ParentalRatingOptions: [] });
   }
   if (path === 'Items/' + movieId && req.method === 'POST') {
-    if (lockMetadata || req.headers['if-match'] !== '"unlocked"') return json(412, {});
+    if (originalTitle || req.headers['if-match'] !== metadataRevision()) return json(412, {});
     if (body?.Name !== title || body?.Id !== movieId || body?.ProductionYear !== 2020 || body?.LockData !== true
+      || body.OriginalTitle !== (lockMetadata ? 'Seaside' : undefined)
       || 'UserData' in body || 'ProviderIds' in body || 'Studios' in body) return json(400, {});
+    originalTitle = body.OriginalTitle;
     lockMetadata = true;
-    record({ lockMetadata, match: req.headers['if-match'] });
+    record({ lockMetadata, originalTitle, match: req.headers['if-match'] });
     return res.writeHead(204).end();
   }
   if (path === 'Users/' + userId + '/Items/' + collection.Id) {
@@ -538,7 +542,7 @@ const server = createServer(async (req, res) => {
     if (type === 'Audio') return list(query.get('ParentId') === album.Id ? [...tracks].reverse() : []);
     return list([movie]);
   }
-  if (path === `Users/${userId}/Items/${movieId}`) { record({ lockMetadata }); return json(200, movie); }
+  if (path === `Users/${userId}/Items/${movieId}`) { record({ lockMetadata, originalTitle }); return json(200, movie); }
   if (path === 'LiveTv/Recordings' && req.method === 'GET') {
     const active = query.get('IsInProgress') === 'true';
     record({ active });

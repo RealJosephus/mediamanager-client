@@ -404,7 +404,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const review = view?.schema.sections.flatMap(group => modified(group).map(field => ({ group, field }))) ?? [];
   const dirty = !!conflict || review.length > 0;
   const showApply = review.some(({ group, field }) => group === activeSection && view?.editableFields?.includes(field.id));
-  const applySectionOnly = review.some(({ group }) => group !== activeSection);
+  const pendingLink = review.find(({ group }) => group !== activeSection)?.field;
   const query = view?.query;
   const inputs = query && view?.schema.sections.find(section => section.id === query.section);
   const editingQuery = inputs?.fields.some(field => different(view?.values[field.id], draft[field.id]));
@@ -537,7 +537,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     };
   }
   return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss, suspend, guard,
-    saved: notice === 'saved', review, showApply, applySectionOnly,
+    saved: notice === 'saved', review, showApply, pendingLink,
     liveTopic, invalidateLive, setForeground, refreshing, applyQuery,
     query: inputs && activeSection === inputs ? query : undefined,
     fieldKey: statusSection ? JSON.stringify([slotId, currentPage, activeSection?.id]) : JSON.stringify([view?.revision, activeSection?.id, draftVersion]),

@@ -37,11 +37,17 @@ assert.deepEqual(paths.filter(r => r.path === 'Environment/ValidatePath').map(r 
 assert.ok(requests.indexOf(paths[5]) > requests.indexOf(selections[0]));
 assert.ok(requests.indexOf(paths[7]) < requests.indexOf(selections[1]));
 const edits = requests.filter(r => r.method === 'POST' && r.path === metadataPath);
-assert.deepEqual(edits.map(r => [r.match, r.lockMetadata]), [['"unlocked"', true]]);
+assert.deepEqual(edits.map(r => [r.match, r.lockMetadata, r.originalTitle]),
+  [['"unlocked"', true, undefined], ['"locked"', true, 'Seaside']]);
 const reviews = requests.filter(r => r.path === metadataPath + '/MetadataEditor' && r.match);
 assert.ok(reviews.filter(r => r.match === '"unlocked"' && requests.indexOf(r) < requests.indexOf(edits[0])).length >= 2,
   'Check the item and its choices on open and before submitting');
-const confirmed = reviews.find(r => r.match === '"locked"' && requests.indexOf(r) > requests.indexOf(edits[0]));
+const between = requests.slice(requests.indexOf(edits[0]) + 1, requests.indexOf(edits[1]));
+assert.ok(between.some(r => r.method === 'GET' && r.path.endsWith('/' + metadataPath)
+  && r.lockMetadata && !r.originalTitle), 'Saving the lock must not commit the pending title');
+assert.ok(reviews.filter(r => r.match === '"locked"' && between.includes(r)).length >= 2,
+  'Confirm the lock and check its revision again before submitting the title');
+const confirmed = reviews.find(r => r.match === '"titled"' && requests.indexOf(r) > requests.indexOf(edits[1]));
 assert.ok(confirmed);
 const originals = requests.filter(r => r.path === metadataPath + '/Download');
 assert.equal(originals.length, 1);
@@ -51,7 +57,8 @@ assert.ok(!requests.slice(requests.indexOf(originals[0]) + 1).some(r =>
   r.path === metadataPath + '/PlaybackInfo' || r.path === 'Videos/' + '2'.repeat(32) + '/stream' ||
   r.item === 'Network television' && r.path.startsWith(start)), 'Offline replay must use only the saved file');
 assert.ok(requests.some(r => r.method === 'GET' && r.path.endsWith('/' + metadataPath)
-  && r.lockMetadata && requests.indexOf(r) > requests.indexOf(confirmed)), 'Return to freshly loaded movie details');
+  && r.lockMetadata && r.originalTitle === 'Seaside' && requests.indexOf(r) > requests.indexOf(confirmed)),
+  'Return to freshly loaded movie details');
 const collection = requests.filter(r => r.path.startsWith('Collections/'));
 const collectionPath = 'Items/' + 'ce'.repeat(16);
 assert.equal(requests.filter(r => r.path === collectionPath + '/DeleteInfo').length, 3);

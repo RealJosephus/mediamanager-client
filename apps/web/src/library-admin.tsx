@@ -6,7 +6,7 @@ import { conflictSummary, schemaText, selectionSummary } from '@mediamanager/app
 import { resolveSchemaText, type SourceAdminFormats, type SourceConnectionGuide, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage } from '@mediamanager/i18n';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ConnectionGuide } from './connection-guide';
 import { ConnectionModal } from './server-login';
 import { useConnectionForm } from '@mediamanager/app-state/connection-form';
@@ -82,6 +82,14 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, gu
     return page && schemaText(schema, page.labelKey, page.label, locale);
   };
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
+  const pendingLink = useRef<HTMLButtonElement>(null);
+  const sectionSaved = admin.saved && admin.dirty && !admin.conflict && !admin.busy && !exit.active;
+  useLayoutEffect(() => {
+    // Applying a section removes its button. Respect a user who already
+    // moved on while the provider was confirming the write.
+    const active = window.document.activeElement;
+    if (sectionSaved && (!active || active === window.document.body || active.matches(':disabled'))) pendingLink.current?.focus();
+  }, [sectionSaved]);
   const changes = section ? admin.changes(section) : {};
   const text = (field: UiSchemaField) => schemaText(schema, field.labelKey, field.label, locale, field.textParameters);
   const title = pageTitle(-1) ?? t('admin:title');
@@ -163,7 +171,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, gu
           {!!admin.conflict?.locked.length && <p>{t('admin:locked')}</p>}
           <ul>{admin.review.map(({ group, field }) => <li key={field.id}>
             {group.id === section.id ? <b>{text(field)}</b> :
-              <button type="button" onClick={() => setSelectedSection(group.id)}>
+              <button type="button" ref={admin.pendingLink === field ? pendingLink : undefined} onClick={() => setSelectedSection(group.id)}>
                 {admin.actionInput(field.id) && <>{schemaText(schema, group.titleKey, group.title, locale)} · </>}{text(field)}
               </button>}
             {!admin.activeInput(field) && <p>{t('admin:hidden')}</p>}
@@ -181,7 +189,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, gu
             {!admin.conflict && admin.showApply &&
               <button type="button" className="primary" disabled={admin.busy || !Object.keys(changes).length}
               onClick={() => void admin.save(section)}>
-                {t(admin.applySectionOnly ? 'admin:applySection' : 'admin:apply')}
+                {t(admin.pendingLink ? 'admin:applySection' : 'admin:apply')}
               </button>}
             <button type="button" className="secondary" disabled={admin.busy} onClick={admin.discard}>{t('admin:discard')}</button>
           </div>

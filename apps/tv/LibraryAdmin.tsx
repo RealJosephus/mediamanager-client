@@ -75,6 +75,13 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
   const leaveGuide = () => readGuide(current => current && guideBack(current));
   useBackAction('administration', reading ? leaveGuide : exit.back, admin.trail.length + 1);
   const reviewAction = useRef<FocusButton>(null);
+  const pendingLink = useRef<FocusButton>(null);
+  const sectionSaved = admin.saved && admin.dirty && !admin.conflict && !admin.busy && !exit.active;
+  useEffect(() => {
+    if (!sectionSaved) return;
+    const frame = requestAnimationFrame(() => pendingLink.current?.requestTVFocus?.());
+    return () => cancelAnimationFrame(frame);
+  }, [sectionSaved]);
   useEffect(() => {
     if (!admin.conflict || admin.conflict.unavailable || admin.busy) return;
     // Saving disables the form. Android can leave focus in its clipped
@@ -126,7 +133,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
         <ScrollView style={{ flexShrink: 1 }}>
           {admin.review.map(({ field, group }) => <View key={field.id}>
             {section.id !== group.id
-              ? <Action light={light} label={admin.actionInput(field.id)
+              ? <Action ref={admin.pendingLink === field ? pendingLink : undefined} light={light} label={admin.actionInput(field.id)
                 ? schemaText(schema, group.titleKey, group.title, locale) + ' · ' + label(field)
                 : label(field)} press={() => selectSection(group.id)} />
               : <Text className="text-admin-ink text-lg">{label(field)}</Text>}
@@ -148,7 +155,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
         <View className="flex-row gap-3">
           {(admin.conflict ? !admin.conflict.unavailable : admin.showApply) &&
             <Action ref={reviewAction} light={light} primary preferred={!!admin.conflict} disabled={admin.busy || !admin.conflict && !changed.length}
-              label={t(admin.conflict ? 'admin:confirmDraft' : admin.applySectionOnly ? 'admin:applySection' : 'admin:apply')}
+              label={t(admin.conflict ? 'admin:confirmDraft' : admin.pendingLink ? 'admin:applySection' : 'admin:apply')}
               press={admin.conflict ? admin.confirmDraft : () => void admin.save(section)} />}
           <Action light={light} disabled={admin.busy} label={t('admin:discard')} press={admin.discard} />
         </View>

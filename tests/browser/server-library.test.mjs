@@ -6168,7 +6168,8 @@ test('a narrow catalog edits the selected item, merges conflicts and protects un
   assert.equal(await remaining.getByRole('button', { name: /^Apply/ }).count(), 0);
   assert.equal(await panel.getByText('Changes saved.', { exact: true }).count(), 0);
   await checkAdminWidth(panel);
-  await remaining.getByRole('button', { name: 'Title', exact: true }).click();
+  await remaining.getByRole('button', { name: 'Title', exact: true }).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
   assert.equal(await title.inputValue(), 'Evening');
   await title.fill('Evening harbor');
   assert.equal(await remaining.getByRole('status').count(), 0);
