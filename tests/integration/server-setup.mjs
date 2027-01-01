@@ -1142,13 +1142,86 @@ test('a stopped writer keeps the remount warning before paths, reports and reins
   assert.doesNotMatch(page.description, /--datadir/);
   assert.equal(page.submitLabel, undefined);
   assert.equal((await result([folder], 'zh-CN')).title, '恢复媒体路径');
-  const oversized = await result(Array.from({ length: 140 }, (_, i) => ({ ...folder, root: folder.root + i })));
-  assert.ok(oversized.description.length <= 8192);
-  assert.match(oversized.description, /has stopped writing.*manual inventory.*Restore the original path.*\/handover.*\/artwork/s);
-  assert.doesNotMatch(oversized.description, /--datadir|\/manager\/videos/);
   const direct = await result([]);
   assert.equal(direct.title, 'Verification complete');
   assert.match(direct.description, /--datadir/);
+});
+
+test('all return paths remain readable after the handoff listener stops, with remounts first and no repeat request', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['to-jellyfin', 'to-emby']) for (const handedOff of [true, false]) {
+    const calls = [];
+    const mappings = Array.from({ length: 140 }, (_, i) => ({ root: '/manager/videos/' + i,
+      identityRoot: '/original/videos/' + i, status: 'readable', returnAction: 'restore-original-path' }));
+    const keep = { root: '/keep/music', identityRoot: '/keep/music', status: 'readable',
+      rcloneMount: '/drive/music', returnAction: 'keep-rclone-mounted' };
+    const long = { ...mappings[0], root: '/manager/' + 'one/'.repeat(1010), identityRoot: '/original/' + 'two/'.repeat(1010) };
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      calls.push(body.action);
+      assert.deepEqual(calls, ['status']);
+      return { id: randomUUID(), direction, state: 'done', receipt: { verified: true, ready: true, handedOff,
+        output: '/handover', metadata: '/artwork', managedSetup: true, returnFolders: [keep, ...mappings, long],
+        arguments: ['--datadir', '/ready'], issues: 0, conflicts: 0, loginReviews: 0,
+        issueCounts: { conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 0, retained: 0, inferred: 0 } } };
+    });
+    const route = { location: 'local', source: 'host', target: 'host', storage: 'mount' };
+    const first = await flow.submit(route, signal);
+    assert.match(first.description, /Restore the original path.*\/handover/s);
+    if (handedOff) assert.match(first.description, /has stopped writing.*\/artwork.*--setup-after-handoff/s);
+    const second = await flow.submit({}, signal);
+    assert.equal((await flow.submit({ navigation: 'back' }, signal)).description, first.description);
+    let page = await flow.submit({}, signal);
+    assert.equal(page.description, second.description);
+    const pages = [first];
+    for (;;) {
+      pages.push(page);
+      assert.ok(pages.length <= 12);
+      if (page.submitLabel === 'First page') break;
+      assert.equal(page.submitLabel, 'Next page');
+      page = await flow.submit({ navigation: 'continue' }, signal);
+    }
+    assert.equal((await flow.submit({ navigation: 'continue' }, signal)).description, first.description);
+    for (const [i, step] of pages.entries()) {
+      assert.equal(step.title, 'Restore media paths');
+      assert.ok(step.description.length <= 8192 && step.blocks.length <= 128);
+      const body = migrationBody(step);
+      assert.equal(body.some(block => block.text.includes('has stopped writing')), handedOff);
+      assert.equal(body[handedOff ? 1 : 0].kind, 'warning');
+      assert.ok(step.description.includes('Result · ' + (i + 1) + ' / ' + pages.length));
+      assert.doesNotMatch(step.description, /manual inventory|--datadir|\/ready/);
+      if (i) assert.ok(step.formButtons && validateUiSchema(step.schema).valid);
+    }
+    const text = pages.map(step => step.description).join('\n');
+    assert.deepEqual(text.match(/\/manager\/videos\/\d+/g), mappings.map(folder => folder.root));
+    assert.deepEqual(text.match(/\/original\/videos\/\d+/g), mappings.map(folder => folder.identityRoot));
+    for (const path of [long.root, long.identityRoot, keep.root, keep.rcloneMount]) assert.equal(text.split(path).length, 2);
+    assert.ok(text.indexOf(long.root) < text.indexOf(long.identityRoot) && text.indexOf(long.identityRoot) < text.indexOf(keep.root));
+    assert.deepEqual(calls, ['status']);
+  }
+});
+
+test('a long Jellyfin launch list keeps each option beside its path on a verified receipt', async () => {
+  const signal = new AbortController().signal, direction = 'to-jellyfin';
+  const root = '/work/' + 'folder/'.repeat(422);
+  const args = ['data', 'config', 'cache', 'log'].flatMap(name => ['--' + name + 'dir', root + name]);
+  const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+    assert.equal(body.action, 'status');
+    return { id: randomUUID(), direction, state: 'done', receipt: { output: root, verified: true, ready: true,
+      metadata: '/artwork', handedOff: true, arguments: args } };
+  });
+  let page = await flow.submit({ location: 'local' }, signal);
+  const pairs = [];
+  for (let i = 0; i < 6; i++) {
+    assert.equal(page.title, 'Verification complete');
+    assert.ok(page.description.length <= 8192);
+    const [stopped, ...rest] = migrationBody(page);
+    assert.match(stopped.text, /has stopped writing/);
+    pairs.push(...rest.filter(row => row.text.startsWith('--')).map(row => row.text));
+    if (page.submitLabel === 'First page') break;
+    page = await flow.submit({ navigation: 'continue' }, signal);
+  }
+  assert.equal(page.submitLabel, 'First page');
+  assert.deepEqual(pairs, [0, 2, 4, 6].map(i => args[i] + '\n' + args[i + 1]));
 });
 
 test('returning to Emby distinguishes new accounts from problems that prevent starting the server', async () => {

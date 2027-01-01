@@ -228,11 +228,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   }
   // Two full filesystem paths can exceed the text limit together. In
   // that case number the two ends of the mapping and keep each path whole.
-  /** @param {Folder} folder @param {number} index @param {string} text @returns {Block[]} */
-  function folderBlocks(folder, index, text) {
+  /** @param {Folder} folder @param {number} index @param {string} text @param {number} [limit] @returns {Block[]} */
+  function folderBlocks(folder, index, text, limit = 8000) {
     const remount = folder.returnAction === 'restore-original-path' && returning;
     const kind = folder.status !== 'readable' || remount ? 'warning' : 'path';
-    if (text.length <= 8000) return [{ kind, text }];
+    if (text.length <= limit) return [{ kind, text }];
     const label = tr('Server folder') + ' ' + (index + 1) + ' · ';
     /** @type {Block[]} */
     const blocks = [
@@ -401,7 +401,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   }
   // Keep paths and their diagnostics intact. Always reserve room for the
   // endpoint and any warnings that must accompany every page.
-  /** @param {Block[]} rows @param {string[]} fixed */
+  /** @param {Block[]} rows @param {(string|Block)[]} fixed */
   function blockPages(rows, fixed) {
     const budget = descriptionLimit - connectionCopy(...fixed).description.length;
     /** @type {Block[]} */
@@ -420,6 +420,40 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       remaining -= size;
     }
     return pages;
+  }
+  // The writer may already be stopped. Page the received result locally,
+  // retaining the instructions and every path even after the listener exits.
+  /** @param {string} title @param {string} stopped @param {boolean} restore
+   * @param {string[]} details @param {Folder[]} folders @returns {Page} */
+  function handoffPages(title, stopped, restore, details, folders) {
+    const notices = [stopped, restore ? warning(tr('Restore the original path before scanning')) : ''].filter(Boolean);
+    /** @param {number} index @param {number} count */
+    const heading = (index, count) => tr('Result') + ' · ' + (index + 1) + ' / ' + count;
+    const maxRows = folders.length * 4 + details.reduce((count, text) => count + text.split('\n').length, 0);
+    const fixed = [...notices, heading(maxRows, maxRows)];
+    const limit = descriptionLimit - connectionCopy(...fixed).description.length - 2;
+    /** @type {Block[]} */
+    const rows = [];
+    for (const text of details.filter(Boolean)) {
+      // Keep each launch option together with its path, even if the whole
+      // argument list cannot fit on one page.
+      for (const part of text.split(/\n(?=--(?:data|config|cache|log)dir\n)/u))
+        if (part.trim()) rows.push({ kind: 'text', text: part });
+    }
+    folders.forEach((folder, i) => rows.push(...folderBlocks(folder, i, mediaPath(folder), limit)));
+    if (rows.some(row => connectionCopy(row).description.length > limit))
+      return show(4, 'Review on the server', [...notices, warning(tr('Use the manual inventory for this large plan.'))]);
+    const pages = blockPages(rows, fixed);
+    /** @param {number} index @returns {Page} */
+    function display(index) {
+      const current = pages[index];
+      if (!current) throw Error('invalid-setting');
+      const last = index + 1 === pages.length;
+      const step = show(4, title, [...notices, heading(index, pages.length), ...current], [],
+        last ? 'First page' : 'Next page', async () => display(last ? 0 : index + 1));
+      return index ? navigable(step, 'Previous page', () => display(index - 1)) : step;
+    }
+    return display(0);
   }
   /** @param {string[]} notices @param {Block[]} rows @param {Flow['submit']} check @returns {Page} */
   function mountRepair(notices, rows, check) {
@@ -503,8 +537,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     // A verified database can still refer to the old container's mounts.
     // Put the required mappings ahead of mounts that only need to stay online.
     const remount = folders.filter(folder => folder.returnAction === 'restore-original-path');
-    const mounts = [...remount, ...folders.filter(folder => folder.returnAction !== 'restore-original-path')]
-      .map(mediaPath).join('\n\n');
+    const ordered = [...remount, ...folders.filter(folder => folder.returnAction !== 'restore-original-path')];
+    const mounts = ordered.map(mediaPath).join('\n\n');
     const restorePaths = remount.length > 0;
     const emby = direction?.endsWith('-emby');
     let actions = emby ? exchangeReview(result, tr, direction === 'to-emby') : '';
@@ -611,10 +645,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const retryHint = retry ? reason('startup') + '\n' +
       tr('Check the port and mounts, then approve another switch. The imported database will be reused.') : '';
     const stopped = result.handedOff ? tr('MediaManager has stopped writing. Stop its service before starting the other server. Keep the original data and database.') : '';
-    const lines = [
-      retryHint,
-      stopped,
-      restorePaths ? warning(mounts) : '',
+    const receipt = [
       result.handedOff ? tr('New folder') + '\n' + clean(result.output) : '',
       result.handedOff ? tr('Metadata') + '\n' + clean(result.metadata) : '',
       result.handedOff && result.schema ? 'PostgreSQL · ' + clean(result.schema) : '',
@@ -629,27 +660,21 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       result.report ? tr('Exchange report') + '\n' + clean(result.report) + '\n' +
         tr('Conflicts') + ' · ' + clean(result.conflicts) + '\n' + tr('Issues') + ' · ' + clean(result.issues) : '',
       result.storage ? 'MEDIAMANAGER_STORAGE\n' + clean(result.storage) : '',
-      restorePaths ? '' : mounts,
+    ];
+    const instructions = [
       target || !okay && !followUps && !loginOnly ? '' : returning ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
         : 'MEDIAMANAGER_INSTANCE\n' + clean(result.output) + '\nMEDIAMANAGER_POSTGRES_SCHEMA\n' + clean(result.schema),
       !okay && !followUps && !loginOnly && (!mounts || actions) ? tr('Resolve all issues and mount original paths before scanning.') : '',
       tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.'),
     ];
-    if (stopped && connectionCopy(...lines).description.length > descriptionLimit) {
-      // Never replace a completed handover with the generic large-plan page.
-      // Keep whole paths only, so a clipped path cannot be mistaken for a mount.
-      const notice = [stopped, warning(tr('Use the manual inventory for this large plan.')),
-        restorePaths ? warning(tr('Restore the original path before scanning')) : ''];
-      for (const [label, value] of [['New folder', result.output], ['Metadata', result.metadata],
-        ['Exchange report', result.report]]) {
-        if (!value) continue;
-        const entry = tr(label) + '\n' + clean(value);
-        if (connectionCopy(...notice, entry).description.length <= descriptionLimit) notice.push(entry);
-      }
-      return show(4, 'Review on the server', notice);
+    const lines = [retryHint, stopped, restorePaths ? warning(mounts) : '', ...receipt, restorePaths ? '' : mounts, ...instructions];
+    if (returning) {
+      const title = loginOnly ? 'Account review required' : restorePaths && result.verified === true && !actions
+        ? 'Restore media paths' : okay ? 'Verification complete' : 'Review on the server';
+      if (connectionCopy(...lines).description.length > descriptionLimit)
+        return handoffPages(title, stopped, restorePaths, [...receipt, ...instructions], ordered);
+      return show(4, title, lines);
     }
-    if (loginOnly) return show(4, 'Account review required', lines);
-    if (restorePaths && result.verified === true && !actions) return show(4, 'Restore media paths', lines);
     if (!target || !okay && !followUps || !direction?.startsWith('from-'))
       return show(4, okay ? 'Verification complete' : 'Review on the server', lines);
     const keep = tr('Keep both instances. Before switching back, save changes made since the switch.');
