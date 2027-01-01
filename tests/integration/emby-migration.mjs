@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { chromium } from 'playwright';
 import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
@@ -324,7 +325,8 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   const { startProductionInstance } = await read('src/main.js');
   const { PostgresDatabase } = await read('src/database/postgres.js');
   const { dropPostgresTestDatabase } = await read('tests/database/postgres-fixture.ts');
-  const { fileHash } = await read('src/migration/emby/files.js');
+  const { fileHash, inventory } = await read('src/migration/emby/files.js');
+  const { assertStoppedEmby } = await read('src/migration/emby/handoff.js');
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'mm-emby-')));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
@@ -467,8 +469,28 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     checkPlayback(await (await request('Users/' + readerId)).json());
     if (populated) await checkReaderLibrary(request, signedIn, sourceMovie.id);
   }, deployment);
-  const sourceHashes = () => Promise.all([join(original, 'data/library.db'), join(original, 'data/users.db'), ...resources].map(file => fileHash(file)));
-  const initial = await sourceHashes();
+  // Both stopped generations remain independent of the live artwork volume.
+  // SQLite can create an empty WAL and a transient page index on a writable
+  // mount. Check for pending writes before and after each snapshot.
+  async function stoppedSnapshot(root) {
+    const generation = await assertStoppedEmby(root);
+    const exclude = new Set(['library.db', 'users.db'].flatMap(db =>
+      ['-shm', '-wal'].map(suffix => 'data/' + db + suffix)));
+    const files = await inventory(root, { exclude });
+    for (const name of ['data/library.db', 'data/users.db']) assert.ok(files.members[name]);
+    if (root === returned) assert.ok(files.members['.mediamanager-exchange/report.json']);
+    assert.equal(await assertStoppedEmby(root), generation);
+    return { generation, files };
+  }
+  const initial = await stoppedSnapshot(original);
+  const mediaHashes = () => Promise.all(resources.map(file => fileHash(file)));
+  const mediaBefore = await mediaHashes();
+  let latest;
+  async function checkSources() {
+    assert.ok(isDeepStrictEqual(await stoppedSnapshot(original), initial), 'The original Emby installation changed');
+    if (latest) assert.ok(isDeepStrictEqual(await stoppedSnapshot(returned), latest), 'The returned Emby installation changed');
+    assert.deepEqual(await mediaHashes(), mediaBefore);
+  }
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
     MEDIAMANAGER_INSTANCE: media };
   async function currentPort() {
@@ -708,7 +730,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
           await backdrops(request, item, sourceMovie.images.toReversed());
         }
       }
-      assert.deepEqual(await sourceHashes(), initial);
+      await checkSources();
     } finally { await browser.close(); }
   }
   async function handBackInBrowser(base) {
@@ -1001,6 +1023,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     await checkRetiredPassword(url);
   } finally { await server.close(); }
   await perform('to-emby', 'returned');
+  await checkSources();
   await withEmby(returned, async (request, info) => {
     assert.equal(info.Id, originalId);
     const user = await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
@@ -1031,6 +1054,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     checkPlayback(reader);
     if (populated) await checkReaderLibrary(request, reader, sourceMovie.id);
   }, deployment, artwork);
+  latest = await stoppedSnapshot(returned);
   if (populated) {
     if (container) container.catalogs.push(returned);
     await perform('from-emby', 'again');
@@ -1066,7 +1090,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         });
       } finally { await browser.close(); }
     } finally { await reopened.close(); }
-    assert.deepEqual(await sourceHashes(), initial);
+    await checkSources();
     return;
   }
   // First import can use Emby's original local login. A later return to
@@ -1096,5 +1120,5 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       if (source === returned) assert.equal(User.ServerId, accounts.restoredServerId);
     } finally { await fromCli.close(); }
   }
-  assert.deepEqual(await sourceHashes(), initial);
+  await checkSources();
 }
