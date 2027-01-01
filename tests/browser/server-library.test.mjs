@@ -9439,9 +9439,19 @@ test('restores a filtered home, browses the selected library and renews an expir
       const synopsis = node.querySelector('.detail-synopsis').getBoundingClientRect();
       const icons = Array.from(node.querySelectorAll('.detail-icons > button'), button => button.getBoundingClientRect());
       return start.left > poster.right && synopsis.top >= poster.bottom && Math.abs(synopsis.left - poster.left) <= 1 &&
-        icons.length > 0 && icons.every(box => box.top === icons[0].top && box.right <= synopsis.right + 1);
+        icons.length > 0 && icons.every(box => box.top >= start.bottom && box.top === icons[0].top && box.right <= synopsis.right + 1);
     }), 'Poster, actions and full-width synopsis at ' + width);
   }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  assert.ok(await sheet.locator('.detail-controls').evaluate(node => {
+    const [play, restart] = [...node.querySelectorAll('.detail-start button')].map(button => button.getBoundingClientRect());
+    const icons = [...node.querySelectorAll('.detail-icons button')].map(button => button.getBoundingClientRect());
+    const tracks = node.querySelector('.detail-options')?.getBoundingClientRect();
+    return play.top === restart.top && play.right <= restart.left && icons.length &&
+      icons.every(box => box.top === icons[0].top && box.top > play.bottom && box.right <= node.getBoundingClientRect().right + 1) &&
+      (!tracks?.height || tracks.top > icons[0].bottom);
+  }), 'Desktop playback, quick actions and track choices occupy separate rows');
+  await page.setViewportSize({ width: 899, height: 760 });
   assert.equal(await sheet.locator('.app-settings').count(), 0);
   for (const visible of [false, true]) {
     await sheet.locator('.detail-back').click();

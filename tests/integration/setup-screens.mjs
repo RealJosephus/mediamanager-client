@@ -165,6 +165,13 @@ export async function resumeMovie(browser, url, password, user, movie, ticks, st
       assert.ok(response.ok, 'Media read returned ' + response.status);
       return response;
     });
+    if (!series) assert.ok(await resume.evaluate(button => {
+      const controls = button.closest('.detail-controls');
+      const primary = controls.querySelector('.detail-start').getBoundingClientRect();
+      const secondary = controls.querySelector('.detail-icons').getBoundingClientRect();
+      const options = controls.querySelector('.detail-options')?.getBoundingClientRect();
+      return primary.bottom < secondary.top && secondary.height > 0 && (!options?.height || secondary.bottom < options.top);
+    }), 'Restored movies separate playback from secondary actions and track choices');
     await setupScreen(page, step + '-progress', 'Resume restored media', '.detail-sheet[open] .detail-start');
     if (!play) return ticks;
     await resume.click();
