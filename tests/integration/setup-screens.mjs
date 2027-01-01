@@ -27,7 +27,7 @@ export async function setupScreen(page, step, adminTitle, surface) {
   const file = step + '.png';
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: join(output, file), animations: 'disabled', caret: 'hide' });
-  // The setup and Emby suites run serially in separate Node processes.
+  // Each job owns a screen directory. Steps within one suite run serially.
   const manifest = join(output, 'screens.json');
   const previous = await readFile(manifest, 'utf8').then(JSON.parse, error => {
     if (error.code !== 'ENOENT') throw error;
