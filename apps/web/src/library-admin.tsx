@@ -83,7 +83,6 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, gu
   };
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
   const changes = section ? admin.changes(section) : {};
-  const review = schema?.sections.flatMap(group => admin.modified(group).map(field => ({ group, field }))) ?? [];
   const text = (field: UiSchemaField) => schemaText(schema, field.labelKey, field.label, locale, field.textParameters);
   const title = pageTitle(-1) ?? t('admin:title');
   const disabled = admin.busy || !!admin.conflict;
@@ -110,6 +109,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, gu
         onClick={admin.retryLoad}>{t('common:retry')}</button>}
     </div>}
     {admin.result && <p role={admin.result.outcome === 'blocked' ? 'alert' : 'status'}>{adminActionMessage(admin.result)}</p>}
+    {admin.saved && !admin.dirty && <p role="status">{t('admin:saved')}</p>}
     {admin.disclosure && <Modal title={adminActionMessage(admin.disclosure)} onCancel={admin.dismiss} navigation={{ icon: 'close' }}>
       <code className="admin-disclosure" dir="ltr">{admin.disclosure.secret}</code>
     </Modal>}
@@ -159,8 +159,9 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, gu
           </div>)}
         {section && admin.dirty && <div className="schema-status-card admin-save-bar" role="region" aria-label={t('admin:review')}>
           <strong>{t('admin:review')}</strong>
+          {admin.saved && <p role="status">{t('admin:partiallySaved')}</p>}
           {!!admin.conflict?.locked.length && <p>{t('admin:locked')}</p>}
-          <ul>{review.map(({ group, field }) => <li key={field.id}>
+          <ul>{admin.review.map(({ group, field }) => <li key={field.id}>
             {group.id === section.id ? <b>{text(field)}</b> :
               <button type="button" onClick={() => setSelectedSection(group.id)}>
                 {admin.actionInput(field.id) && <>{schemaText(schema, group.titleKey, group.title, locale)} · </>}{text(field)}
@@ -177,9 +178,11 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, gu
           <div className="library-detail-actions">
             {admin.conflict && !admin.conflict.unavailable && <button type="button" className="primary" disabled={admin.busy}
               onClick={admin.confirmDraft}>{t('admin:confirmDraft')}</button>}
-            {!admin.conflict && section.fields.some(field => admin.view?.editableFields?.includes(field.id)) &&
+            {!admin.conflict && admin.showApply &&
               <button type="button" className="primary" disabled={admin.busy || !Object.keys(changes).length}
-              onClick={() => void admin.save(section)}>{t('admin:apply')}</button>}
+              onClick={() => void admin.save(section)}>
+                {t(admin.applySectionOnly ? 'admin:applySection' : 'admin:apply')}
+              </button>}
             <button type="button" className="secondary" disabled={admin.busy} onClick={admin.discard}>{t('admin:discard')}</button>
           </div>
         </div>}

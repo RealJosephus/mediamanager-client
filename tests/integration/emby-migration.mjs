@@ -202,11 +202,13 @@ async function editFilm(page, step, request, user, item) {
     assert.equal(await option.getAttribute('aria-selected'), 'true');
   }
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
-  await panel.getByRole('button', { name: 'Apply changes', exact: true }).click();
-  await panel.getByText('Changes saved.', { exact: true }).waitFor();
+  await panel.getByRole('button', { name: 'Apply to this section', exact: true }).click();
   // The settings section commits the locks alone. The pending title must
   // survive the new revision until the user confirms it on exit.
   const pending = panel.getByRole('region', { name: 'Review changes' });
+  await pending.getByRole('status').filter({ hasText: 'Section saved. Other changes are still pending.' }).waitFor();
+  assert.equal(await panel.getByText('Changes saved.', { exact: true }).count(), 0);
+  assert.equal(await pending.getByRole('button', { name: /^Apply/ }).count(), 0);
   await pending.getByRole('button', { name: 'Original title', exact: true }).waitFor();
   assert.equal(await pending.getByRole('listitem').count(), 1);
   await filmMetadata(request, user, item, false, true);

@@ -19,6 +19,8 @@
   "apply": "應用更改",
   "discard": "放棄所有更改",
   "saved": "更改已儲存。",
+  "applySection": "僅套用本節變更",
+  "partiallySaved": "本節已儲存。還有其他變更尚未處理。",
   "confirmDraft": "保留我的修改",
   "locked": "部分欄位已不可編輯，無法提交這些欄位的更改。",
   "hidden": "該欄位已隱藏或鎖定，更改不會傳送。",

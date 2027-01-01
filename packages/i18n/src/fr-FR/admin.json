@@ -19,6 +19,8 @@
   "apply": "Appliquer les modifications",
   "discard": "Tout abandonner",
   "saved": "Modifications enregistrées.",
+  "applySection": "Appliquer à cette section",
+  "partiallySaved": "Section enregistrée. D’autres modifications restent à enregistrer.",
   "confirmDraft": "Conserver mes modifications",
   "locked": "Certains champs ne sont plus modifiables. Leurs modifications ne peuvent pas être envoyées.",
   "hidden": "Ce champ est masqué ou verrouillé. Sa modification ne sera pas envoyée.",

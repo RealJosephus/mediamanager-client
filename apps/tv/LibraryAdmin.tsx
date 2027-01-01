@@ -66,7 +66,6 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
   };
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
   const changed = section ? Object.keys(admin.changes(section)) : [];
-  const review = schema?.sections.flatMap(group => admin.modified(group).map(field => ({ field, group }))) ?? [];
   const privateValue = (field: UiSchemaField, value: unknown) => conflictSummary(field, value, schema, locale);
   const label = (field: UiSchemaField) => schemaText(schema, field.labelKey, field.label, locale, field.textParameters);
   const exit = useAdminExit(admin, close, () => selectSection(undefined));
@@ -96,8 +95,9 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
     </TVFocusGuideView>
     <Text className="text-admin-secondary text-xl">{slot.serverName}</Text>
     {appearance.failed && <Text accessibilityRole="alert" className="text-admin-ink">{t('common:preferenceError')}</Text>}
-    {(admin.error || admin.result || (admin.busy && !admin.refreshing)) && <Text accessibilityLiveRegion="polite" className="text-admin-ink text-lg">
-      {admin.error ? t(adminErrorKey(admin.error)) : admin.result ? adminActionMessage(admin.result) : t('admin:loading')}
+    {(admin.error || admin.result || admin.saved || (admin.busy && !admin.refreshing)) && <Text accessibilityLiveRegion="polite" className="text-admin-ink text-lg">
+      {admin.error ? t(adminErrorKey(admin.error)) : admin.result ? adminActionMessage(admin.result)
+        : admin.saved ? t(admin.dirty ? 'admin:partiallySaved' : 'admin:saved') : t('admin:loading')}
     </Text>}
     <FormScroll>
       {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}
@@ -124,7 +124,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
         <Text className="text-admin-ink text-xl">{t('admin:review')}</Text>
         {!!admin.conflict?.locked.length && <Text className="text-admin-ink text-lg">{t('admin:locked')}</Text>}
         <ScrollView style={{ flexShrink: 1 }}>
-          {review.map(({ field, group }) => <View key={field.id}>
+          {admin.review.map(({ field, group }) => <View key={field.id}>
             {section.id !== group.id
               ? <Action light={light} label={admin.actionInput(field.id)
                 ? schemaText(schema, group.titleKey, group.title, locale) + ' · ' + label(field)
@@ -146,9 +146,9 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
           </View>)}
         </ScrollView>
         <View className="flex-row gap-3">
-          {(admin.conflict ? !admin.conflict.unavailable : section.fields.some(field => admin.view?.editableFields?.includes(field.id))) &&
+          {(admin.conflict ? !admin.conflict.unavailable : admin.showApply) &&
             <Action ref={reviewAction} light={light} primary preferred={!!admin.conflict} disabled={admin.busy || !admin.conflict && !changed.length}
-              label={t(admin.conflict ? 'admin:confirmDraft' : 'admin:apply')}
+              label={t(admin.conflict ? 'admin:confirmDraft' : admin.applySectionOnly ? 'admin:applySection' : 'admin:apply')}
               press={admin.conflict ? admin.confirmDraft : () => void admin.save(section)} />}
           <Action light={light} disabled={admin.busy} label={t('admin:discard')} press={admin.discard} />
         </View>

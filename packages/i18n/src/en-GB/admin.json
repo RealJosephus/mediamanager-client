@@ -19,6 +19,8 @@
   "apply": "Apply changes",
   "discard": "Discard all changes",
   "saved": "Changes saved.",
+  "applySection": "Apply to this section",
+  "partiallySaved": "Section saved. Other changes are still pending.",
   "confirmDraft": "Keep my edits",
   "locked": "Some fields are no longer editable. Their changes cannot be submitted.",
   "hidden": "This field is hidden or locked. Its change will not be sent.",

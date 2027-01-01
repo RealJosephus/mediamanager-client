@@ -65,11 +65,12 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const lastLiveRead = useRef(0);
   const [cancellation, setCancellation] = useState<{ revision: string; actionId: string; requested: boolean }>();
   const [error, setError] = useState<string>();
-  const [result, setResult] = useState<SourceAdminActionResult>();
+  const [notice, setResult] = useState<SourceAdminActionResult | 'saved'>();
+  const result = notice === 'saved' ? undefined : notice;
   const disclosure = result?.outcome === 'completed' && result.secret ? result : undefined;
   const dismiss = useCallback(() => {
     ++disclosureRevision.current;
-    setResult(current => current?.secret ? undefined : current);
+    setResult(current => current !== 'saved' && current?.secret ? undefined : current);
   }, []);
   const setForeground = useCallback((visible: boolean) => {
     visibleNow.current = visible;
@@ -250,6 +251,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       return;
     }
     if (view && value === '') directories.current.delete(pathDraftKey(view, id));
+    setResult(current => current === 'saved' ? undefined : current);
     setDraft(current => ({ ...current, [id]: value }));
   }
 
@@ -316,7 +318,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       const next = await host.saveAdminView(slotId, snapshot.revision, changed);
       if (token !== lifetime.current) return;
       refresh(snapshot, draft, next, false, changed);
-      setResult({ outcome: 'completed', message: '' });
+      setResult('saved');
     }, draft, changed);
   }
 
@@ -398,8 +400,11 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const modified = (section: UiSchemaSection) => section.fields.filter(({ id }) =>
     view && (view.editableFields?.includes(id) || actionInput(id)) && different(view.values[id], draft[id]));
   const activeInput = (field: UiSchemaSection['fields'][number]) => isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft);
-  const dirty = !!conflict || (view?.schema.sections.some(section => modified(section).length > 0) ?? false);
   const activeSection = view?.schema.sections.find(group => group.id === selectedSection) ?? view?.schema.sections[0];
+  const review = view?.schema.sections.flatMap(group => modified(group).map(field => ({ group, field }))) ?? [];
+  const dirty = !!conflict || review.length > 0;
+  const showApply = review.some(({ group, field }) => group === activeSection && view?.editableFields?.includes(field.id));
+  const applySectionOnly = review.some(({ group }) => group !== activeSection);
   const query = view?.query;
   const inputs = query && view?.schema.sections.find(section => section.id === query.section);
   const editingQuery = inputs?.fields.some(field => different(view?.values[field.id], draft[field.id]));
@@ -477,12 +482,13 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       const next = await host.saveAdminView(slotId, snapshot.revision, { [field]: value });
       if (token !== lifetime.current) return;
       apply(next);
-      setResult({ outcome: 'completed', message: '' });
+      setResult('saved');
     }, proposal);
   }
   function discard() {
     if (!view || busy) return;
     directories.current.clear();
+    setResult(current => current === 'saved' ? undefined : current);
     setConflict(undefined); setError(undefined);
     if (conflict?.unavailable || view.previewActive) {
       setBusy(true);
@@ -531,6 +537,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     };
   }
   return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss, suspend, guard,
+    saved: notice === 'saved', review, showApply, applySectionOnly,
     liveTopic, invalidateLive, setForeground, refreshing, applyQuery,
     query: inputs && activeSection === inputs ? query : undefined,
     fieldKey: statusSection ? JSON.stringify([slotId, currentPage, activeSection?.id]) : JSON.stringify([view?.revision, activeSection?.id, draftVersion]),

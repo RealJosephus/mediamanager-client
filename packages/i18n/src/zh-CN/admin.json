@@ -19,6 +19,8 @@
   "apply": "应用更改",
   "discard": "放弃所有更改",
   "saved": "更改已保存。",
+  "applySection": "仅应用本节更改",
+  "partiallySaved": "本节已保存。还有其他更改待处理。",
   "confirmDraft": "保留我的修改",
   "locked": "部分字段已不可编辑，无法提交这些字段的更改。",
   "hidden": "该字段已隐藏或锁定，更改不会发送。",

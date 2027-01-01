@@ -19,6 +19,8 @@
   "apply": "Änderungen anwenden",
   "discard": "Alle Änderungen verwerfen",
   "saved": "Änderungen gespeichert.",
+  "applySection": "Auf diesen Abschnitt anwenden",
+  "partiallySaved": "Abschnitt gespeichert. Weitere Änderungen sind noch offen.",
   "confirmDraft": "Meine Änderungen behalten",
   "locked": "Einige Felder sind nicht mehr bearbeitbar. Ihre Änderungen können nicht gesendet werden.",
   "hidden": "Dieses Feld ist ausgeblendet oder gesperrt. Die Änderung wird nicht gesendet.",

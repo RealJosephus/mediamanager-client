@@ -19,6 +19,8 @@
   "apply": "Aplicar cambios",
   "discard": "Descartar todos los cambios",
   "saved": "Cambios guardados.",
+  "applySection": "Aplicar a esta sección",
+  "partiallySaved": "Sección guardada. Quedan cambios pendientes.",
   "confirmDraft": "Conservar mis cambios",
   "locked": "Ya no se pueden editar algunos campos. No se pueden enviar sus cambios.",
   "hidden": "Este campo está oculto o bloqueado. No se enviará su cambio.",
