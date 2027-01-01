@@ -18,6 +18,7 @@ import { connectionCopy, serverPage } from '../connection-copy.mjs';
 /** @typedef {{program?:string,folders:{role:string,location:string,path:string,volume?:number}[],volumes?:Volume[],
  * earlierCatalogs?:{verified:number,unavailable:number}}} Preservation */
 /** @typedef {{identityRoot:string, root:string, status:string, ready?:boolean, rcloneMount?:string,returnAction?:string}} Folder */
+/** @typedef {{output:string,schema?:string,serverId?:string,restoredServerId?:string,mediaReview:string[]}} MountReceipt */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
  * databaseBytes?:string,availableBytes:string,estimatedCopyBytes?:string,copySpaceWarning?:boolean,
@@ -248,6 +249,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   let reopenFolders;
   /** @type {Review | undefined} */
   let delivery;
+  /** @type {MountReceipt | undefined} */
+  let checkingMounts;
   /** @type {{ expected: string, page: Page, attempts:number, verified:string[] } | undefined} */
   let switching;
   /** @param {string} [message] @returns {Block|''} */
@@ -294,20 +297,38 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     return data.state === 'failed' && data.problem === 'startup' && direction?.startsWith('from-') &&
       typeof data.activation?.serverId === 'string' && !!data.activation.serverId && !!data.receipt?.output;
   }
+  // The server adds storage to the existing receipt. Its activation can
+  // have a new identity, but the import and its ordered roots cannot change.
+  /** @param {any} receipt @param {MountReceipt} original */
+  function verifyMountReceipt(receipt, original) {
+    if (!receipt || receipt.output !== original.output || receipt.schema !== original.schema ||
+        receipt.serverId !== original.serverId || receipt.restoredServerId !== original.restoredServerId) throw Error('response');
+    if (receipt.ready === true && typeof receipt.storage === 'string' && receipt.storage &&
+        receipt.mediaReview === undefined && receipt.mediaIssues === undefined) return;
+    const paths = receipt.mediaReview;
+    if (receipt.ready !== false || receipt.storage || !Array.isArray(paths) || paths.length !== original.mediaReview.length ||
+        paths.some((path, index) => path !== original.mediaReview[index])) throw Error('response');
+  }
   /** @param {AbortSignal} signal @param {string} [resume] */
   async function status(signal, resume) {
     let info;
     try { info = await send({ action: 'status', direction, ...resume && { resume } }, signal); }
     catch (error) {
-      if (!running || signal.aborted || error instanceof Error && ['unauthorized', 'forbidden'].includes(error.message)) throw error;
+      if (!running || signal.aborted || error instanceof Error && ['unauthorized', 'forbidden', 'address'].includes(error.message)) throw error;
       return { id: running, state: 'running' };
     }
+    // The original request may still hold the server's migration lock.
+    if (checkingMounts && info.problem === 'active' && !info.state && !info.id) return { id: running, state: 'running' };
     if (info.problem && !info.state) return { state: 'failed', problem: info.problem };
     if (info.state === 'idle') {
       if (running) return { state: 'failed', problem: 'changed' };
       return info;
     }
     if (!info.id || info.direction !== direction || running && info.id !== running) return { state: 'failed', problem: 'active' };
+    if (checkingMounts && (info.state === 'done' || retryableSwitch(info))) {
+      verifyMountReceipt(info.receipt, checkingMounts);
+      checkingMounts = undefined;
+    }
     running = info.id;
     if (retryableSwitch(info)) completed = '';
     else if (info.state === 'done' && !info.resumable && (!info.activation || firstRun) || info.state === 'failed') completed = running;
@@ -417,6 +438,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       tr('Keep the imported folder. After a server restart, finish the storage mapping with instance:storage on the server.'),
     ]);
     if (data.state === 'running') {
+      if (checkingMounts) return {
+        ...show(4, 'Media folders', [tr('The database is imported. The media folders have not been confirmed yet.')],
+          [], 'Check progress', async (_, signal) => poll(signal)),
+        ...checks++ < 10 && { pollIntervalMs: 1500 },
+      };
       const pollIntervalMs = checks++ < 10 ? 1500 : checks < 40 ? 5000 : 15000;
       return { ...show(recovering ? 3 : 4, recovering ? 'Restore' : 'Migration in progress',
         [tr('This page refreshes automatically while the server restarts. Closing it will not stop the migration.')],
@@ -512,21 +538,23 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           : tr('The database is imported. Restore the mounts at these paths and check the folders again.')),
         actions, resumeHint,
       ], details, async (_, signal) => {
+        if (checkingMounts) return poll(signal);
+        const previous = completed;
+        completed = '';
+        checkingMounts = result;
+        checks = 0;
         let checked;
         try { checked = await send({ action: 'recheck', id: running, confirm: true }, signal); }
         catch (error) {
           if (signal.aborted || error instanceof Error && ['forbidden', 'unauthorized', 'address'].includes(error.message)) throw error;
-          // A lost response can follow a committed storage definition. Read
-          // the same job before offering another check or a switch.
-          checked = await status(signal);
-          if (checked.state !== 'done') return outcome(checked);
-          if (checked.receipt?.ready === false && checked.receipt.output === result.output &&
-            checked.receipt.schema === result.schema) {
-            const paths = checked.receipt.mediaReview;
-            if (!Array.isArray(paths) || paths.length !== folders.length ||
-                paths.some((path, index) => path !== folders[index])) throw Error('response');
-            return outcome(checked);
-          }
+          // Keep the original receipt through subsequent status outages.
+          // Closing this page must not retire an unconfirmed storage write.
+          return poll(signal);
+        }
+        if (checked.problem === 'active') return poll(signal);
+        if (checked.problem) {
+          checkingMounts = undefined;
+          completed = previous;
         }
         if (checked.problem === 'mounts') {
           const next = checked.mediaIssues === undefined ? data : { ...data, receipt: { ...result, mediaIssues: checked.mediaIssues } };
@@ -534,8 +562,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         }
         if (checked.problem) return show(4, 'Review on the server', [reason(checked.problem), clean(result.output)]);
         if (checked.id !== running || checked.direction !== direction || checked.state !== 'done' ||
-          checked.receipt?.ready !== true || checked.receipt.output !== result.output ||
-          checked.receipt.schema !== result.schema || !checked.receipt.storage) throw Error('response');
+          checked.receipt?.ready !== true) throw Error('response');
+        verifyMountReceipt(checked.receipt, result);
+        checkingMounts = undefined;
         completed = checked.resumable || checked.activation && !firstRun ? '' : running;
         return outcome(checked);
       });

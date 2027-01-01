@@ -695,6 +695,70 @@ test('a lost recheck response cannot substitute or reorder the original approved
   }
 });
 
+test('a mount write and a lost status response keep the same import until the server confirms the storage', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['from-jellyfin', 'from-emby']) for (const firstRun of [false, true]) {
+    const id = randomUUID(), serverId = randomUUID(), sent = [];
+    const original = { output: '/instance', schema: 'fresh', verified: true,
+      ...direction === 'from-jellyfin' ? { serverId } : { restoredServerId: serverId },
+      loginReviews: 0, conflicts: 0, issues: 0, issueCounts: {
+        conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 0, retained: 0, inferred: 0,
+      } };
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      sent.push(body.action);
+      if (sent.length === 1) return { id, direction, state: 'done', resumable: firstRun,
+        receipt: { ...original, ready: false, mediaReview: ['/films', '/series'] } };
+      if (sent.length <= 3) throw Error('request');
+      if (sent.length === 4) return { problem: 'active' };
+      return { id, direction, state: 'done', resumable: firstRun,
+        receipt: { ...original, ready: true, storage: '/approved.storage.json' },
+        activation: { serverId, serverName: 'Imported', httpPort: 8096, previous: '/previous' } };
+    }, firstRun);
+    await flow.submit({ location: 'local' }, signal);
+    const pending = await flow.submit({}, signal);
+    assert.match(pending.description, /media folders have not been confirmed/);
+    assert.ok(pending.pollIntervalMs);
+    const busy = await flow.poll(signal);
+    assert.equal(busy.submitLabel, 'Check progress');
+    const ready = await flow.submit({}, signal);
+    assert.deepEqual(defaultValuesForSchema(ready.schema), firstRun ? { decision: 'stay' } : { switchServer: false });
+    await flow.dispose();
+    assert.deepEqual(sent, ['status', 'recheck', 'status', 'status', 'status']);
+  }
+});
+
+test('mount status outages never retire an uncertain write or allow it to change destination', async () => {
+  const signal = new AbortController().signal, direction = 'from-jellyfin', id = randomUUID();
+  const original = { output: '/instance', schema: 'fresh', serverId: randomUUID(), verified: true };
+  const ready = { ...original, ready: true, storage: '/approved.storage.json' };
+  const missing = { ...original, ready: false, mediaReview: ['/films', '/series'] };
+  for (const receipt of [null, { ...missing, mediaReview: ['/series', '/films'] }, { ...missing, mediaReview: ['/other', '/series'] },
+    { ...ready, schema: 'other' }, { ...ready, output: '/other' }, { ...ready, serverId: randomUUID() },
+    { ...ready, storage: undefined }, { ...ready, mediaReview: ['/unapproved'] }, missing]) {
+    const sent = [];
+    let online = false;
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      sent.push(body.action);
+      if (sent.length > 1 && !online) throw Error('request');
+      return { id, direction, state: 'done', receipt: sent.length === 1 ? missing : receipt };
+    });
+    await flow.submit({ location: 'local' }, signal);
+    let page = await flow.submit({}, signal);
+    for (let i = 0; i < 10; i++) {
+      assert.ok(page.pollIntervalMs);
+      page = await flow.poll(signal);
+    }
+    assert.equal(page.pollIntervalMs, undefined);
+    assert.equal(page.submitLabel, 'Check progress');
+    online = true;
+    if (receipt === missing) {
+      assert.equal((await flow.submit({}, signal)).submitLabel, 'Recheck media folders');
+    } else if (receipt) await assert.rejects(flow.submit({}, signal), /response/);
+    await flow.dispose();
+    assert.deepEqual(sent, ['status', 'recheck', ...Array(receipt ? 12 : 11).fill('status'), ...receipt === missing ? ['acknowledge'] : []]);
+  }
+});
+
 test('a late mount can be rechecked without a new import or an automatic switch', async () => {
   const signal = new AbortController().signal;
   for (const direction of ['from-jellyfin', 'from-emby']) {
@@ -2612,15 +2676,19 @@ test('production setup from the client survives a stopped database export and a 
             await rename(films, join(work, 'replaced-films'));
             await rename(originalFilms, films);
           }
-          // Lose the response after the storage definition commits. The
-          // wizard must query the completed job without resubmitting it.
+          // Lose both the committed response and the first status read.
+          // The wizard must keep reading the same job without resubmitting.
+          const dropped = ['recheck', 'status'];
           await page.route(url => url.pathname === endpoint, async route => {
-            assert.equal(route.request().postDataJSON().action, 'recheck');
+            assert.equal(route.request().postDataJSON().action, dropped.shift());
             const response = await route.fetch();
             assert.ok(response.ok());
-            assert.equal((await response.json()).receipt.ready, true);
+            const result = await response.json();
+            assert.equal(result.id, saved.id);
+            assert.equal(result.receipt.ready, true);
+            assert.equal(result.receipt.schema, saved.receipt.schema);
             await route.abort('connectionreset');
-          }, { times: 1 });
+          }, { times: 2 });
           await check.click();
           await button('Switch and sign in').waitFor();
           const ready = await readResult();
@@ -2628,7 +2696,7 @@ test('production setup from the client survives a stopped database export and a 
           assert.equal(ready.receipt.schema, saved.receipt.schema);
           assert.equal(ready.id, saved.id);
           assert.equal(operations.filter(action => action === 'recheck').length, 3);
-          assert.equal(operations.at(-1), 'status');
+          assert.deepEqual(operations.slice(-3), ['recheck', 'status', 'status']);
         }
         await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 });
       }

@@ -1,5 +1,6 @@
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "The database is imported. The media folders have not been confirmed yet.": ["The database is imported. The media folders have not been confirmed yet.", "数据库已导入，媒体目录的检查结果尚未确认。", "資料庫已匯入，媒體資料夾的檢查結果尚未確認。", "資料庫已匯入，媒體資料夾的檢查結果尚未確認。", "データベースをインポートしました。メディアフォルダーの確認結果を待っています。", "데이터베이스를 가져왔습니다. 미디어 폴더 확인 결과를 기다리고 있습니다.", "Die Datenbank wurde importiert. Die Bestätigung der Medienordner steht noch aus.", "La base de données a été importée. Les dossiers multimédias restent à confirmer.", "La base de datos se ha importado. Falta confirmar las carpetas multimedia.", "تم استيراد قاعدة البيانات. لم يتم تأكيد مجلدات الوسائط بعد.", "מסד הנתונים יובא. תיקיות המדיה טרם אושרו."],
   "Previous page": ["Previous page", "上一页", "上一頁", "上一頁", "前のページ", "이전 페이지", "Vorherige Seite", "Page précédente", "Página anterior", "الصفحة السابقة", "העמוד הקודם"],
   "Next page": ["Next page", "下一页", "下一頁", "下一頁", "次のページ", "다음 페이지", "Nächste Seite", "Page suivante", "Página siguiente", "الصفحة التالية", "העמוד הבא"],
   "Restore media paths": ["Restore media paths", "恢复媒体路径", "恢復媒體路徑", "恢復媒體路徑", "メディアのパスを復元", "미디어 경로 복원", "Medienpfade wiederherstellen", "Rétablir les chemins des médias", "Restaurar las rutas de los archivos multimedia", "استعادة مسارات الوسائط", "שחזור נתיבי המדיה"],
