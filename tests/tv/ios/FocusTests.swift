@@ -326,6 +326,30 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testServerBackupReviewAndCancel() {
+        continueAfterFailure = false
+        openLibrary()
+        selectButton("Sources")
+        selectButton("Manage server")
+        selectButton("Copy a backup", type: .any)
+        selectButton("Copy and verify")
+        XCTAssertTrue(focused("Cancel").waitForExistence(timeout: 10), app.debugDescription)
+        let review = app.descendants(matching: .any)
+        let prompt = "Copy this ZIP to the displayed folder and verify it? Existing files will be kept."
+        XCTAssertTrue(review.matching(NSPredicate(format: "label == %@", prompt)).firstMatch.exists, app.debugDescription)
+        XCUIRemote.shared.press(.up)
+        let content = review.matching(NSPredicate(format: "hasFocus == YES AND label != 'Cancel' AND label != 'Copy and verify'"))
+        XCTAssertTrue(content.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        for pair in [("/mnt/archive", "A drive failure can destroy both copies."), ("evening.zip", "Timeline previews")] {
+            let detail = review.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", pair.0, pair.1))
+            XCTAssertTrue(detail.firstMatch.exists, app.debugDescription)
+        }
+        XCUIRemote.shared.press(.menu)
+        XCTAssertTrue(focused("Copy and verify").waitForExistence(timeout: 5), app.debugDescription)
+        app.terminate()
+    }
+
+    @MainActor
     func testServerFilesCancelAndReapplyAfterNetworkConflict() {
         continueAfterFailure = false
         let remote = XCUIRemote.shared

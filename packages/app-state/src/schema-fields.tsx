@@ -401,7 +401,7 @@ function AttachmentAction({ controls, field, label, confirmation, disabled, act 
 
 function SchemaField(props: FieldProps) {
   const { field, label, choices, confirmation, description, value, set, disabled, controls, act } = props;
-  const { Input, Choices, Switch, Notice, Dialog, Button } = controls;
+  const { Input, Choices, Switch, Notice, Dialog, Button, StatusGroup } = controls;
   const [confirm, ask] = useState(false);
   const reviewing = props.reviewing;
   useEffect(() => {
@@ -442,9 +442,10 @@ function SchemaField(props: FieldProps) {
     case 'danger-action': return field.attachment ? <AttachmentAction {...props} /> : <>
       <Button label={label} disabled={disabled || !act} press={() => ask(true)} />
       {!act && <Notice text={t('fields:noAction')} />}
-      {confirm && !disabled && act && <Dialog alert label={label} cancel={() => ask(false)}>
+      {confirm && !disabled && act && <Dialog alert label={label} focusKey={field.id} cancel={() => ask(false)}>
         <Notice text={confirmation} />
-        {props.confirmationDetails}
+        {props.confirmationDetails && StatusGroup
+          ? <StatusGroup>{props.confirmationDetails}</StatusGroup> : props.confirmationDetails}
         <Button label={t('common:cancel')} preferred press={() => ask(false)} />
         <Button label={label} press={() => { ask(false); act(field.id); }} />
       </Dialog>}
@@ -481,7 +482,7 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
       <SchemaField {...actions} controls={controls} schema={schema} locale={locale}
         field={field} value={value} scope={scope} label={label} description={description} issue={submitted}
         confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label, field.textParameters)} disabled={disabled}
-        confirmationDetails={field.confirmVisibleStatus && status?.map(card => render(card))}
+        confirmationDetails={status?.length ? status.map(card => render(card)) : undefined}
         choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
         set={next => { if (!disabled) change(field.id, next); }} />
       {!!description && field.kind !== 'status-card' && field.kind !== 'switch' && <Notice text={description} />}

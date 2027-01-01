@@ -256,7 +256,17 @@ const server = createServer(async (req, res) => {
   if (path === 'System/Configuration') return json(200, { ServerName: 'Television' });
   if (path === 'Backup') {
     res.setHeader('ETag', '"tv-backups"');
-    return json(200, []);
+    res.setHeader('X-MediaManager-Backup-Storage', '1');
+    return json(200, [{ Path: '/private/evening.zip', DateCreated: '2026-03-01T10:00:00Z',
+      ServerVersion: '13.0.0', BackupEngineVersion: '1.0',
+      Options: { Database: true, Metadata: true, Subtitles: true, Trickplay: true } }]);
+  }
+  if (path === 'Backup/Export') {
+    record();
+    if (req.method !== 'GET') return json(405, {});
+    res.setHeader('ETag', '"tv-destination"');
+    return json(200, { ArchiveTag: '"tv-backups"', Directory: '/private', LocalSameVolume: true,
+      Configured: true, Available: true, Target: '/mnt/archive', SameVolume: true });
   }
   if (path === 'Storage/Status') return json(200, { instances: [], delivery: {
     revision: 'tv', mounts: [], streamProxy: { selected: 'disabled', profiles: [] },

@@ -113,9 +113,10 @@ const controls = {
   },
   StatusGroup: function StatusGroup({ children }) {
     const { light } = useContext(FormContext);
+    const { focusable } = useDialogFocus();
     const { height } = useWindowDimensions();
     const [focused, setFocused] = useState(false);
-    return <StatusScroll nestedScrollEnabled focusable onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    return <StatusScroll nestedScrollEnabled focusable={focusable} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={{ maxHeight: height * 0.34, flexGrow: 0, borderRadius: 10, borderWidth: tv.focusRingWidth,
         borderColor: focused ? light ? '#1d1d1f' : tv.focusRingColor : 'transparent' }}
       contentContainerStyle={{ padding: 8, gap: 12 }}>{children}</StatusScroll>;
@@ -253,7 +254,7 @@ const controls = {
       </View>}
     </View>;
   },
-  Dialog: function FieldDialog({ label, cancel, children, focusKey }) {
+  Dialog: function FieldDialog({ label, cancel, children, focusKey, alert }) {
     const { light, lastButton } = useContext(FormContext);
     const opener = useRef(lastButton?.current);
     // Android requests preferred focus only on a false-to-true transition.
@@ -262,7 +263,9 @@ const controls = {
     // UIKit remembers Cancel while the directory loads. Offer only the preferred
     // action on entry, then allow normal navigation, including nested dismissals.
     const [entered, setEntered] = useState<string>();
-    const enter = appleTV && focusKey !== undefined && focusKey !== entered ? () => setEntered(focusKey) : undefined;
+    // Both remotes should enter confirmations on Cancel, even when the
+    // preceding review is itself a focusable, scrollable set of cards.
+    const enter = (appleTV || alert) && focusKey !== undefined && focusKey !== entered ? () => setEntered(focusKey) : undefined;
     useEffect(() => () => {
       requestAnimationFrame(() => opener.current?.current?.requestTVFocus?.());
     }, []);

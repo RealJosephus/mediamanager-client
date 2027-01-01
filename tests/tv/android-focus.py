@@ -1473,6 +1473,28 @@ def test_playback_plugin_preferences():
     select_button(shader + "On demand", activate=False, scroll=True)
 
 
+def test_backup_review():
+    open_saved_library()
+    select_button("Sources")
+    select_button("Manage server", scroll=True)
+    select_button("Copy a backup", scroll=True)
+    select_button("Copy and verify", scroll=True)
+    wait_focus("Cancel")
+    wait_text(r"Copy this ZIP to the displayed folder and verify it\? Existing files will be kept\.")
+    remote("DPAD_UP")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        review = next((node for node in window() if node.get("focused") == "true"
+                       and node.get("class") == "android.widget.ScrollView"), None)
+        if review is not None:
+            break
+    assert review is not None, "The review must be reachable from Cancel"
+    wait_text(r"(?s).*?/mnt/archive.*?A drive failure can destroy both copies\..*")
+    wait_text(r"(?s).*?evening\.zip.*?Database.*?Timeline previews.*")
+    remote("BACK")
+    wait_focus("Copy and verify")
+
+
 def test_server_files():
     open_saved_library()
     select_button("Sources")
@@ -1940,7 +1962,7 @@ try:
     # Authenticate once through the remote. Each remaining case cold-launches the release app.
     suite = unittest.TestSuite()
     for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver,
-                  test_playback_plugin_preferences, test_server_files,
+                  test_playback_plugin_preferences, test_server_files, test_backup_review,
                   test_directory_source, test_home_sections):
         suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
