@@ -251,6 +251,28 @@ test('only an intentionally empty import asks for mount confirmation, even with 
   }
 });
 
+test('a late disk failure during migration or recovery warns about the affected storage and never offers activation', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['from-jellyfin', 'from-emby', 'from-backup']) {
+    for (const problem of ['storage-full', 'postgres-full']) {
+      const calls = [], id = randomUUID();
+      const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+        calls.push(body.action);
+        return { id, direction, state: 'failed', problem, detail: '/private/error', activation: { serverId: randomUUID() } };
+      }, true);
+      const result = await flow.submit(direction === 'from-backup' ? {} :
+        { location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
+      assert.equal(result.title, 'Review on the server');
+      assert.equal(result.blocks[0].kind, 'warning');
+      assert.match(result.description, problem === 'storage-full' ? /quotas.*temporary drives.*partial files/ : /PostgreSQL.*log volumes.*existing databases/);
+      assert.doesNotMatch(result.description, /private|Switch and sign in|Verification complete/);
+      assert.equal(result.submitLabel, undefined);
+      await flow.dispose();
+      assert.deepEqual(calls, ['status', 'acknowledge']);
+    }
+  }
+});
+
 test('mounted media can use compact local import and review failures preserve the choices', async () => {
   const signal = new AbortController().signal;
   const issues = ['space', 'mounted-database', 'metadata', 'artwork'];

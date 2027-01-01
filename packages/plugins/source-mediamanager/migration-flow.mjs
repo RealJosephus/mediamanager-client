@@ -293,6 +293,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (problem === 'schema') return tr('Choose an unused PostgreSQL schema.');
     if (problem === 'stopped') return tr('Stop the other server and confirm before continuing.');
     if (problem === 'space') return tr('There is not enough space for another database copy. Use the space-saving option or choose a larger drive.');
+    if (problem === 'storage-full') return tr('The server could not finish writing. Check free space and quotas on the destination and temporary drives. Keep the originals and any partial files for review.');
+    if (problem === 'postgres-full') return tr('PostgreSQL ran out of disk space. Check its data and log volumes. Keep existing databases and check the new instance before retrying.');
     if (problem === 'metadata') return tr('The old artwork folder still has files. Keep it separate from the active folder until you have checked both.');
     if (problem === 'artwork') return tr('Check the metadata folder and its permissions. For Docker, mount the original folder where this server can read it.');
     if (problem === 'mounted-database') return tr('Keep the database and migration workspace on a local disk. Your media can stay on rclone.');
@@ -334,7 +336,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         [tr('This page refreshes automatically while the server restarts. Closing it will not stop the migration.')],
         [], 'Check progress', async (_, signal) => poll(signal)), pollIntervalMs };
     }
-    if (data.state === 'failed' && ['receiver-space', 'receiver-generation', 'receiver-destination'].includes(data.problem)) {
+    if (data.state === 'failed' && ['storage-full', 'postgres-full', 'receiver-space', 'receiver-generation', 'receiver-destination'].includes(data.problem)) {
       return show(4, 'Review on the server', [{ kind: 'warning', text: reason(data.problem) }]);
     }
     if (data.state === 'failed' && data.problem === 'jellyfin-asset') {
@@ -771,7 +773,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           reviewed = id;
           if (['owner', 'password', 'accounts'].includes(started.problem))
             return review(route, id, plan, reason(started.problem), { ...values, ownerLogin: 'new' });
-          if (reopenFolders && ['changed', 'exists', 'space', 'mounts', 'artwork', 'recovery', 'emby-recovery', 'original-catalog',
+          if (reopenFolders && ['changed', 'exists', 'space', 'storage-full', 'postgres-full', 'mounts', 'artwork', 'recovery', 'emby-recovery', 'original-catalog',
             'handoff-artwork', 'receiver', 'receiver-space', 'receiver-generation', 'receiver-destination'].includes(started.problem))
             return reopenFolders(reason(started.problem));
         }
