@@ -3050,6 +3050,61 @@ test('only the reviewed MediaManager destination can receive a selected archive 
   await assert.rejects(load(), /configuration-changed/);
 });
 
+test('a lost backup export response permits one read of the reviewed archive and destination', async () => {
+  const archive = '電影 + 1 & 2.zip', tag = '"archives"', destination = '"private-copy-revision"';
+  const manifest = { Path: '/private/' + archive, ServerVersion: '13.0.0', BackupEngineVersion: '1.0',
+    DateCreated: '2026-03-01T10:00:00Z', Options: { Database: true, Metadata: true, Subtitles: false, Trickplay: false } };
+  const receipt = { ArchiveFileName: archive, Bytes: '721', Sha256: 'a'.repeat(64), AlreadyPresent: true };
+  const verified = (data: object = receipt, etag = destination) => Response.json(data, { headers: { ETag: etag } });
+  async function attempt(failure: number | 'disconnect' | 'truncated', check: () => Response) {
+    const calls: string[] = [];
+    const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
+      if (path === 'System/Configuration') return Response.json({ ServerName: 'Home' });
+      if (path === 'Backup') return Response.json([manifest], { headers: { ETag: tag, 'X-MediaManager-Backup-Storage': '1' } });
+      if (path === 'Backup/Export' && init?.method !== 'POST') return Response.json({ ArchiveTag: tag,
+        Directory: '/private', Configured: true, Available: true, LocalSameVolume: true, Target: '/mounted', SameVolume: false },
+      { headers: { ETag: destination } });
+      calls.push((init?.method ?? 'GET') + ' ' + path + ' ' + new Headers(init?.headers).get('if-match'));
+      if (init?.method === 'POST') {
+        assert.deepEqual(JSON.parse(String(init.body)), { ArchiveFileName: archive });
+        if (failure === 'truncated') return new Response('{"ArchiveFileName":');
+        if (failure === 'disconnect') throw Error('request');
+        throw Object.assign(Error('request'), { status: failure });
+      }
+      assert.equal(init?.cache, 'no-store');
+      assert.equal(init?.body, undefined);
+      return check();
+    };
+    const admin = adminOperations(request, address, { backups: 'required', backupExport: managedBackupExport(request) });
+    const form = await admin.loadAdminState();
+    const action = () => admin.performAdminAction('copyBackup', { copyArchive: archive }, form.baselineSnapshot);
+    const result = await action();
+    await assert.rejects(action(), /configuration-changed/);
+    assert.deepEqual(calls, ['POST Backup/Export ' + destination,
+      'GET Backup/Export?' + new URLSearchParams({ ArchiveFileName: archive }) + ' ' + destination]);
+    return { result, displayed: (await admin.loadAdminState()).values.copyReceipt };
+  }
+  for (const failure of ['disconnect', 'truncated', 408, 502, 503, 504] as const) {
+    const { result, displayed } = await attempt(failure, () => verified());
+    assert.equal(result.outcome, 'completed');
+    assert.equal(result.message, 'Existing copy verified.');
+    assert.ok(String(displayed).includes(archive) && String(displayed).includes(receipt.Sha256));
+  }
+  for (const check of [
+    () => verified({ ...receipt, ArchiveFileName: 'different.zip' }), () => verified({ ...receipt, AlreadyPresent: false }),
+    () => verified({ ...receipt, Bytes: '0' }), () => verified({ ...receipt, Sha256: 'truncated' }),
+    () => verified(receipt, '"changed"'), () => Response.json(receipt), () => verified({ ArchiveTag: tag }),
+    () => { throw Error('request'); }, ...[404, 409, 412].map(status => () => { throw Object.assign(Error('request'), { status }); }),
+  ]) {
+    const { result, displayed } = await attempt('disconnect', check);
+    assert.equal(result.outcome, 'blocked');
+    assert.equal(displayed, undefined);
+  }
+  for (const status of [401, 403]) await assert.rejects(attempt(504, () => {
+    throw Object.assign(Error('revoked'), { status });
+  }), /revoked/);
+});
+
 test('overview grants bind backup contents and restore confirmation to the issuing connection', async () => {
   const archive = 'verified.zip';
   const manifest = { Path: '/private/' + archive, ServerVersion: '13.0.0', BackupEngineVersion: '1.0',

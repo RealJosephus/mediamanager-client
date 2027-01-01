@@ -1,6 +1,8 @@
 // @ts-check
 import { strongETag } from '../media-browser-configuration.mjs';
 
+const uncertain = new Set([408, 502, 503, 504]);
+
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request
  * @returns {import('../media-browser-backups.mjs').BackupExport} */
 export function managedBackupExport(request) {
@@ -51,11 +53,30 @@ export function managedBackupExport(request) {
     },
     async copy(tr, name, tag) {
       receipt = undefined;
+      const options = { headers: { 'If-Match': tag }, timeoutMs: 15 * 60_000 };
       try {
-        const response = await request('Backup/Export', { method: 'POST', headers: { 'If-Match': tag },
-          body: JSON.stringify({ ArchiveFileName: name }), timeoutMs: 15 * 60_000 });
-        const result = await response.json();
-        if (response.status !== 200 || result?.ArchiveFileName !== name || typeof result.Bytes !== 'string' ||
+        let result;
+        try {
+          const response = await request('Backup/Export', { ...options, method: 'POST',
+            body: JSON.stringify({ ArchiveFileName: name }) });
+          if (response.status !== 200) {
+            await response.body?.cancel().catch(() => undefined);
+            throw new Error('response');
+          }
+          result = await response.json().catch(() => { throw new Error('request'); });
+        } catch (error) {
+          const status = /** @type {{status?:number}} */ (error)?.status;
+          if (!(error instanceof Error) || error.message !== 'request' ||
+              status !== undefined && !uncertain.has(status)) throw error;
+          // A lost receipt may follow successful publication. Only read the
+          // reviewed file and destination, never repeat the copy automatically.
+          const query = new URLSearchParams({ ArchiveFileName: name });
+          const verified = await request('Backup/Export?' + query, { ...options, method: 'GET', cache: 'no-store' });
+          result = await verified.json();
+          if (verified.status !== 200 || strongETag(verified) !== tag || result?.AlreadyPresent !== true)
+            throw new Error('response');
+        }
+        if (result?.ArchiveFileName !== name || typeof result.Bytes !== 'string' ||
             !/^[1-9][0-9]{0,18}$/.test(result.Bytes) || typeof result.Sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(result.Sha256) ||
             typeof result.AlreadyPresent !== 'boolean') throw new Error('response');
         receipt = { name, tag, digest: result.Sha256, size: result.Bytes };

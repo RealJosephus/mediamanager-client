@@ -2085,6 +2085,15 @@ async function blankSetup(t, mode) {
   const kept = join(offsite, archiveName);
   const original = await readFile(join(instance, 'data/data/backups', archiveName));
   const sha256 = createHash('sha256').update(original).digest('hex');
+  const copyRequests = [];
+  creator.on('request', request => {
+    const url = new URL(request.url());
+    if (url.origin === base && url.pathname === '/Backup/Export' &&
+        (request.method() === 'POST' || url.searchParams.has('ArchiveFileName'))) {
+      copyRequests.push({ method: request.method(), tag: request.headers()['if-match'],
+        archive: request.method() === 'POST' ? request.postDataJSON().ArchiveFileName : url.searchParams.get('ArchiveFileName') });
+    }
+  });
   for (const repeat of [false, true]) {
     await press('Copy and verify');
     const dialog = creator.getByRole('alertdialog');
@@ -2092,9 +2101,32 @@ async function blankSetup(t, mode) {
     for (const item of [offsite, archiveName, 'On the same volume.', 'Database', 'Timeline previews'])
       assert.ok(confirmation.includes(item), confirmation);
     if (!repeat) await setupScreen(creator, 'offsite-confirm', 'Review the selected archive and destination');
-    const copy = await submitAndRead(creator, base, '/Backup/Export',
-      dialog.getByRole('button', { name: 'Copy and verify', exact: true }));
-    assert.deepEqual(copy, { ArchiveFileName: archiveName, Bytes: String(original.length), Sha256: sha256, AlreadyPresent: repeat });
+    const approve = dialog.getByRole('button', { name: 'Copy and verify', exact: true });
+    const receipt = { ArchiveFileName: archiveName, Bytes: String(original.length), Sha256: sha256, AlreadyPresent: repeat };
+    if (!repeat) {
+      assert.deepEqual(await submitAndRead(creator, base, '/Backup/Export', approve), receipt);
+    } else {
+      // Lose the response after the real server has verified the existing ZIP.
+      // The next request must only read the two files under the original review.
+      const endpoint = url => url.origin === base && url.pathname === '/Backup/Export';
+      const observed = [];
+      const interrupt = async route => {
+        const request = route.request();
+        if (request.method() !== 'POST' && !new URL(request.url()).searchParams.has('ArchiveFileName')) return route.fallback();
+        const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+        try {
+          observed.push({ status: response.status(), receipt: await response.json() });
+          if (request.method() === 'POST') await route.abort('connectionreset');
+          else await route.fulfill({ response });
+        } finally { await response.dispose(); }
+      };
+      await creator.route(endpoint, interrupt);
+      try {
+        await approve.click();
+        await creator.getByText('Existing copy verified.', { exact: true }).waitFor();
+      } finally { await creator.unroute(endpoint, interrupt); }
+      assert.deepEqual(observed, [{ status: 200, receipt }, { status: 200, receipt }]);
+    }
     await creator.getByText(repeat ? 'Existing copy verified.' : 'Backup copied and verified.', { exact: true }).waitFor();
     // The result arrives before the refreshed form replaces the previous
     // receipt. Wait for the new form to accept input before inspecting it.
@@ -2108,6 +2140,9 @@ async function blankSetup(t, mode) {
     assert.deepEqual(await readdir(offsite), [archiveName]);
     assert.deepEqual(await readFile(kept), original);
   }
+  const tag = copyRequests[0].tag;
+  assert.match(tag, /^"[0-9a-f]{64}"$/);
+  assert.deepEqual(copyRequests, ['POST', 'POST', 'GET'].map(method => ({ method, tag, archive: archiveName })));
   await creator.close();
   const managed = join(work, 'replacement');
   await mkdir(managed);
