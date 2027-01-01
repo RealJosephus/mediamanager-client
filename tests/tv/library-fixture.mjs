@@ -485,7 +485,10 @@ const server = createServer(async (req, res) => {
     }
   }
   if (path === 'Collections/' + collection.Id + '/Items') {
-    if (query.get('Ids') !== movieId || query.has('EntryIds') || req.method !== (collected ? 'DELETE' : 'POST')) return json(400, {});
+    if (query.get('Ids') !== movieId || query.has('EntryIds') || req.method !== (collected ? 'DELETE' : 'POST')) {
+      record({ rejected: true, collected, correctMovie: query.get('Ids') === movieId, entryIds: query.has('EntryIds') });
+      return json(400, {});
+    }
     collected = !collected;
     record({ collected, movieId });
     return res.writeHead(204).end();

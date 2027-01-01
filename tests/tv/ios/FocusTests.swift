@@ -580,7 +580,20 @@ final class FocusTests: XCTestCase {
         let resumed = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label BEGINSWITH 'Resume playback'")).firstMatch
         XCTAssertTrue(resumed.waitForExistence(timeout: 10), app.debugDescription)
         selectButton("Add to collection")
-        selectButton("Coastlines")
+        // Verify the live directory selection across a rendered frame before
+        // issuing the single write. Never repeat Select on a missing receipt.
+        selectButton("Coastlines", activate: false)
+        let destination = focused("Coastlines")
+        XCTAssertTrue(destination.waitForExistence(timeout: 5), app.debugDescription)
+        let selection = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        selection.name = "Collection before adding Network television"
+        selection.lifetime = .keepAlways
+        add(selection)
+        guard destination.exists && destination.isEnabled && destination.hasFocus else {
+            XCTFail("Collection focus changed before Select. \(app.debugDescription)")
+            return
+        }
+        remote.press(.select)
         let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Added to collection.' AND label ENDSWITH 'Coastlines'")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 10), app.debugDescription)
         remote.press(.menu)
