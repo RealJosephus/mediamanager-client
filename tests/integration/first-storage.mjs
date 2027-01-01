@@ -34,6 +34,7 @@ export async function verifyFirstStorage({ page, steps, button, field, writes, a
   await field('Server folder').fill(movies);
   await submit.click();
   await steps.getByText(/Folder not found.*inside the container/).waitFor();
+  assert.doesNotMatch(await steps.innerText(), /Use the path on the server/);
   assert.equal(await field('Server folder').inputValue(), movies);
   assert.equal((await read(settings)).revision, original.revision);
   await setupScreen(page, 'container-host-folder-rejected');
@@ -46,11 +47,14 @@ export async function verifyFirstStorage({ page, steps, button, field, writes, a
   await button('Back to libraries').click();
   await button('Connect a folder').click();
   await button('WebDAV').click();
+  await steps.getByText(/Allow the server to list this folder/).waitFor();
+  assert.doesNotMatch(await steps.innerText(), /inside the container/);
   await field('Server URL').fill(dav.baseUrl);
   await field('Username').fill(dav.username);
   await field('Password').fill(rejected);
   await submit.click();
   await steps.getByText(/Storage sign-in failed/).waitFor();
+  assert.doesNotMatch(await steps.innerText(), /inside the container/);
   assert.equal(await field('Server URL').inputValue(), dav.baseUrl);
   assert.equal(await field('Username').inputValue(), dav.username);
   assert.equal((await field('Password').inputValue()).length, 0);

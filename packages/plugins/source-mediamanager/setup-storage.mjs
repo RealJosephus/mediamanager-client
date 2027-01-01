@@ -17,9 +17,10 @@ const problems = new Map([
   ['storage_unavailable', 'Cannot reach storage. Check the address and network connection.'],
 ]);
 
-/** @param {unknown} error @param {(key:string) => string} tr */
-export function folderProblem(error, tr) {
+/** @param {unknown} error @param {(key:string) => string} tr @param {boolean} [local] */
+export function folderProblem(error, tr, local = true) {
   const { status, reason } = /** @type {{status?:number,reason?:string}} */ (error ?? {});
+  if (!local && status === 422 && reason === 'storage_path') return tr('Folder not found. Check the remote address and path.');
   const message = status === 422 && reason && problems.get(reason);
   return message ? tr(message) : undefined;
 }
@@ -93,6 +94,7 @@ export function setupStorage(request, locale, setToken) {
     if (!active) throw Error('unauthorized');
     const data = management(await (await request(route, { signal })).json());
     const options = data.types.map(({ type, label }) => ({ value: type, label: type === 'local' ? tr('Local folder') : label }));
+    options.sort((a, b) => Number(b.value === 'local') - Number(a.value === 'local'));
     /** @param {string} type */
     async function open(type) {
       const { fields, prepare } = await folderConnection(data, type, tr, locale);
@@ -111,7 +113,8 @@ export function setupStorage(request, locale, setToken) {
         if (!verify(current)) throw Error('configuration-changed');
         return root;
       }
-      return { fields, save, problem: (/** @type {unknown} */ error) => folderProblem(error, tr) };
+      return { fields, save, help: type === 'local' ? undefined : tr('Allow the server to list this folder and read its files.'),
+        problem: (/** @type {unknown} */ error) => folderProblem(error, tr, type === 'local') };
     }
     return { options, open };
   }

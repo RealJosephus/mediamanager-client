@@ -11,7 +11,7 @@ import { connectionCopy, connectionIdentity } from './connection-copy.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{authenticate(id: string, username: string, password: string, signal: AbortSignal): Promise<void>,
  * providers(signal: AbortSignal): Promise<{options: {value:string,label:string}[],
- * open(type:string):Promise<{fields:Field[],problem?(error:unknown):string|undefined,save(input:Values, signal:AbortSignal):Promise<string>}>}>}} StorageSetup */
+ * open(type:string):Promise<{fields:Field[],help?:string,problem?(error:unknown):string|undefined,save(input:Values, signal:AbortSignal):Promise<string>}>}>}} StorageSetup */
 /** @typedef {{ request: import('./media-browser-admin.mjs').AdminRequest, info: Info,
  *   family: import('./media-browser-access.mjs').Family, tr: ReturnType<typeof import('./localize.mjs').localize>, target: string,
  *   storage?:StorageSetup, chooseSetup?: (resume: () => Page) => Page, identify(signal: AbortSignal, progress?: boolean): Promise<Info>,
@@ -472,9 +472,9 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     if (!authenticated || !storage) throw Error('unauthorized');
     const providers = await storage.providers(signal);
     const help = tr('Use the path on the server. In Docker, enter the path inside the container. For network storage, choose its service or a mounted folder.');
-    const options = [...providers.options].sort((a, b) => Number(b.value === 'local') - Number(a.value === 'local'));
+    const options = [...providers.options];
     options.push({ value: 'cancel', label: tr('Back to libraries') });
-    const initial = options.find(row => row.value === 'local') ?? options[0];
+    const initial = options[0];
     if (!initial || !providers.options.length) return complete(help);
     return stage(1)({ choiceButtons: options.length <= 6, ...options.length <= 6 && { backChoice: 'cancel' },
       ...form(tr('Connect a folder'), help, tr('Continue'), [
@@ -494,7 +494,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
           { value: 'save', label: submit }, { value: 'back', label: tr('Back to folder types') },
         ]), ...inputs.map(field => ({ ...field, visibleWhen: { fieldId: 'action', equals: 'save' } }))] : inputs;
         return stage(1)({ formButtons: simple, ...form(option?.label || tr('Connect a folder'),
-          [message, help].filter(Boolean).join('\n'), submit, fields) }, async (values, next) => {
+          message || editor.help || help, submit, fields) }, async (values, next) => {
           if (simple && values.action === 'back') return connectFolder(next);
           if (simple && values.action !== 'save') throw Error('invalid-setting');
           let root;

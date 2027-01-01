@@ -3,6 +3,7 @@ import test from 'node:test';
 import { validateUiSchema, type SourceAdminState } from '../../packages/plugin-sdk/src/index.ts';
 import { adminOperations, type AdminRequest } from '../../packages/plugins/media-browser-admin.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
+import { folderProblem } from '../../packages/plugins/source-mediamanager/setup-storage.mjs';
 import labels from '../../packages/plugins/source-mediamanager/admin-labels.mjs';
 
 function fixture() {
@@ -64,6 +65,11 @@ function fixture() {
 }
 
 test('a refused folder check can be corrected but never displays an arbitrary provider error', async () => {
+  const missing = { status: 422, reason: 'storage_path' };
+  assert.match(folderProblem(missing, key => key, false)!, /remote address and path/);
+  assert.match(folderProblem(missing, key => key, true)!, /inside the container/);
+  assert.equal(folderProblem({ ...missing, status: 401 }, key => key, false), undefined);
+  assert.equal(folderProblem({ ...missing, reason: 'provider detail' }, key => key, false), undefined);
   const { data } = fixture();
   const local = { type: 'local', label: 'Local folder', required: ['root'], scope: ['root'], permissions: [],
     defaults: { root: '', createRoot: false, writable: false },
