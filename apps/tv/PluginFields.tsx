@@ -116,10 +116,14 @@ const controls = {
     const { focusable } = useDialogFocus();
     const { height } = useWindowDimensions();
     const [focused, setFocused] = useState(false);
-    return <StatusScroll nestedScrollEnabled focusable={focusable} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    // TVTextScrollView unconditionally sets isTVSelectable on its native
+    // scroll view. Keep the same layout without that wrapper until Cancel
+    // owns focus, including when a confirmation is opened again.
+    const Review = focusable ? StatusScroll : ScrollView;
+    return <Review nestedScrollEnabled focusable={focusable} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={{ maxHeight: height * 0.34, flexGrow: 0, borderRadius: 10, borderWidth: tv.focusRingWidth,
         borderColor: focused ? light ? '#1d1d1f' : tv.focusRingColor : 'transparent' }}
-      contentContainerStyle={{ padding: 8, gap: 12 }}>{children}</StatusScroll>;
+      contentContainerStyle={{ padding: 8, gap: 12 }}>{children}</Review>;
   },
   Notice: function Notice({ label, text, error }) {
     const { light } = useContext(FormContext);

@@ -346,6 +346,11 @@ final class FocusTests: XCTestCase {
         }
         XCUIRemote.shared.press(.menu)
         XCTAssertTrue(focused("Copy and verify").waitForExistence(timeout: 5), app.debugDescription)
+        XCUIRemote.shared.press(.select)
+        XCTAssertTrue(focused("Cancel").waitForExistence(timeout: 10), app.debugDescription)
+        XCUIRemote.shared.press(.select)
+        XCTAssertTrue(focused("Copy and verify").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(review.matching(NSPredicate(format: "label == %@", prompt)).firstMatch.exists, app.debugDescription)
         app.terminate()
     }
 

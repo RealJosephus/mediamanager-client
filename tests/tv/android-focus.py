@@ -1493,6 +1493,10 @@ def test_backup_review():
     wait_text(r"(?s).*?evening\.zip.*?Database.*?Timeline previews.*")
     remote("BACK")
     wait_focus("Copy and verify")
+    remote("DPAD_CENTER")
+    wait_focus("Cancel")
+    remote("DPAD_CENTER")
+    wait_focus("Copy and verify")
 
 
 def test_scheduled_task():
