@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, realpath, rm, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -495,6 +496,49 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   }
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
     MEDIAMANAGER_INSTANCE: media };
+  // Compare actual keys on the stopped installations. Only classifications
+  // and counts may leave the test process, even on a failed conversion.
+  const viewTitles = new Map();
+  async function checkSortTitles(report) {
+    const { toBlob } = await read('src/migration/emby/format.js');
+    const postgres = await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES,
+      schema: environment.MEDIAMANAGER_POSTGRES_SCHEMA, deferRuntimeSchemaInitialization: true });
+    const columns = ['Id', 'Type', 'Data', 'Name', 'SortName', 'ForcedSortName', 'IsLocked'];
+    const rows = await postgres.rows('BaseItems', { columns }).finally(() => postgres.close());
+    const flagged = new Set(report.issues.filter(issue => ['SortName', 'ForcedSortName'].includes(issue.field))
+      .map(issue => String(issue.id).replaceAll('-', '').toLowerCase()));
+    const database = new DatabaseSync(join(returned, 'data/library.db'), { readOnly: true });
+    try {
+      const byId = database.prepare('SELECT Name,SortName FROM MediaItems WHERE guid=?');
+      const kinds = [];
+      for (const row of rows) {
+        const view = row.Type === 'MediaBrowser.Controller.Entities.UserView';
+        const live = view && JSON.parse(row.Data || '{}').ViewType === 'livetv';
+        const label = !!row.ForcedSortName && row.ForcedSortName === row.Name;
+        const flaggedSort = flagged.has(row.Id.replaceAll('-', '').toLowerCase());
+        if (row.ForcedSortName || flaggedSort) kinds.push({ live, view, label, locked: !!row.IsLocked,
+          movie: row.Type === 'MediaBrowser.Controller.Entities.Movies.Movie', flagged: flaggedSort });
+        if (!live || !label || row.IsLocked) continue;
+        viewTitles.set(row.Id, [row.Name, row.SortName, row.ForcedSortName]);
+      }
+      t.diagnostic(JSON.stringify({ sortTitles: kinds, flagged: flagged.size }));
+      for (const [id, [name, sort]] of viewTitles) {
+        const target = byId.get(toBlob(id));
+        assert.ok(target && target.Name === name && target.SortName === sort, 'The returned TV view lost its label or sort key');
+      }
+    } finally { database.close(); }
+  }
+  async function checkRestoredTitles() {
+    const postgres = await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES,
+      schema: environment.MEDIAMANAGER_POSTGRES_SCHEMA, deferRuntimeSchemaInitialization: true });
+    try {
+      for (const [Id, title] of viewTitles) {
+        const [row] = await postgres.rows('BaseItems', { where: { Id }, columns: ['Name', 'SortName', 'ForcedSortName'] });
+        assert.ok(row && isDeepStrictEqual([row.Name, row.SortName, row.ForcedSortName], title),
+          'Reimport changed the original TV view sort title');
+      }
+    } finally { await postgres.close(); }
+  }
   async function currentPort() {
     const xml = await readFile(join(environment.MEDIAMANAGER_INSTANCE, 'config/network.xml'), 'utf8');
     const port = Number(xml.match(/<InternalHttpPort>(\d+)<\/InternalHttpPort>/)?.[1]);
@@ -818,6 +862,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       assert.equal(await exists(join(returned, '.mediamanager-exchange/origin/data/data/jellyfin.db')), false);
       const report = JSON.parse(await readFile(join(returned, '.mediamanager-exchange/report.json'), 'utf8'));
       t.diagnostic(JSON.stringify({ direction: 'to-emby', ...issueSummary(report) }));
+      await checkSortTitles(report);
       assert.equal(report.issues.length, 0, 'A managed library must return without manual steps.');
       assert.equal(await steps.getByRole('heading', { name: container ? 'Review on the server' : 'Verification complete',
         exact: true }).count(), 1);
@@ -1062,6 +1107,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   if (populated) {
     if (container) container.catalogs.push(returned);
     await perform('from-emby', 'again');
+    await checkRestoredTitles();
     assert.ok(played > returningTicks);
     // Reopen the actual selector in another process. A fresh browser with
     // the original account must see the latest stop without any local state.
