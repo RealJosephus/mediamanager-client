@@ -14,7 +14,7 @@ import { migrationServer } from './migration-server.mjs';
 import { verifyFirstStorage } from './first-storage.mjs';
 import { makeSeriesFixture } from './series.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
-import { receiverFixture, transferImage } from './ssh-receiver.mjs';
+import { receiverFixture, transferImage, verifyTransferRecovery } from './ssh-receiver.mjs';
 import { handoffCategory, receiverCategory, watchHandoff } from './handoff-space.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
@@ -2625,6 +2625,9 @@ test('production setup from the client survives a stopped database export and a 
   await guided('to-jellyfin', 'ssh-complete', undefined, whole);
   const image = transferImage();
   t.diagnostic('SSH transfer runtime ' + image);
+  await t.test('SSH delivery handles a full disk, interruption, a modified partial file and a changed source', async sub => {
+    await verifyTransferRecovery(sub, { server, serverId: seed.serverId, source: root, work, schema: second, libraries, image });
+  });
   const databaseTarget = await receiverFixture(t, seed.serverId, undefined, image);
   await guided('to-jellyfin', 'ssh-docker', undefined, databaseTarget);
   const instanceTarget = await receiverFixture(t, seed.serverId, libraries, image);
