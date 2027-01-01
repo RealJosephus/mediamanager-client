@@ -348,8 +348,6 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       checkingMounts = undefined;
     }
     running = info.id;
-    if (retryableSwitch(info)) completed = '';
-    else if (info.state === 'done' && !info.resumable && (!info.activation || firstRun) || info.state === 'failed') completed = running;
     return info;
   }
   /** @param {string} problem */
@@ -486,6 +484,18 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   }
   /** @param {any} data @param {string} [problem] @param {boolean} [awaitingConsent] @returns {Page} */
   function outcome(data, problem = '', awaitingConsent = false) {
+    // Closing a rejected response must leave the server receipt available
+    // for a fresh read. Only retire a result we were able to present.
+    const result = resultPage(data, problem, awaitingConsent);
+    if (running && data.id === running) {
+      if (retryableSwitch(data)) completed = '';
+      else if (data.state === 'done' && data.receipt && !data.resumable && (!data.activation || firstRun) ||
+        data.state === 'failed') completed = running;
+    }
+    return result;
+  }
+  /** @param {any} data @param {string} problem @param {boolean} awaitingConsent @returns {Page} */
+  function resultPage(data, problem, awaitingConsent) {
     if (firstRun && ['resume', 'resume-denied'].includes(data.problem)) {
       return show(4, 'Resume setup', [
         data.problem === 'resume-denied' ? tr('This code is incorrect or has already been used.') : '',
@@ -542,7 +552,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const restorePaths = remount.length > 0;
     const emby = direction?.endsWith('-emby');
     let actions = emby ? exchangeReview(result, tr, direction === 'to-emby') : '';
-    const okay = result.verified === true && result.ready !== false && !actions && !restorePaths;
+    const verified = result.verified === true && result.ready !== false && !actions;
+    const okay = verified && !restorePaths;
     if (delivery && (result.receiver !== delivery.receiver || result.serverId !== delivery.serverId ||
       result.output !== delivery.output || !!result.wholeInstance !== !!delivery.wholeInstance ||
       !!result.databaseOnly === !!delivery.wholeInstance)) throw Error('response');
@@ -564,14 +575,21 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       ]);
     }
     if (result.databaseOnly) {
-      if (!okay || direction !== 'to-jellyfin' || !result.receiver || !/^[0-9a-f]{64}$/.test(result.streamSha256))
-        throw Error('response');
-      return show(4, 'Verification complete', ['SSH · ' + clean(result.receiver) + '\n' + clean(result.output),
+      // The receiver verified SQLite. Its media paths are still the ones
+      // recorded in the source catalog and may need remounting.
+      if (!verified || result.databaseOnly !== true || direction !== 'to-jellyfin' ||
+        !result.receiver || !result.serverId || typeof result.output !== 'string' || !result.output ||
+        typeof result.streamSha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(result.streamSha256)) throw Error('response');
+      const title = restorePaths ? 'Restore media paths' : 'Verification complete';
+      const notice = tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.');
+      const details = ['SSH · ' + clean(result.receiver) + '\n' + clean(result.output),
         'ID · ' + clean(result.serverId), 'SHA-256 · ' + result.streamSha256,
         pendingLogins(result.pendingLogins),
-        mounts,
-        tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.'),
-        tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.')]);
+        tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.')];
+      const lines = [notice, restorePaths ? warning(mounts) : '', ...details, restorePaths ? '' : mounts];
+      if (connectionCopy(...lines).description.length > descriptionLimit)
+        return handoffPages(title, notice, restorePaths, details, ordered);
+      return show(4, title, lines);
     }
     const target = data.activation;
     if (result.mediaReview !== undefined) {
@@ -626,7 +644,6 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           checked.receipt?.ready !== true) throw Error('response');
         verifyMountReceipt(checked.receipt, result);
         checkingMounts = undefined;
-        completed = checked.resumable || checked.activation && !firstRun ? '' : running;
         return outcome(checked);
       });
     }

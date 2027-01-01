@@ -1305,13 +1305,62 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
   }
 });
 
+test('a verified SSH database retains every mount and digest without retiring a rejected receipt', async () => {
+  const direction = 'to-jellyfin', signal = new AbortController().signal;
+  const id = randomUUID(), serverId = randomUUID(), digest = 'b'.repeat(64);
+  const empty = { root: '/movies/Classics', identityRoot: '/movies/Classics', status: 'empty', returnAction: 'restore-original-path' };
+  const keep = { root: '/music', identityRoot: '/music', rcloneMount: '/music', status: 'readable', returnAction: 'keep-rclone-mounted' };
+  for (const size of [1, 150]) for (const valid of [false, true]) {
+    const folders = [empty, ...Array.from({ length: size - 1 }, (_, i) => ({ ...empty, status: 'readable',
+      root: '/current/disc-' + i + '/', identityRoot: '/original/disc-' + i + '/' }))];
+    const calls = [];
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      calls.push(body.action);
+      if (body.action === 'acknowledge') {
+        assert.equal(body.id, id);
+        return { state: 'idle' };
+      }
+      assert.equal(body.action, 'status');
+      return { id, direction, state: 'done', receipt: { verified: true, serverId, output: '/delivery/returned.db',
+        receiver: 'studio', databaseOnly: true, streamSha256: valid ? digest : digest.slice(1), returnFolders: [keep, ...folders] } };
+    });
+    const route = { location: 'transfer', target: 'host', source: 'host', storage: 'mount' };
+    if (!valid) {
+      await assert.rejects(flow.submit(route, signal), /response/);
+      await flow.dispose();
+      assert.deepEqual(calls, ['status']);
+      continue;
+    }
+    let page = await flow.submit(route, signal);
+    const pages = [];
+    for (;;) {
+      assert.equal(page.title, 'Restore media paths');
+      assert.match(page.description, /only the database/);
+      assert.ok(migrationBody(page).some(block => block.kind === 'warning' && block.text.includes('Restore the original path')));
+      assert.ok(page.description.length <= 8192 && page.blocks.length <= 128);
+      pages.push(page.description);
+      assert.ok(pages.length <= 10);
+      if (page.submitLabel !== 'Next page') break;
+      page = await flow.submit({ navigation: 'continue' }, signal);
+    }
+    assert.equal(pages.length > 1, size > 1);
+    const text = pages.join('\n');
+    assert.ok(text.includes('SSH · studio\n/delivery/returned.db') && text.includes('SHA-256 · ' + digest));
+    assert.ok(text.includes('ID · ' + serverId) && text.indexOf('/music') > text.indexOf('/movies/Classics'));
+    for (const folder of [keep, ...folders]) assert.ok(text.includes(folder.root) && text.includes(folder.identityRoot));
+    assert.deepEqual(calls, ['status']);
+    await flow.dispose();
+    assert.deepEqual(calls, ['status', 'acknowledge']);
+  }
+});
+
 test('a private installation needs its own receiver, explicit file consent and a matching full receipt', async () => {
   const signal = new AbortController().signal;
   for (const scenario of ['normal', 'wrong-plan', 'wrong-receipt', 'wrong-output', 'database', 'receiver-space',
     'receiver-generation', 'receiver-destination']) {
     const id = randomUUID(), serverId = randomUUID(), output = '/private/received';
     const full = scenario !== 'database', receiver = full ? 'private-host' : 'database-host';
-    let sent = false;
+    let sent = false, acknowledged = false;
     const flow = migrationFlow({ guideTopic: 'to-jellyfin', address: 'https://library.invalid', locale: 'en-US' }, async body => {
       if (body.action === 'status' && sent && scenario.startsWith('receiver-'))
         return { id, direction: 'to-jellyfin', state: 'failed', problem: scenario };
@@ -1327,7 +1376,7 @@ test('a private installation needs its own receiver, explicit file consent and a
           availableBytes: '10485760', wholeInstance: full && scenario !== 'wrong-plan', resuming: full,
           embyAccounts: [], managerAccounts: [] } };
       }
-      if (body.action === 'acknowledge') return { state: 'idle' };
+      if (body.action === 'acknowledge') { acknowledged = true; return { state: 'idle' }; }
       assert.equal(body.action, 'execute');
       assert.equal(body.transferInstance, full ? true : undefined);
       assert.equal(body.transfer, full ? undefined : true);
@@ -1350,7 +1399,12 @@ test('a private installation needs its own receiver, explicit file consent and a
     assert.equal(sent, false);
     await flow.submit(consent, signal);
     assert.ok(sent);
-    if (scenario.startsWith('wrong-')) { await assert.rejects(flow.submit({}, signal), /response/); continue; }
+    if (scenario.startsWith('wrong-')) {
+      await assert.rejects(flow.submit({}, signal), /response/);
+      await flow.dispose();
+      assert.equal(acknowledged, false);
+      continue;
+    }
     const result = await flow.submit({}, signal);
     if (scenario.startsWith('receiver-')) {
       assert.equal(result.title, 'Review on the server');
@@ -2907,6 +2961,10 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, inbound ? 'jellyfin-reinstall-empty' : 'jellyfin-return-empty');
       }
       await steps.getByRole('switch', { name: !receiver && !inbound ? /Stop MediaManager and hand over/ : /I approve a brief outage/ }).click();
+      // Classics is deliberately empty. The database receiver cannot
+      // confirm its mount, unlike the full receiver with explicit consent.
+      const needsMount = receiver && !receiver.wholeInstance;
+      const resultTitle = needsMount ? 'Restore media paths' : 'Verification complete';
       stopSampling = await watchHandoff(work, join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata'),
         receiver ? 'jellyfin-' + name : inbound ? 'jellyfin-in' : 'jellyfin-out', receiver);
       await button('Start migration').click();
@@ -2995,7 +3053,7 @@ test('production setup from the client survives a stopped database export and a 
           assert.equal(operations.filter(action => action === 'recheck').length, 3);
           assert.deepEqual(operations.slice(-3), ['recheck', 'status', 'status']);
         }
-        await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 });
+        await steps.getByRole('heading', { name: resultTitle, exact: true }).waitFor({ timeout: 60000 });
       }
       catch (error) {
         t.diagnostic(JSON.stringify({ topic, name, operations, step: (await steps.innerText()).slice(0, 750) }));
@@ -3007,11 +3065,17 @@ test('production setup from the client survives a stopped database export and a 
         receiver.wholeInstance ? ['execute', 'review', 'execute', 'review', 'execute'] : ['execute', 'review', 'execute']);
       assert.ok(operations.slice(operations.lastIndexOf('execute') + 1).includes('status'));
       assert.ok(!operations.includes('activate'));
-      assert.match(await steps.innerText(), /Verification complete/);
+      assert.ok((await steps.innerText()).includes(resultTitle));
       assert.deepEqual([...new Set(requests)], [base + endpoint]);
       assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
       if (receiver) {
         assert.match(await steps.innerText(), /SHA-256 · [0-9a-f]{64}/);
+        if (needsMount) {
+          const text = await steps.innerText();
+          assert.ok(text.includes('Jellyfin · ' + extras) && text.includes(receiver.output));
+          assert.match(text, /only the database.*Restore the original path before scanning/s);
+          await setupScreen(page, 'jellyfin-ssh-database-remount');
+        }
         const target = join(receiver.output, 'instance');
         if (receiver.wholeInstance) {
           assert.match(await steps.innerText(), /Files sent · [1-9]\d*/);
