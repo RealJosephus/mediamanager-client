@@ -582,12 +582,17 @@ test('Emby account choices use confirmed roles and identities, never the first a
 test('mount repair pinpoints only affected folders and never displays an unapproved path', async () => {
   const signal = new AbortController().signal;
   const id = randomUUID(), direction = 'from-jellyfin';
+  const checks = [
+    { problem: 'mounts', mediaIssues: [{ index: 2, status: 'changed', root: '/unreviewed' }] },
+    { problem: 'mounts' },
+    { problem: 'mounts', mediaIssues: [{ index: 0, status: 'denied' }] },
+  ];
   const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
     if (body.action === 'status') return { id, direction, state: 'done',
       receipt: { ready: false, output: '/instance', mediaReview: ['/films', '/series', '/archive'],
         mediaIssues: [{ index: 1, status: 'missing' }] } };
-    assert.equal(body.action, 'recheck');
-    return { problem: 'mounts', mediaIssues: [{ index: 2, status: 'changed', root: '/unreviewed' }] };
+    assert.deepEqual(body, { action: 'recheck', id, confirm: true });
+    return checks.shift();
   });
   const initial = await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
   assert.match(initial.description, /\/series\nMissing/);
@@ -596,6 +601,11 @@ test('mount repair pinpoints only affected folders and never displays an unappro
   assert.match(changed.description, /The database is imported\. Restore the mounts/);
   assert.match(changed.description, /\/archive\nFolder changed/);
   assert.doesNotMatch(changed.description, /\/films|\/series|\/unreviewed|still empty or unavailable/);
+  assert.equal((await flow.submit({}, signal)).description, changed.description);
+  const inaccessible = await flow.submit({}, signal);
+  assert.match(inaccessible.description, /still empty or unavailable/);
+  assert.match(inaccessible.description, /\/films\n/);
+  assert.doesNotMatch(inaccessible.description, /Folder changed|\/archive|\/series/);
 });
 
 test('a late mount can be rechecked without a new import or an automatic switch', async () => {

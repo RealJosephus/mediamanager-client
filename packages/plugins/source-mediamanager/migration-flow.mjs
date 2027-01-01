@@ -432,8 +432,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       const details = Array.isArray(issues) && issues.length ? issues.map(({ index, status }) =>
         '• ' + clean(folders[index]) + '\n' + tr(status === 'changed' ? 'Folder changed. Reconnect the original mount.' : status))
         : folders.map(root => '• ' + clean(root));
+      // The last approved paths still apply when an older server returns
+      // only a problem code on the next attempt.
+      const replaced = Array.isArray(issues) && issues.some(row => row.status === 'changed');
       return show(4, 'Media folders', [
-        problem || (Array.isArray(issues) && !issues.length
+        (!replaced && problem) || (Array.isArray(issues) && !issues.length
           ? tr('The folders are available. Check them again to finish connecting them.')
           : tr('The database is imported. Restore the mounts at these paths and check the folders again.')),
         details.join('\n'), actions,
@@ -454,10 +457,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         }
         if (checked.problem === 'mounts') {
           const next = checked.mediaIssues === undefined ? data : { ...data, receipt: { ...result, mediaIssues: checked.mediaIssues } };
-          // A replacement may be readable and full of files. Keep the
-          // original-mount instructions alongside the affected paths.
-          const replaced = Array.isArray(checked.mediaIssues) && checked.mediaIssues.some(row => row?.status === 'changed');
-          return outcome(next, replaced ? '' : tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
+          return outcome(next, reason('mounts'));
         }
         if (checked.problem) return show(4, 'Review on the server', [reason(checked.problem), clean(result.output)]);
         if (checked.id !== running || checked.direction !== direction || checked.state !== 'done' ||
