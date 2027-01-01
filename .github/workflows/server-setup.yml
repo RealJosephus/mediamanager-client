@@ -21,6 +21,7 @@ on:
       - 'tests/integration/first-storage.mjs'
       - 'tests/integration/setup-screens.mjs'
       - 'tests/integration/emby-migration.mjs'
+      - 'tests/integration/jellyfin-return.mjs'
       - 'tests/integration/library-vobsub.mjs'
       - 'tests/subtitles/bitmap-fixture.mjs'
       - 'tests/integration/native-emby.mjs'
@@ -82,6 +83,38 @@ jobs:
         env:
           MEDIAMANAGER_VALIDATION_OUTPUT_ROOT: ${{ runner.temp }}/first-storage
         run: ./.test-input/server/tools/ci/setup-webdav.ps1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
+        if: matrix.suite == 'server-setup'
+        with:
+          dotnet-version: 10.0.401
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/reference-dotnet
+      - name: Build the designated Jellyfin server from the matching database reference
+        if: matrix.suite == 'server-setup'
+        working-directory: .test-input/server/tests/fixtures/jellyfin-reference
+        run: |
+          set -euo pipefail
+          echo 'a8d18c608a7e5cd1c6fa429f401aa4f66586e56fa5bfa21cae9addfd301d5444  jellyfin-source-0a4ae54bbbd8.zip' | sha256sum --check
+          echo '0a535c2a261093ca23f8cc5105f3bf03bc18c147b3e571b7adc806753ff47692  jellyfin-source-manifest.json' | sha256sum --check
+          build="$RUNNER_TEMP/returned-jellyfin"
+          mkdir "$build"
+          unzip -q jellyfin-source-0a4ae54bbbd8.zip -d "$build"
+          jq -r '.files[] | "\(.sha256)  \(.path)"' jellyfin-source-manifest.json > "$build/sources.sha256"
+          cd "$build/jellyfin-source"
+          sha256sum --check --quiet ../sources.sha256
+          test "$(dotnet --version)" = 10.0.401
+          dotnet restore Jellyfin.Server/Jellyfin.Server.csproj -p:Configuration=Release --configfile nuget.config --verbosity quiet
+          dotnet build Jellyfin.Server/Jellyfin.Server.csproj -c Release -f net10.0 --no-restore -o "$build/runtime" --verbosity quiet
+          sha256sum --check --quiet ../sources.sha256
+          echo "MM_JELLYFIN_DLL=$build/runtime/jellyfin.dll" >> "$GITHUB_ENV"
+          echo "MM_JELLYFIN_DOTNET=$(realpath "$(command -v dotnet)")" >> "$GITHUB_ENV"
+      - name: Provision the matching Jellyfin media tools
+        if: matrix.suite == 'server-setup'
+        shell: pwsh
+        env:
+          MEDIAMANAGER_VALIDATION_OUTPUT_ROOT: ${{ runner.temp }}/returned-jellyfin
+          MEDIAMANAGER_RELEASE_ASSET_TOKEN: ${{ github.token }}
+        run: ./.test-input/server/tools/ci/setup-media.ps1
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
         if: matrix.suite == 'emby-native'
         with:

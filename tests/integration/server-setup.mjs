@@ -11,6 +11,8 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer, privateWatchHistory } from './migration-server.mjs';
+import { verifyJellyfinReturn } from './jellyfin-return.mjs';
+import { assertArtwork } from './artwork.mjs';
 import { verifyFirstStorage } from './first-storage.mjs';
 import { makeSeriesFixture } from './series.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
@@ -1949,7 +1951,7 @@ test('production setup from the client survives a stopped database export and a 
   const film = join(films, 'Blue Lake (2026).webm'), subtitle = join(films, 'Blue Lake (2026).en.srt');
   const ticks = 150 * 10_000_000;
   const episodeTicks = 80 * 10_000_000;
-  let savedMovie, played, episode, episodeStop;
+  let savedMovie, played, episode, episodeStop, nativeEdits;
   // Match examples against an allowlist, then run fixed npm tasks without a shell.
   function transfer(id, task, args, name) {
     const pg = ['--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', 'media'];
@@ -2189,7 +2191,13 @@ test('production setup from the client survives a stopped database export and a 
         assert.equal(favorite.status, 200);
         assert.equal((await favorite.json()).PlaybackPositionTicks, ticks);
       } else if (played) {
-        await resumeMovie(browser, url, password, session.User, savedMovie, played, 'jellyfin-reopened', { play: false });
+        await resumeMovie(browser, url, password, session.User, savedMovie, played, 'jellyfin-reopened', {
+          play: false,
+          async inspectDetails(tab, read) {
+            await assertArtwork(await read('Items/' + savedMovie.Id + '/Images/Primary'), 'red');
+            await tab.locator('.detail-sheet[open]').getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
+          },
+        });
         await resumeMovie(browser, url, password, session.User, episode, episodeStop, 'jellyfin-show-reopened',
           { play: false, series: episode.SeriesName });
       }
@@ -2597,20 +2605,24 @@ test('production setup from the client survives a stopped database export and a 
         assert.equal(login.User.Id, userId);
         assert.equal(login.User.Policy.IsAdministrator, true);
         await history(base, login, 'restored');
-        played = await resumeMovie(browser, base, password, login.User, savedMovie, ticks, 'jellyfin-reinstall', {
+        played = await resumeMovie(browser, base, password, login.User, savedMovie, nativeEdits.ticks, 'jellyfin-reinstall', {
           caption: 'Crossing the lake.',
-          async inspectDetails(tab) {
+          async inspectDetails(tab, read) {
             const sheet = tab.locator('.detail-sheet[open]');
             await tab.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
+            await assertArtwork(await read('Items/' + savedMovie.Id + '/Images/Primary'), 'red');
+            const data = await (await read('UserItems/' + savedMovie.Id + '/UserData')).json();
+            assert.equal(data.IsFavorite, false);
+            await sheet.getByRole('button', { name: 'Favorite', exact: true }).click();
             await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
             await sheet.getByRole('button', { name: /^Subtitles / }).click();
             await tab.getByRole('option', { name: /English|\beng\b|\bSRT\b/i }).click();
           },
         });
-        assert.ok(played > ticks);
-        episodeStop = await resumeMovie(browser, base, password, login.User, episode, episodeTicks, 'jellyfin-show',
+        assert.ok(played > nativeEdits.ticks);
+        episodeStop = await resumeMovie(browser, base, password, login.User, episode, nativeEdits.episodeTicks, 'jellyfin-show',
           { series: episode.SeriesName });
-        assert.ok(episodeStop > episodeTicks);
+        assert.ok(episodeStop > nativeEdits.episodeTicks);
         completed = true;
         return next;
       }
@@ -2658,6 +2670,13 @@ test('production setup from the client survives a stopped database export and a 
     archiveId = records[0].Id;
     assert.ok(archiveId);
   } finally { sqlite.close(); }
+  const artwork = join(root, 'data/metadata');
+  const stopReferenceSampling = await watchHandoff(work, artwork, 'jellyfin-cold-start');
+  try {
+    nativeEdits = await verifyJellyfinReturn(t, server, { root: native, serverId: seed.serverId, userId,
+      account: { Username: owner, Pw: password }, movies, artwork, image,
+      film, subtitle, movie: savedMovie, episode, ticks, episodeTicks });
+  } finally { await stopReferenceSampling(!!nativeEdits); }
   // The Classics library stays intentionally empty. The TV volume is
   // unplugged while setup imports the catalog and returned after restart.
   await rename(series, series + '-offline');
@@ -2672,4 +2691,5 @@ test('production setup from the client survives a stopped database export and a 
     assert.equal(archive?.Path, join(third.instancePath, 'data/root/default/Archive'));
   } finally { await migrated.close(); }
   await visit(third.postgresSchema, false);
+  await nativeEdits.verifyStopped();
 });
