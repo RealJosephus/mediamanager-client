@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -978,9 +978,12 @@ async function blankSetup(t, mode) {
   const { dropPostgresTestDatabase } = await server('tests/database/postgres-fixture.ts');
   const work = await realpath(await mkdtemp(join(tmpdir(), 'mm-blank-')));
   const instance = join(work, 'instance'), media = join(work, 'Films');
+  const offsite = join(work, 'backup-target');
+  await mkdir(offsite);
   const schema = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
   const schemas = [schema];
   const env = { ...process.env, MEDIAMANAGER_INSTANCE: instance, MEDIAMANAGER_POSTGRES_SCHEMA: schema,
+    MEDIAMANAGER_BACKUP_EXPORT: offsite,
     MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES };
   delete env.MEDIAMANAGER_STORAGE;
   delete env.MEDIAMANAGER_TARGET;
@@ -1257,12 +1260,37 @@ async function blankSetup(t, mode) {
   const archiveName = Path.split('/').pop();
   assert.match(archiveName, /\.zip$/);
   await creator.locator('.schema-status-card').filter({ hasText: 'data/data/backups/' + archiveName }).waitFor();
+  await creator.getByText('On the same volume.', { exact: false }).waitFor();
   await setupScreen(creator, 'offsite-copy', 'Save the backup off this server');
+  await press('Settings section Create a backup');
+  await creator.getByRole('option', { name: 'Copy a backup', exact: true }).click();
+  await creator.setViewportSize({ width: 360, height: 640 });
+  const kept = join(offsite, archiveName);
+  const original = await readFile(join(instance, 'data/data/backups', archiveName));
+  const sha256 = createHash('sha256').update(original).digest('hex');
+  for (const repeat of [false, true]) {
+    await press('Copy and verify');
+    const dialog = creator.getByRole('alertdialog');
+    const confirmation = await dialog.innerText();
+    for (const item of [offsite, archiveName, 'On the same volume.', 'Database', 'Timeline previews'])
+      assert.ok(confirmation.includes(item), confirmation);
+    if (!repeat) await setupScreen(creator, 'offsite-confirm', 'Review the selected archive and destination');
+    const [copy] = await Promise.all([
+      creator.waitForResponse(response => new URL(response.url()).pathname === '/Backup/Export' && response.request().method() === 'POST'),
+      dialog.getByRole('button', { name: 'Copy and verify', exact: true }).click(),
+    ]);
+    assert.equal(copy.status(), 200);
+    assert.deepEqual(await copy.json(), { ArchiveFileName: archiveName, Bytes: String(original.length), Sha256: sha256, AlreadyPresent: repeat });
+    await creator.getByText(repeat ? 'Existing copy verified.' : 'Backup copied and verified.', { exact: true }).waitFor();
+    const verified = creator.locator('.schema-status-card').filter({ hasText: sha256 });
+    await verified.scrollIntoViewIfNeeded();
+    if (!repeat) await setupScreen(creator, 'offsite-receipt', 'Verify the saved archive on the destination');
+    assert.deepEqual(await readdir(offsite), [archiveName]);
+    assert.deepEqual(await readFile(kept), original);
+  }
   await creator.close();
   const managed = join(work, 'replacement');
   await mkdir(managed);
-  const kept = join(work, 'backup.zip');
-  await copyFile(join(instance, 'data/data/backups', archiveName), kept);
   await running.close();
   // A reinstall loses both the old data directory and its database. First
   // keep the media disk in place, then restore the very same ZIP elsewhere.

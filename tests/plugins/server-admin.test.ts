@@ -7,6 +7,7 @@ import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs'
 import { accountApprovals } from '../../packages/plugins/quick-connect.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
 import { managedRestore } from '../../packages/plugins/source-mediamanager/backup-restore.mjs';
+import { managedBackupExport } from '../../packages/plugins/source-mediamanager/backup-export.mjs';
 import { nodePackages, packageGuard } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
 import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
 import { libraryEditor } from '../../packages/plugins/source-mediamanager/library-admin.mjs';
@@ -2951,6 +2952,49 @@ test('upstream restore submits only the selected filename after checking the lat
   assert.equal((await restore()).refresh, false);
   await assert.rejects(restore(), /configuration-changed/);
   assert.deepEqual(writes, [{ ArchiveFileName: archive }]);
+});
+
+test('only the reviewed MediaManager destination can receive a selected archive and a lost receipt never resubmits', async () => {
+  const archive = 'verified.zip', tag = '"archives"', destination = '"private-copy-revision"';
+  const manifest = { Path: '/private/' + archive, ServerVersion: '13.0.0', BackupEngineVersion: '1.0',
+    DateCreated: '2026-03-01T10:00:00Z', Options: { Database: true, Metadata: true, Subtitles: false, Trickplay: false } };
+  let available = false, copies = 0, latest = tag;
+  const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
+    if (path === 'System/Configuration') return Response.json({ ServerName: 'Home' });
+    if (path === 'Backup') return Response.json([manifest], { headers: { ETag: tag, 'X-MediaManager-Backup-Storage': '1' } });
+    assert.equal(path, 'Backup/Export');
+    if (init?.method !== 'POST') return Response.json({ ArchiveTag: latest, Directory: '/private', Configured: true,
+      LocalSameVolume: true, Available: available, ...available && { Target: '/mounted', SameVolume: false } }, { headers: { ETag: destination } });
+    assert.deepEqual(JSON.parse(String(init.body)), { ArchiveFileName: archive });
+    assert.equal(new Headers(init.headers).get('if-match'), destination);
+    copies++;
+    if (copies === 1) throw Error('connection lost');
+    if (copies === 2) throw Object.assign(Error('conflict'), { status: 412 });
+    return Response.json({ ArchiveFileName: archive, Bytes: '721', Sha256: copies === 3 ? 'truncated' : 'a'.repeat(64), AlreadyPresent: true });
+  };
+  const admin = adminOperations(request, address, { backups: 'required', backupExport: managedBackupExport(request) });
+  const load = () => admin.loadAdminState();
+  const offline = await load();
+  assert.ok(!offline.schema.sections.some(section => section.id === 'backupCopy'));
+  await assert.rejects(admin.performAdminAction('copyBackup', { copyArchive: archive }, offline.baselineSnapshot), /forbidden/);
+  available = true;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const form = await load();
+    assert.ok(validateUiSchema(form.schema).valid);
+    assert.doesNotMatch(JSON.stringify(form), /private-copy-revision/);
+    assert.match(String(form.values.copyTarget), /mounted/);
+    const send = (values: Record<string, unknown>) => admin.performAdminAction('copyBackup', values,
+      { ...form.baselineSnapshot, exportTag: '"forged"' });
+    await assert.rejects(send({ copyArchive: 'other.zip' }), /forbidden/);
+    await assert.rejects(send({ copyArchive: archive, copyTarget: '/elsewhere' }), /forbidden/);
+    const result = await send({ copyArchive: archive });
+    assert.equal(result.outcome, attempt === 4 ? 'completed' : 'blocked');
+    await assert.rejects(send({ copyArchive: archive }), /configuration-changed/);
+    assert.equal(copies, attempt);
+  }
+  assert.match(String((await load()).values.copyReceipt), /a{64}/);
+  latest = '"other"';
+  await assert.rejects(load(), /configuration-changed/);
 });
 
 test('overview grants bind backup contents and restore confirmation to the issuing connection', async () => {

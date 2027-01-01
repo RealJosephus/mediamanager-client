@@ -40,6 +40,7 @@ import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { readLibraryJson } from '../library-read.mjs';
 import { managedRestore } from './backup-restore.mjs';
+import { managedBackupExport } from './backup-export.mjs';
 
 const pageSize = 40;
 // Compatible clients and imported accounts can have a search history even
@@ -48,11 +49,14 @@ const accountHistory = async () => ({ tracks: true, search: true });
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request @param {string} serverId */
 function adminCapabilities(request, serverId) {
   return /** @type {const} */ ({
-    /** @param {import('../media-browser-admin.mjs').Translate} tr @param {string} [savedName] */
-    backupHelp(tr, savedName) {
+    backupExport: managedBackupExport(request),
+    /** @param {import('../media-browser-admin.mjs').Translate} tr @param {string} [savedName]
+     * @param {import('../media-browser-backups.mjs').StorageReview} [storage] */
+    backupHelp(tr, savedName, storage) {
       return { title: tr('Reinstalling or changing machines?'), text: [
         tr('Include the database. Copy the ZIP off this server from the active instance folder.'),
-        'data/data/backups/' + (savedName ?? ''),
+        (storage?.location ?? 'data/data/backups/') + (savedName ?? ''),
+        ...storage?.warning ? [storage.warning] : [],
         tr('Save your media and any storage credential key separately. On the new server, choose Restore from a backup before creating an account.'),
       ].join('\n') };
     },

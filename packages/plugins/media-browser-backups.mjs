@@ -5,6 +5,12 @@ import { strongETag } from './media-browser-configuration.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 /** @typedef {{name: string, created: string, server: string, engine: string, includes: string[]}} Archive */
+/** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
+/** @typedef {{location?:string, warning?:string, section?:Section, values?:Record<string, unknown>, tag?:string}} StorageReview */
+/** @typedef {{
+ *   load:(tr:Translate, response:Response, archives:Archive[], selected?:string)=>Promise<StorageReview | undefined>,
+ *   copy:(tr:Translate, name:string, tag:string)=>Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
+ * }} BackupExport */
 
 /** @type {Field[]} */
 const contents = [
@@ -29,8 +35,8 @@ function manifest(entry) {
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{backups?: 'required' | 'optional' | 'none', restoreArchive?:(name:string, headers?:HeadersInit)=>Promise<boolean>,
- *   backupHelp?:(translate: import('./media-browser-admin.mjs').Translate, savedName?:string)=>{title:string, text:string}}} options */
-export function backupAdmin(tr, request, { backups = 'optional', restoreArchive, backupHelp }) {
+ *   backupExport?:BackupExport, backupHelp?:(translate:Translate, savedName?:string, storage?:StorageReview)=>{title:string, text:string}}} options */
+export function backupAdmin(tr, request, { backups = 'optional', restoreArchive, backupHelp, backupExport }) {
   /** @type {Archive | undefined} */
   let created;
   async function load() {
@@ -52,7 +58,8 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreArchive,
     // Another administrator can finish a different backup first. Only show
     // the file confirmed by both the manifest and this refreshed listing.
     const saved = archives.find(row => created && sameManifest(row, created));
-    const help = backupHelp?.(tr, saved?.name);
+    const storage = await backupExport?.load(tr, response, archives, saved?.name);
+    const help = backupHelp?.(tr, saved?.name, storage);
     if (help) values.backupHelp = help.text;
     /** @type {Section[]} */
     const sections = [{ id: 'create', title: 'Create a backup', titleKey: 'server:createBackup', fields: [
@@ -61,6 +68,10 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreArchive,
       { id: 'createBackup', kind: 'danger-action', label: 'Create backup', labelKey: 'server:create',
         confirmMessage: 'Create a backup with the selected contents?', confirmMessageKey: 'server:confirmCreate' },
     ] }];
+    if (storage?.section) {
+      sections.push(storage.section);
+      Object.assign(values, storage.values);
+    }
     if (archives[0]) {
       values.archive = saved?.name ?? archives[0].name;
       /** @type {Field[]} */
@@ -78,7 +89,7 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreArchive,
       sections.push({ id: 'restore', title: 'Restore a backup', titleKey: 'server:restoreBackup', fields });
     }
     created = undefined;
-    return { sections, values, archives, tag };
+    return { sections, values, archives, tag, exportTag: storage?.tag };
   }
 
   /** @param {Archive} left @param {Archive} right */
@@ -146,6 +157,11 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreArchive,
         if (Object.entries(values).some(([key, value]) => typeof value !== 'boolean' || !contents.some(item => item.id === key)))
           throw new Error('invalid-setting');
         payload = Object.fromEntries(contents.map(item => [item.id, values[item.id] === true]));
+      }
+      else if (id === 'copyBackup' && backupExport && typeof values.copyArchive === 'string' && typeof baseline?.exportTag === 'string') {
+        await restoreHeaders(values.copyArchive, baseline);
+        consume?.();
+        return await backupExport.copy(tr, values.copyArchive, baseline.exportTag);
       }
       else if (id === 'restoreBackup' && typeof values.archive === 'string') {
         headers = await restoreHeaders(values.archive, baseline);

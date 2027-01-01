@@ -947,7 +947,7 @@ export function adminOperations(request, root, options = {}) {
     if (extension?.pages) pages.push(extension.pages.link(tr));
     return { schema: { version: 1, sections }, values, editableFields, pages,
       baselineSnapshot: { page: 'overview', configuration: selected, ...(extra && { storage: extra.baseline }),
-        ...(backups && { archives: backups.archives, backupTag: backups.tag }) } };
+        ...(backups && { archives: backups.archives, backupTag: backups.tag, exportTag: backups.exportTag }) } };
   }
 
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
@@ -1324,7 +1324,7 @@ export function adminOperations(request, root, options = {}) {
       if (baseline?.page === 'overview') {
         const grant = { ...baseline }, inputs = { ...values };
         const { snapshot, consume } = reviewedAction(grant, action, inputs);
-        if (action === 'createBackup' || action === 'restoreBackup') return backup.act(action, inputs, snapshot, consume);
+        if (action === 'createBackup' || action === 'restoreBackup' || action === 'copyBackup') return backup.act(action, inputs, snapshot, consume);
         if (extension?.act && snapshot.storage) {
           const result = await extension.act(action, snapshot.storage, tr);
           resolveForm(grant);
