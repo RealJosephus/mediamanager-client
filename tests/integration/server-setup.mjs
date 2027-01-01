@@ -319,9 +319,20 @@ test('both import wizards retain a separate metadata volume on retry and omit it
   }
 });
 
-test('migration accepts ungrouped folders but never assigns an invalid volume to the destination', async () => {
+test('migration accepts legacy storage reviews and rejects inconsistent volume or history records', async () => {
   const direction = 'from-jellyfin', signal = new AbortController().signal;
-  for (const volume of [undefined, 0, '0', null, -1, 0.5, 1]) {
+  const verified = { verified: 1, unavailable: 0 };
+  const earlier = { kind: 'earlierEmby', bytes: '512' };
+  for (const { volume = undefined, earlierCatalogs, earlierFiles, valid } of [
+    { valid: true }, { volume: 0, valid: true },
+    ...['0', null, -1, 0.5, 1].map(volume => ({ volume })),
+    { volume: 0, earlierCatalogs: { verified: 0, unavailable: 2 }, valid: true },
+    { volume: 0, earlierCatalogs: { verified: 0, unavailable: -1 } },
+    { volume: 0, earlierCatalogs: verified }, { volume: 0, earlierFiles: [earlier] },
+    { volume: 0, earlierCatalogs: verified, earlierFiles: [earlier, earlier] },
+    { volume: 0, earlierCatalogs: verified, earlierFiles: [{ ...earlier, kind: 'catalog' }] },
+    { volume: 0, earlierCatalogs: verified, earlierFiles: [{ ...earlier, allocatedBytes: '1.5' }] },
+  ]) {
     const calls = [], id = randomUUID();
     const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
       calls.push(body.action);
@@ -332,7 +343,7 @@ test('migration accepts ungrouped folders but never assigns an invalid volume to
         embyAccounts: [], managerAccounts: [], originalLogins: true, metadataMode: 'reuse',
         databaseMode: 'reserved-source', availableBytes: '4096', estimatedCopyBytes: '0', copySpaceWarning: false,
         preservation: {
-          ...volume === undefined ? {} : { volumes: [{ availableBytes: '4096', files: [] }] },
+          ...volume === undefined ? {} : { volumes: [{ availableBytes: '4096', files: [], earlierFiles }], earlierCatalogs },
           folders: [
             { role: 'source', path: '/old', location: 'host' },
             { role: 'destination', path: '/new', location: 'mounted', volume },
@@ -341,8 +352,9 @@ test('migration accepts ungrouped folders but never assigns an invalid volume to
     }, true);
     const folders = await flow.submit({ location: 'local', source: 'host', target: 'docker', storage: 'disk' }, signal);
     const result = flow.submit({ ...defaultValuesForSchema(folders.schema), stopped: true, source: 'old', name: 'new' }, signal);
-    if (volume === undefined || volume === 0) {
-      const { details } = await result;
+    if (valid) {
+      const { details, description } = await result;
+      if (earlierCatalogs) assert.match(description, /Unverified catalogs excluded from these sizes · 2/);
       assert.match(details.text, /Program data · Host filesystem\n\/old/);
       assert.match(details.text, /New folder · Mounted storage\n\/new/);
       if (volume === undefined) assert.doesNotMatch(details.text, /Storage volume/);
@@ -371,11 +383,13 @@ test('both local imports reuse one artwork volume and require explicit consent e
           embyAccounts: [], managerAccounts: [], originalLogins: true, metadataMode: 'reuse',
           databaseMode: direction === 'from-emby' ? 'retained-source' : 'reserved-source',
           metadata: '/old/metadata', metadataOutput: '/old/metadata', databaseBytes: String(40 * 2 ** 30),
-          preservation: { program: '/private/server', volumes: [
+          preservation: { program: '/private/server', earlierCatalogs: { verified: 2, unavailable: 1 }, volumes: [
             { availableBytes: '3072', files: [{ kind: 'catalog', bytes: String(40 * 2 ** 30) },
-              { kind: 'journal', bytes: '4608', allocatedBytes: '8192' }] },
+              { kind: 'journal', bytes: '4608', allocatedBytes: '8192' }],
+              earlierFiles: [{ kind: 'earlierEmby', bytes: '4096', allocatedBytes: '4096' }] },
             { availableBytes: '4096', files: [{ kind: 'metadata', bytes: String(100 * 2 ** 30) }] },
             { availableBytes: String(60 * 2 ** 30), files: [] },
+            { files: [], earlierFiles: [{ kind: 'earlierJellyfin', bytes: '8192' }, { kind: 'earlierJournal', bytes: '512' }] },
           ], folders: [
             { role: 'source', path: '/old', location: 'container', volume: 0 },
             { role: 'configuration', path: '/old/config', location: 'program', volume: 0 },
@@ -404,6 +418,11 @@ test('both local imports reuse one artwork volume and require explicit consent e
     assert.match(review.description, /SQLite · Unknown/);
     assert.match(review.description, /New folder · Temporary memory/);
     assert.match(review.description, /Verify persistent storage/);
+    assert.match(review.description, /Unverified catalogs excluded from these sizes · 1/);
+    assert.match(review.description, /Keep earlier databases until you verify/);
+    assert.match(review.details.text, /Earlier SQLite catalogs \(2\)/);
+    assert.match(review.details.text, /Emby · Earlier SQLite catalogs · File size 4\.0 KiB · Size on disk 4\.0 KiB/);
+    assert.match(review.details.text, /Storage volume 4\nJellyfin · Earlier SQLite catalogs · File size 8\.0 KiB\nEarlier SQLite journals · File size 512 B/);
     assert.match(review.details.text, /Metadata · Mounted storage\n\/old\/metadata/);
     assert.match(review.details.text, /Storage volume 1\nFree space · 3\.0 KiB\nSQLite · File size 40\.00 GiB/);
     assert.match(review.details.text, /SQLite journals · File size 4\.5 KiB · Size on disk 8\.0 KiB/);

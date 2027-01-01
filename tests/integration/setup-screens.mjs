@@ -49,7 +49,7 @@ export async function metadataScreen(page, source, separate = false) {
   if (separate) await reviewLine(page, source + '-second-volume', 'Storage volume 2');
 }
 
-async function reviewLine(page, name, label) {
+export async function reviewLine(page, name, label) {
   const visible = await page.locator('.connection-details[open] p').evaluate((paragraph, label) => {
     const pane = paragraph.closest('.connection-step-content');
     const text = paragraph.firstChild;

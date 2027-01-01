@@ -13,8 +13,10 @@ import { connectionCopy } from '../connection-copy.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
 /** @typedef {{count:number,bytes:string}} DatabaseUsage */
-/** @typedef {{availableBytes?:string,files:{kind:string,bytes:string,allocatedBytes?:string}[]}} Volume */
-/** @typedef {{program?:string,folders:{role:string,location:string,path:string,volume?:number}[],volumes?:Volume[]}} Preservation */
+/** @typedef {{kind:string,bytes:string,allocatedBytes?:string}} StoredFiles */
+/** @typedef {{availableBytes?:string,files:StoredFiles[],earlierFiles?:StoredFiles[]}} Volume */
+/** @typedef {{program?:string,folders:{role:string,location:string,path:string,volume?:number}[],volumes?:Volume[],
+ * earlierCatalogs?:{verified:number,unavailable:number}}} Preservation */
 /** @typedef {{identityRoot:string, root:string, status:string, ready?:boolean, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
@@ -129,6 +131,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       if (typeof bytes !== 'string' || !/^\d{1,24}$/u.test(bytes)) throw Error('response');
       return capacity(bytes);
     };
+    const earlier = review.earlierCatalogs;
+    if (earlier !== undefined && (!earlier || !Number.isSafeInteger(earlier.verified) || earlier.verified < 0 ||
+      !Number.isSafeInteger(earlier.unavailable) || earlier.unavailable < 0 || !earlier.verified && !earlier.unavailable))
+      throw Error('response');
+    let hasCatalog = false;
     const groups = (review.volumes ?? []).map((volume, index) => {
       const kinds = new Map([
         ['catalog', 'SQLite'], ['metadata', tr('Metadata')], ['journal', tr('SQLite journals')],
@@ -138,18 +145,34 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       if (!volume || !Array.isArray(volume.files) || volume.files.length > kinds.size) throw Error('response');
       const rows = [tr('Storage volume') + ' ' + (index + 1)];
       if (volume.availableBytes !== undefined) rows.push(tr('Free space') + ' · ' + size(volume.availableBytes));
-      for (const file of volume.files) {
-        const label = kinds.get(file?.kind);
-        if (!label) throw Error('response');
-        kinds.delete(file.kind);
-        rows.push(label + ' · ' + tr('File size') + ' ' + size(file.bytes) +
-          (file.allocatedBytes === undefined ? '' : ' · ' + tr('Size on disk') + ' ' + size(file.allocatedBytes)));
+      /** @param {StoredFiles[]} files @param {Map<string,string>} labels */
+      const addFiles = (files, labels) => {
+        for (const file of files) {
+          const label = labels.get(file?.kind);
+          if (!label) throw Error('response');
+          labels.delete(file.kind);
+          rows.push(label + ' · ' + tr('File size') + ' ' + size(file.bytes) +
+            (file.allocatedBytes === undefined ? '' : ' · ' + tr('Size on disk') + ' ' + size(file.allocatedBytes)));
+        }
+      };
+      addFiles(volume.files, kinds);
+      if (volume.earlierFiles !== undefined) {
+        if (!earlier?.verified || !Array.isArray(volume.earlierFiles) || !volume.earlierFiles.length ||
+            volume.earlierFiles.length > 3) throw Error('response');
+        addFiles(volume.earlierFiles, new Map([
+          ['earlierJellyfin', 'Jellyfin · ' + tr('Earlier SQLite catalogs')],
+          ['earlierEmby', 'Emby · ' + tr('Earlier SQLite catalogs')],
+          ['earlierJournal', tr('Earlier SQLite journals')],
+        ]));
+        if (volume.earlierFiles.some(file => file.kind !== 'earlierJournal')) hasCatalog = true;
       }
       return rows;
     });
+    if (hasCatalog !== !!earlier?.verified) throw Error('response');
     /** @type {string[]} */
     const inventory = [];
     const risks = [];
+    if (earlier?.verified) inventory.push(tr('Earlier SQLite catalogs') + ' (' + earlier.verified + ')');
     if (!firstRun && review.program) inventory.push(tr('MediaManager program folder') + '\n' + clean(review.program));
     for (const folder of review.folders) {
       const label = roles.get(folder?.role), location = locations.get(folder?.location);
@@ -168,6 +191,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (roles.has('destination')) throw Error('response');
     const notice = [
       tr('Before uninstalling, check which folders and volumes will be removed. Protect your data, PostgreSQL and keys.'),
+      earlier?.unavailable && tr('Unverified catalogs excluded from these sizes') + ' · ' + earlier.unavailable,
+      earlier && tr('Keep earlier databases until you verify the return to the original server. They may contain settings or records needed for recovery.'),
       ...risks, risks.length && tr('Verify persistent storage before removing the program or container.'),
     ].filter(Boolean).join('\n');
     return { notice, inventory: [inventory, ...groups].filter(rows => rows.length).map(rows => rows.join('\n')).join('\n\n') };

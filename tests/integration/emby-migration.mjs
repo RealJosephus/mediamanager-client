@@ -12,7 +12,7 @@ import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, plugi
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { beginConnectionFlow } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { migrationServer, verifyRemoval } from './migration-server.mjs';
-import { metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
+import { metadataScreen, resumeMovie, reviewLine, setupScreen } from './setup-screens.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { watchHandoff } from './handoff-space.mjs';
 import { artworkSamples, assertArtwork } from './artwork.mjs';
@@ -447,6 +447,12 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       assert.match(details, /Storage on this server/);
       assert.match(details, /Storage volume 1\s+Free space · /);
       assert.match(details, /SQLite · File size [^\n]+ · Size on disk /);
+      if (again && populated) {
+        assert.match(details, /Earlier SQLite catalogs \(1\)/);
+        assert.match(details, /Emby · Earlier SQLite catalogs · File size [^\n]+ · Size on disk /);
+        assert.doesNotMatch(details, /Unverified catalogs excluded/);
+        await reviewLine(page, prefix + '-earlier-catalogs', 'Emby · Earlier SQLite catalogs');
+      } else assert.doesNotMatch(details, /Earlier SQLite catalogs/);
       assert.doesNotMatch(details, /MediaManager program folder/);
       if (container) {
         for (const role of ['Program data', 'Configuration', 'SQLite', 'New folder'])
@@ -620,6 +626,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       assert.match(await steps.innerText(), /After handover/);
       assert.match(await steps.innerText(), /MediaManager program folder/);
       assert.match(await steps.innerText(), /Emby SQLite · File size [^\n]+ · Size on disk /);
+      assert.doesNotMatch(await steps.innerText(), /Earlier SQLite catalogs/);
       assert.equal((await steps.innerText()).match(/Metadata · File size /g)?.length, 1);
       if (container) {
         assert.match(await steps.innerText(), /MediaManager program folder\s+\/server\b/);
