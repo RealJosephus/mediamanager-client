@@ -741,11 +741,13 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
 
 test('a private installation needs its own receiver, explicit file consent and a matching full receipt', async () => {
   const signal = new AbortController().signal;
-  for (const scenario of ['normal', 'wrong-plan', 'wrong-receipt', 'wrong-output', 'database']) {
+  for (const scenario of ['normal', 'wrong-plan', 'wrong-receipt', 'wrong-output', 'database', 'receiver-space', 'receiver-generation']) {
     const id = randomUUID(), serverId = randomUUID(), output = '/private/received';
     const full = scenario !== 'database', receiver = full ? 'private-host' : 'database-host';
     let sent = false;
     const flow = migrationFlow({ guideTopic: 'to-jellyfin', address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status' && sent && scenario.startsWith('receiver-'))
+        return { id, direction: 'to-jellyfin', state: 'failed', problem: scenario };
       if (body.action === 'status') return sent ? { id, direction: 'to-jellyfin', state: 'done',
         receipt: { verified: true, serverId, receiver, streamSha256: 'a'.repeat(64), output: scenario === 'wrong-output' ? '/other' : output,
           ...full && scenario !== 'wrong-receipt' ? { wholeInstance: true, generation: 'f'.repeat(64), sent: 5, reused: 73 }
@@ -783,6 +785,15 @@ test('a private installation needs its own receiver, explicit file consent and a
     assert.ok(sent);
     if (scenario.startsWith('wrong-')) { await assert.rejects(flow.submit({}, signal), /response/); continue; }
     const result = await flow.submit({}, signal);
+    if (scenario.startsWith('receiver-')) {
+      assert.equal(result.title, 'Review on the server');
+      assert.equal(result.blocks[0].kind, 'warning');
+      assert.match(result.description, scenario === 'receiver-space' ? /Keep the files already transferred.*free up space/
+        : /no longer matches.*empty destination/);
+      assert.equal(result.submitLabel, undefined);
+      await flow.dispose();
+      continue;
+    }
     assert.equal(result.title, 'Verification complete');
     if (full) {
       assert.match(result.description, /Verified files reused · 73/);
@@ -1046,8 +1057,9 @@ async function blankSetup(t, mode) {
   assert.ok(writes.indexOf('/Users/AuthenticateByName') > writes.indexOf('/Startup/Complete'));
   await setupScreen(page, 'connect-folder');
   await button('Back to libraries').evaluate(button => {
-    const area = button.closest('.connection-step-content').getBoundingClientRect();
-    if (button.getBoundingClientRect().bottom > area.bottom) throw Error('Folder choices obscured by the footer');
+    const header = button.closest('.library-page-head');
+    if (!header || button.getBoundingClientRect().bottom > header.getBoundingClientRect().bottom)
+      throw Error('The return action must remain visible in the shared dialog header');
   });
   const local = button('Local folder');
   await local.click();
