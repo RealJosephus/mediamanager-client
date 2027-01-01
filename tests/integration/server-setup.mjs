@@ -1002,6 +1002,9 @@ async function blankSetup(t, mode) {
     MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES };
   delete env.MEDIAMANAGER_STORAGE;
   delete env.MEDIAMANAGER_TARGET;
+  delete env.MEDIAMANAGER_RECOVERY_KEY;
+  delete env.MEDIAMANAGER_RECOVERY_STORAGE;
+  delete env.MEDIAMANAGER_RECOVERY_ARCHIVE;
   const browser = await chromium.launch();
   let running;
   t.after(async () => {
@@ -1440,6 +1443,55 @@ async function blankSetup(t, mode) {
       assert.deepEqual(attempts, ['status', 'review']);
       assert.equal((await selected()).postgresSchema, initial);
       await setupScreen(page, 'backup-missing');
+      // Repackage the real archive with one incompatible input at a time.
+      // The untouched verified copy must still work on the same setup page.
+      const { withBackupArchive, writeBackupArchive } = await server('src/system/backup-archive.js');
+      const { storageDefinitionKey } = await server('src/system/backup-files.js');
+      const { saveProxy } = await server('src/playback/stream-proxy.js');
+      const secret = randomUUID();
+      const profile = await saveProxy(join(work, 'old-storage'), 'archive', 'https://proxy.invalid/', { signingSecret: secret });
+      for (const [problem, message, override] of [
+        ['backup-newer', 'Update MediaManager before restoring this backup.', { ServerVersion: '999.0.0' }],
+        ['backup-engine', 'This backup format is unsupported.', { BackupEngineVersion: '99.0.0' }],
+        ['backup-invalid', 'Cannot verify this backup.', null],
+        ['backup-database', 'Choose a MediaManager backup that includes the database.', { Options: { ...Options, Database: false } }],
+        ['backup-key', 'Storage credentials need the original private key file on the server.', {}],
+      ]) {
+        const stage = await mkdtemp(join(work, 'review-'));
+        if (!override) await writeFile(expected, original.subarray(0, 64), { flag: 'wx' });
+        else await withBackupArchive(kept, async source => {
+          const manifest = { ...source.json('manifest.json'), ...override };
+          const { files, ...descriptor } = source.json('mediamanager.json');
+          await writeBackupArchive(expected, stage, manifest, descriptor, async save => {
+            for (const { key, size, mode, mtimeMs, modified, storageBinding } of files) {
+              if (!manifest.Options.Database && key.startsWith('Database/')) continue;
+              const addConnection = problem === 'backup-key' && key === storageDefinitionKey;
+              const payload = addConnection ? [Buffer.from(JSON.stringify({ ...source.json(key), streamProxies: [profile] }))]
+                : source.stream(source.directory.get(key));
+              const bytes = await save(key, payload, { mode, mtimeMs, modified, storageBinding });
+              if (!addConnection) assert.equal(bytes, size);
+            }
+          });
+        });
+        const before = attempts.length;
+        const [refused] = await Promise.all([
+          readSubmission(page, url, '/Startup/Import', 'review'), button('Check backup').click(),
+        ]);
+        assert.deepEqual(refused, { problem });
+        await steps.getByText(message, { exact: false }).waitFor();
+        const feedback = await steps.innerText();
+        assert.ok(feedback.includes(expected));
+        assert.ok(!feedback.includes(secret) && !feedback.includes(profile.credentials.signingSecret));
+        if (problem === 'backup-key') assert.ok(feedback.includes('MEDIAMANAGER_RECOVERY_KEY'));
+        assert.equal(await button('Restore to a new instance').count(), 0);
+        assert.deepEqual(attempts.slice(before), ['status', 'review']);
+        assert.equal((await selected()).postgresSchema, initial);
+        assert.equal((await (await fetch(url + '/System/Info/Public')).json()).Id, running.info.Id);
+        assert.ok(!(await readdir(managed)).some(name => name.startsWith('restored-') || name.startsWith('.restore-')));
+        await setupScreen(page, problem);
+        await rename(expected, join(stage, 'rejected.zip'));
+      }
+      assert.deepEqual(await readFile(kept), original);
       await copyFile(kept, expected);
     }
     await button('Check backup').click();
@@ -1457,7 +1509,7 @@ async function blankSetup(t, mode) {
       await setupScreen(page, 'recovery-review');
       await button('Keep the current server').click();
       await steps.getByText('The current server is unchanged.').waitFor();
-      assert.deepEqual(attempts, ['status', 'review', 'status', 'review', 'folders', 'cancel']);
+      assert.deepEqual(attempts, [...Array(7).fill(['status', 'review']).flat(), 'folders', 'cancel']);
     }
   }
   await button('Restore to a new instance').click();

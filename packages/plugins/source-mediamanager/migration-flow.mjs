@@ -209,7 +209,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   /** @param {string} problem */
   function reason(problem) {
     if (problem === 'backup-missing') return tr('Backup not found. Check the file name and the server’s read permission.');
-    if (problem === 'backup-invalid' || problem === 'backup-database')
+    if (problem === 'backup-newer') return tr('Update MediaManager before restoring this backup. Keep the ZIP unchanged.');
+    if (problem === 'backup-engine') return tr('This backup format is unsupported. Use a compatible MediaManager version or choose another backup.');
+    if (problem === 'backup-invalid') return tr('Cannot verify this backup. Check that the ZIP is complete or choose another MediaManager backup.');
+    if (problem === 'backup-database')
       return tr('Choose a MediaManager backup that includes the database.');
     if (problem === 'backup-managed') return tr('Start the server with a managed data directory to enable recovery.') + ' · MEDIAMANAGER_DATA_DIR';
     if (problem === 'backup-key') return tr('Storage credentials need the original private key file on the server.') + ' · MEDIAMANAGER_RECOVERY_KEY';
@@ -875,7 +878,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         const info = await status(signal);
         if (info.state !== 'idle') return outcome(info);
         const result = await send({ action: 'review' }, signal);
-        if (result.problem) return backup(reason(result.problem), result.problem === 'backup-missing' ? info : undefined);
+        if (result.problem) return backup(reason(result.problem), info);
         return backupReview(result);
       }), details: { label: tr('Server details'), text: [
         tr('Set these paths on the server only if needed.'),
