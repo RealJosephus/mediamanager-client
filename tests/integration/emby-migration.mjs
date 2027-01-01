@@ -370,7 +370,15 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   let sourceMovie, played, managerId, updatedPoster, reopenedMovie;
   await mkdir(original);
   const native = release && await nativeEmby(t, release, original, artwork);
-  const name = 'Owner', oldPassword = randomUUID(), readerPassword = randomUUID();
+  const name = 'Owner', oldPassword = randomUUID(), managerPassword = randomUUID(), readerPassword = randomUUID();
+  const reviewClient = 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1"';
+  async function checkRetiredPassword(url) {
+    const response = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: reviewClient },
+      body: JSON.stringify({ Username: name, Pw: oldPassword }) });
+    assert.equal(response.status, 401, 'MediaManager must not fall back to the original Emby password after a local change');
+    await response.body?.cancel();
+  }
   const deployment = { movies, artwork: artworkSource, mediaPath, native, owner: { Username: name, Pw: oldPassword } };
   const serverSettings = { ServerName: 'Cinema & TV', UICulture: 'de-DE',
     PreferredMetadataLanguage: 'it', MetadataCountryCode: 'IT' };
@@ -629,7 +637,9 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       const secret = page.getByLabel('Password', { exact: true });
       assert.equal(await secret.inputValue(), '');
       await page.getByLabel('Username', { exact: true }).fill(name);
-      await secret.fill(oldPassword);
+      const credential = again ? managerPassword : oldPassword;
+      if (again) await checkRetiredPassword(base);
+      await secret.fill(credential);
       const [response] = await Promise.all([page.waitForResponse(item =>
         new URL(item.url()).pathname === '/Users/AuthenticateByName' && item.request().method() === 'POST'), login.click()]);
       assert.equal(response.status(), 200);
@@ -665,7 +675,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         environment.MEDIAMANAGER_POSTGRES_SCHEMA = target.postgresSchema;
         environment.MEDIAMANAGER_STORAGE = target.storageConfigurationPath;
         await page.close();
-        played = await resumeMovie(browser, base, oldPassword, result.User, item, again ? returningTicks : startingTicks,
+        played = await resumeMovie(browser, base, credential, result.User, item, again ? returningTicks : startingTicks,
           prefix, {
             caption: again ? 'Over the ridge.' : 'Above the lake.',
             async inspectDetails(tab) {
@@ -715,7 +725,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     try {
       await tab.goto(base);
       await tab.getByLabel('Username', { exact: true }).fill(name);
-      await tab.getByLabel('Password', { exact: true }).fill(oldPassword);
+      await tab.getByLabel('Password', { exact: true }).fill(managerPassword);
       await button('Sign in').click();
       await librarySettings(tab, 1).click();
       await tab.getByRole('region', { name: 'Sources', exact: true }).getByRole('button', { name: 'Manage server', exact: true }).click();
@@ -845,7 +855,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         } finally { await stop(completed); }
         return;
       }
-      const login = !inbound && await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: oldPassword })).json();
+      const login = !inbound && await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: managerPassword })).json();
       const storage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', randomUUID());
       if (login) await storage.set('session', JSON.stringify({ address: server.base, login }));
       flow = await beginConnectionFlow({ address: server.base, ...!inbound && { guideTopic: direction },
@@ -885,7 +895,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         const values = page.schema ? pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...input }) : {};
         page = await flow.submit(values, AbortSignal.timeout(40000));
         const serialized = JSON.stringify(page);
-        for (const secret of [ticket, oldPassword, readerPassword, login?.AccessToken, environment.MEDIAMANAGER_POSTGRES])
+        for (const secret of [ticket, oldPassword, managerPassword, readerPassword, login?.AccessToken, environment.MEDIAMANAGER_POSTGRES])
           if (secret) assert.ok(!serialized.includes(secret));
       }
       if (inbound) {
@@ -964,7 +974,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   try {
     const url = server.base ?? 'http://127.0.0.1:' + server.networkHost.listeners.find(listener => listener.scheme === 'http').port;
     const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1"' },
+      headers: { 'Content-Type': 'application/json', Authorization: reviewClient },
       body: JSON.stringify({ Username: name, Pw: oldPassword }) });
     assert.equal(login.status, 200);
     const auth = await login.json();
@@ -982,6 +992,13 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     assert.equal(reader.Policy.IsAdministrator, false);
     managerReaderId = reader.Id;
     await checkManagerReader(url, managerReaderId);
+    // A real local change makes the two credential stores distinguishable.
+    // Handback must still sign in to Emby with its original password.
+    const changed = await fetch(url + '/Users/Password', { method: 'POST', signal: t.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: reviewClient + ', Token="' + auth.AccessToken + '"' },
+      body: JSON.stringify({ CurrentPw: oldPassword, NewPw: managerPassword }) });
+    assert.equal(changed.status, 204);
+    await checkRetiredPassword(url);
   } finally { await server.close(); }
   await perform('to-emby', 'returned');
   await withEmby(returned, async (request, info) => {
@@ -1027,7 +1044,8 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       await checkManagerReader(reopened.base, managerReaderId);
       const browser = await chromium.launch();
       try {
-        await resumeMovie(browser, reopened.base, oldPassword, account, reopenedMovie, played, 'emby-reopened', {
+        await checkRetiredPassword(reopened.base);
+        await resumeMovie(browser, reopened.base, managerPassword, account, reopenedMovie, played, 'emby-reopened', {
           play: false,
           async inspectDetails(page, request) {
             const sheet = page.locator('.detail-sheet[open]');
@@ -1053,7 +1071,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   }
   // First import can use Emby's original local login. A later return to
   // MediaManager uses the previous MediaManager password and server ID.
-  for (const [source, folder, credential] of [[original, 'direct', oldPassword], [returned, 'again', oldPassword]]) {
+  for (const [source, folder, credential] of [[original, 'direct', oldPassword], [returned, 'again', managerPassword]]) {
     const cli = { ...environment, MEDIAMANAGER_INSTANCE: join(workspace, folder),
       MEDIAMANAGER_POSTGRES_SCHEMA: 'direct_' + randomUUID().replaceAll('-', '').slice(0, 20) };
     const accounts = await runEmby('inspect', ['--source', source, '--accounts', 'list'], cli);
@@ -1067,6 +1085,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     const fromCli = await startIsolated(cli);
     try {
       const url = 'http://127.0.0.1:' + fromCli.networkHost.listeners.find(listener => listener.scheme === 'http').port;
+      if (source === returned) await checkRetiredPassword(url);
       const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
         headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="direct", Version="1"' },
         body: JSON.stringify({ Username: name, Pw: credential }) });
