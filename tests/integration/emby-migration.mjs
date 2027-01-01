@@ -19,6 +19,17 @@ import { artworkSamples, assertArtwork } from './artwork.mjs';
 import { nativeEmby } from './native-emby.mjs';
 
 const image = 'emby/embyserver:latest';
+// Keep identifiers, paths, account settings and raw comparison data in
+// the private report. A field and status are enough to locate a regression.
+function issueSummary(report) {
+  const fields = new Set(['type', 'system root', 'ParentId', 'identity', 'Data', 'Images', 'ProviderIds',
+    'LockedFields', 'user/key', 'PhysicalFolders', 'Chapters3.MarkerType', 'Chapters3.MarkerMetadata',
+    'SortName', 'ForcedSortName', 'OriginalTitle', 'Streams', 'People', 'Providers']);
+  const categories = [...new Set(report.issues.map(issue => fields.has(issue.field) ? issue.field : 'other'))];
+  return { categories, records: report.sourceRecords, changes: report.changes,
+    issueCounts: report.issueCounts, loginReviews: report.loginReviews };
+}
+
 function docker(...args) {
   return execFileSync('docker', args, { timeout: 120000, encoding: 'utf8' }).trim();
 }
@@ -500,7 +511,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       catch (error) {
         await setupScreen(page, prefix + '-interrupted');
         const report = await readFile(join(workspace, destination, '.mediamanager-exchange/report.json'), 'utf8').catch(() => undefined);
-        if (report) t.diagnostic(JSON.stringify(JSON.parse(report).issues.map(({ status, field, reason }) => ({ status, field, reason }))));
+        if (report) t.diagnostic(JSON.stringify(issueSummary(JSON.parse(report))));
         throw error;
       }
       await setupScreen(page, prefix + '-switch');
@@ -655,7 +666,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       await approval.click();
       await setupScreen(tab, 'emby-handoff-confirm');
       await button('Start migration').click();
-      await steps.getByRole('heading', { name: container ? 'Review on the server' : 'Verification complete' }).waitFor({ timeout: 60000 });
+      await steps.getByRole('heading', { name: /^(Verification complete|Review on the server)$/ }).waitFor({ timeout: 60000 });
       assert.equal(requests.filter(action => action === 'execute').length, 1);
       const result = await steps.innerText();
       assert.match(result, /MediaManager has stopped writing/);
@@ -672,7 +683,10 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       assert.equal(await exists(join(returned, 'metadata')), false);
       assert.equal(await exists(join(returned, '.mediamanager-exchange/origin/data/data/jellyfin.db')), false);
       const report = JSON.parse(await readFile(join(returned, '.mediamanager-exchange/report.json'), 'utf8'));
+      t.diagnostic(JSON.stringify({ direction: 'to-emby', ...issueSummary(report) }));
       assert.equal(report.issues.length, 0, 'A managed library must return without manual steps.');
+      assert.equal(await steps.getByRole('heading', { name: container ? 'Review on the server' : 'Verification complete',
+        exact: true }).count(), 1);
       await setupScreen(tab, 'emby-handoff-complete');
       await button('Done').click();
     } catch (error) {
@@ -823,11 +837,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
           selected.MEDIAMANAGER_INSTANCE);
         await importInBrowser(server.base);
       }
-      const fields = new Set(['type', 'system root', 'ParentId', 'identity', 'Data', 'Images', 'ProviderIds',
-        'LockedFields', 'user/key', 'PhysicalFolders', 'Chapters3.MarkerType', 'Chapters3.MarkerMetadata']);
-      const categories = [...new Set(report.issues.map(issue => fields.has(issue.field) ? issue.field : 'other'))];
-      t.diagnostic(JSON.stringify({ direction, categories, records: report.sourceRecords, changes: report.changes,
-        issueCounts: report.issueCounts, loginReviews: report.loginReviews }));
+      t.diagnostic(JSON.stringify({ direction, ...issueSummary(report) }));
       if (!inbound) {
         assert.equal(report.issues.length, 0, 'A managed library must return without manual steps.');
         assert.equal(page.title, 'Verification complete', page.description);
