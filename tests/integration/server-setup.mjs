@@ -1282,8 +1282,14 @@ async function blankSetup(t, mode) {
     assert.equal(copy.status(), 200);
     assert.deepEqual(await copy.json(), { ArchiveFileName: archiveName, Bytes: String(original.length), Sha256: sha256, AlreadyPresent: repeat });
     await creator.getByText(repeat ? 'Existing copy verified.' : 'Backup copied and verified.', { exact: true }).waitFor();
+    // The result arrives before the refreshed form replaces the previous
+    // receipt. Wait for the new form to accept input before inspecting it.
+    await dialog.waitFor({ state: 'hidden' });
+    await creator.getByRole('button', { name: 'Copy and verify', exact: true }).and(creator.locator('button:enabled')).waitFor();
     const verified = creator.locator('.schema-status-card').filter({ hasText: sha256 });
-    await verified.scrollIntoViewIfNeeded();
+    await verified.waitFor();
+    assert.ok((await verified.innerText()).includes(archiveName));
+    await verified.evaluate(card => card.scrollIntoView({ block: 'center', behavior: 'instant' }));
     if (!repeat) await setupScreen(creator, 'offsite-receipt', 'Verify the saved archive on the destination');
     assert.deepEqual(await readdir(offsite), [archiveName]);
     assert.deepEqual(await readFile(kept), original);
