@@ -520,6 +520,71 @@ test('migration accepts legacy storage reviews and rejects inconsistent volume o
   }
 });
 
+test('long installation paths stay with their volume and never turn a storage review into consent', async () => {
+  const signal = new AbortController().signal;
+  const prefix = '/archive'.repeat(380);
+  const source = prefix + '/old', output = prefix + '/new', metadata = prefix + '/artwork';
+  const program = prefix + '/program', catalog = source + '/data/jellyfin.db', config = source + '/config';
+  const direction = 'from-jellyfin';
+  for (const firstRun of [false, true]) {
+    const calls = [], id = randomUUID(), serverId = randomUUID();
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      calls.push(body.action);
+      if (body.action === 'status') return { state: 'idle', workspace: prefix, canHandoff: true };
+      if (body.action === 'execute') {
+        assert.equal(body.id, id);
+        assert.equal(body.confirm, true);
+        assert.equal(body.exclusive, true);
+        return { id, direction, state: 'running' };
+      }
+      assert.equal(body.action, 'review');
+      return { id, plan: { direction, output, source, serverId, embyAccounts: [], managerAccounts: [],
+        originalLogins: firstRun, metadata, metadataMode: 'reuse', availableBytes: '65536',
+        databaseMode: 'reserved-source', estimatedCopyBytes: '0', copySpaceWarning: false,
+        preservation: { program, volumes: [{ availableBytes: '8192', files: [] }, { availableBytes: '65536', files: [] }],
+          folders: [
+            { role: 'source', path: source, location: 'host', volume: 0 },
+            { role: 'configuration', path: config, location: 'program', volume: 0 },
+            { role: 'catalog', path: catalog, location: 'host', volume: 0 },
+            { role: 'metadata', path: metadata, location: 'mounted', volume: 1 },
+            { role: 'destination', path: output, location: 'memory', volume: 1 },
+          ] } } };
+    }, firstRun);
+    const folders = await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
+    let page = await flow.submit({ ...defaultValuesForSchema(folders.schema), stopped: true, source: 'old', name: 'new' }, signal);
+    const submit = async (changes = {}) => {
+      assert.ok(validateUiSchema(page.schema).valid);
+      page = await flow.submit(pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...changes }), signal);
+    };
+    const blocks = [];
+    let last;
+    for (let index = 0; page.title !== 'Review migration'; index++) {
+      assert.equal(page.title, 'Storage on this server');
+      assert.ok(index < 12 && page.description.length <= 8192 && page.blocks.length <= 128);
+      assert.equal(defaultValuesForSchema(page.schema).confirm, undefined);
+      blocks.push(...migrationBody(page));
+      last = page.description;
+      await submit({ confirm: true, exclusive: true });
+    }
+    for (const [file, volume] of [[source, 1], [config, 1], [catalog, 1], [metadata, 2], [output, 2]]) {
+      assert.ok(blocks.some(block => block.label === 'Storage volume ' + volume && block.text.endsWith('\n' + file)));
+    }
+    assert.equal(blocks.some(block => block.text.includes(program)), !firstRun);
+    assert.ok(page.description.includes(output) && page.description.includes(serverId));
+    assert.match(page.description, /Verify persistent storage/);
+    assert.match(page.description, /No extra copy of the original database or artwork/);
+    assert.ok(page.description.length <= 8192 && (!firstRun || page.details.text.length <= 8192));
+    await submit({ navigation: 'back', confirm: true, exclusive: true });
+    assert.equal(page.description, last);
+    await submit();
+    assert.deepEqual(defaultValuesForSchema(page.schema), { navigation: 'continue', exclusive: false, confirm: false });
+    assert.deepEqual(calls, ['status', 'review']);
+    await submit({ confirm: true, exclusive: true });
+    assert.deepEqual(calls, ['status', 'review', 'execute']);
+    await flow.dispose();
+  }
+});
+
 test('both local imports reuse one artwork volume and require explicit consent even when no full copy is needed', async () => {
   const signal = new AbortController().signal;
   for (const direction of ['from-emby', 'from-jellyfin']) {
@@ -1187,6 +1252,64 @@ test('a late mount can be rechecked without a new import or an automatic switch'
     assert.equal((await flow.submit({ switchServer: true }, signal)).title, 'Switch requested');
     await flow.dispose();
     assert.deepEqual(sent, ['status', 'recheck', 'recheck', 'activate', 'activate']);
+  }
+});
+
+test('a long imported server receipt preserves rollback paths and keeps remote activation separate', async () => {
+  const signal = new AbortController().signal;
+  const prefix = '/archive'.repeat(380);
+  const previous = prefix + '/previous.json', output = prefix + '/new', storage = output + '.storage.json';
+  for (const firstRun of [false, true]) for (const activate of [false, true]) {
+    const direction = 'from-jellyfin', id = randomUUID(), serverId = randomUUID(), sent = [];
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      sent.push(body.action);
+      if (body.action === 'status') return { id, direction, state: 'done',
+        receipt: { output, schema: 'imported', serverId, verified: true, ready: true, storage },
+        activation: { serverId, remote: true, serverName: 'Imported', httpPort: 8096, previous } };
+      if (body.action === 'activate') {
+        assert.deepEqual(body, { action: 'activate', id, serverId, confirm: true, remote: true });
+        return { id, state: 'switching' };
+      }
+      assert.deepEqual(body, { action: 'acknowledge', id });
+      return { state: 'idle' };
+    }, firstRun);
+    let page = await flow.submit({ location: 'local' }, signal);
+    const submit = async (changes = {}) => {
+      let values = changes;
+      if (page.schema) {
+        assert.ok(validateUiSchema(page.schema).valid);
+        values = pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...changes });
+      }
+      page = await flow.submit(values, signal);
+    };
+    const blocks = [];
+    for (let n = 0; ; n++) {
+      assert.ok(n < 8 && page.description.length <= 8192);
+      assert.doesNotMatch(JSON.stringify(page), /switchServer|"decision"|manual inventory/);
+      blocks.push(...migrationBody(page));
+      if (page.submitLabel === 'Review') break;
+      assert.equal(page.submitLabel, 'Next page');
+      await submit();
+    }
+    for (const path of [previous, output, storage]) assert.ok(blocks.some(b => b.text.split('\n').includes(path)));
+    const last = page.description;
+    await submit();
+    assert.match(page.description, /allows remote connections/);
+    if (firstRun) {
+      assert.ok(page.choiceButtons && page.details.text.includes(previous));
+      assert.equal(page.backChoice, 'back');
+    }
+    await submit(firstRun ? { decision: 'back' } : { navigation: 'back', switchServer: true, remote: true });
+    assert.equal(page.description, last);
+    await submit();
+    assert.deepEqual(defaultValuesForSchema(page.schema), firstRun ? { decision: 'stay' }
+      : { navigation: 'continue', switchServer: false, remote: false });
+    assert.deepEqual(sent, ['status']);
+    await submit(activate ? firstRun ? { decision: 'switch' } : { switchServer: true, remote: true } : {});
+    assert.deepEqual(sent, ['status', activate ? 'activate' : 'acknowledge']);
+    if (activate) assert.ok(page.description.includes(previous));
+    else assert.match(page.description, /current server is unchanged/);
+    await flow.dispose();
   }
 });
 
