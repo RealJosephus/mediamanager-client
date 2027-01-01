@@ -55,7 +55,14 @@ export function useConnectionForm() {
 
   const advance = useCallback(async (owner: Operation, run: () => Promise<ConnectionStep>, refresh = false) => {
     owner.busy = true;
-    if (!refresh) show({ busy: true, values: {} });
+    if (!refresh) {
+      // Keep the current form in place while the server replies. Credentials
+      // leave view immediately, including passwords that were revealed.
+      const step = owner.step;
+      show(previous => step && previous?.page === step
+        ? { busy: true, page: step, values: withoutSecrets(step.schema, previous.values) }
+        : { busy: true, values: {} });
+    }
     try {
       const page = await run();
       if (operation.current !== owner) return;
@@ -83,12 +90,13 @@ export function useConnectionForm() {
   }, [advance, form?.page]);
 
   const selection = form?.page?.choiceButtons ? form.page.schema?.sections[0]?.fields[0] : undefined;
-  const choices = selection?.options?.map((option, index) => ({ label: option.label,
-    hint: form?.page?.choiceHints?.[index], values: { [selection.id]: option.value } }));
+  const choices = selection?.options?.flatMap((option, index) => option.value === form?.page?.backChoice ? []
+    : [{ label: option.label, hint: form?.page?.choiceHints?.[index], values: { [selection.id]: option.value } }]);
   const schema = form?.page?.schema;
   const action = form?.page?.formButtons ? schema?.sections[0]?.fields[0] : undefined;
-  const secondary = action?.options?.[1];
-  const back = action && secondary ? { label: secondary.label, values: { [action.id]: secondary.value } } : undefined;
+  const secondary = action?.options?.[1] ?? selection?.options?.find(option => option.value === form?.page?.backChoice);
+  const source = action ?? selection;
+  const back = source && secondary ? { label: secondary.label, values: { [source.id]: secondary.value } } : undefined;
   const inputs = action && schema ? { ...schema, sections: schema.sections.map(section => ({
     ...section, fields: section.fields.slice(1).map(field => ({ ...field, visibleWhen: undefined })),
   })) } : schema;

@@ -333,7 +333,7 @@ function connectionSubtitle(flow: ConnectionForm) {
 }
 
 export function leaveConnectionStep(flow: ConnectionForm) {
-  if (flow.back) flow.submit(flow.back.values);
+  if (flow.back && !flow.form?.busy) flow.submit(flow.back.values);
   else flow.cancel();
 }
 
@@ -358,7 +358,9 @@ export function ConnectionModal({ flow, title, navigation, onCancel, children }:
   return <Modal title={page?.title ?? title} className={'mm-connect-wizard' + (flow.active ? ' connection-steps' : '')}
     dismissOnBackdrop={!flow.active} onCancel={flow.active ? () => leaveConnectionStep(flow) : onCancel}
     navigation={flow.active ? { icon: 'back', heading, subtitle: connectionSubtitle(flow), buttonRef: navigation.buttonRef,
-      label: flow.back?.label ?? (page?.submitLabel ? t(page.pollIntervalMs ? 'common:close' : 'common:cancel') : undefined) } : navigation}>
+      actions: flow.form?.busy && page && <span role="status" aria-label={t('library:loading')} className="mm-spinner" />,
+      label: flow.form?.busy ? t('common:cancel') : flow.back?.label ??
+        (page?.submitLabel ? t(page.pollIntervalMs ? 'common:close' : 'common:cancel') : undefined) } : navigation}>
     <div className={'connection-body' + (flow.active ? ' connection-step-content' : '')}>{children}</div>
   </Modal>;
 }
@@ -408,7 +410,7 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
       </details>}
     </>}
     {error && <p role="alert" className="login-error">{t(error)}</p>}
-    {!busy && (!flow.choices || primary) && <div className="login-actions">
+    {(page || error) && (!flow.choices || primary) && <div className="login-actions">
       {primary && <button className="primary" type="button" disabled={busy} onClick={() => flow.submit(primary.values)}>
         <Icon name={primary.hint!.icon} size={17} /><bdi>{primary.label}</bdi>
       </button>}

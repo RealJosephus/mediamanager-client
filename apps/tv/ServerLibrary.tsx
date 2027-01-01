@@ -1123,7 +1123,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (receiver && receiverPreview) receiverPreview.dismiss();
     else if (receiver) leaveReceiver();
     else if (adminSlot) setAdminSlotId(undefined);
-    else if (assistance.active) assistance.cancel();
+    else if (assistance.active) {
+      if (assistance.back && !assistance.form?.busy) assistance.submit(assistance.back.values);
+      else assistance.cancel();
+    }
     else if (reading) readGuide(guideBack(reading));
     else if (login) {
       deviceSignIn.cancel();

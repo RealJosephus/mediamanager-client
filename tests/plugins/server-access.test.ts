@@ -120,6 +120,13 @@ for (const [family, begin, version, minimal] of [
     await session.submit({ initialLibrary: 'empty' });
   } else assert.equal(session.page.choiceButtons, undefined);
   const initial = session.inputs();
+  if (begin === manager) {
+    assert.equal(session.page.formButtons, true);
+    assert.equal((await session.submit({ action: 'back' })).title, 'Set up server');
+    await session.submit({ initialLibrary: 'empty' });
+    assert.deepEqual(session.inputs(), initial);
+    assert.deepEqual(writes, []);
+  }
   assert.equal(Object.hasOwn(initial, 'ServerName'), !older && !foreign);
   for (const key of ['PreferredMetadataLanguage', 'MetadataCountryCode']) assert.equal(Object.hasOwn(initial, key), !minimal);
   assert.equal(Object.hasOwn(initial, 'mapping'), older || foreign);

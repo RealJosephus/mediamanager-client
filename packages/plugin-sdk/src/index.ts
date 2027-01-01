@@ -136,6 +136,8 @@ export interface SourceConnectionPage {
   readonly returnToSignIn?: boolean;
   /** Present the single required select as direct actions, one per option. */
   readonly choiceButtons?: boolean;
+  /** Use this option's value and label for the shared back button on a choice page. */
+  readonly backChoice?: string;
   /** One hint per direct action, in option order. At most one may be emphasized. */
   readonly choiceHints?: readonly ConnectionChoiceHint[];
   /** Show the first select's default as submit and its alternative as back.

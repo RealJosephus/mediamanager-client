@@ -14,7 +14,7 @@ import { connectionCopy, connectionIdentity } from './connection-copy.mjs';
  * open(type:string):Promise<{fields:Field[],save(input:Values, signal:AbortSignal):Promise<string>}>}>}} StorageSetup */
 /** @typedef {{ request: import('./media-browser-admin.mjs').AdminRequest, info: Info,
  *   family: import('./media-browser-access.mjs').Family, tr: ReturnType<typeof import('./localize.mjs').localize>, target: string,
- *   storage?:StorageSetup, identify(signal: AbortSignal, progress?: boolean): Promise<Info>,
+ *   storage?:StorageSetup, chooseSetup?: (resume: () => Page) => Page, identify(signal: AbortSignal, progress?: boolean): Promise<Info>,
  *   step(page: Page, submit: Submit): Page, choice: typeof import('./media-browser-access.mjs').choice,
  *   form: typeof import('./media-browser-access.mjs').form, verify(signal: AbortSignal): Promise<void> }} Setup */
 
@@ -22,7 +22,7 @@ import { connectionCopy, connectionIdentity } from './connection-copy.mjs';
 function status(error) { return /** @type {{status?: number}} */ (error)?.status; }
 
 /** @param {Setup} setup @param {AbortSignal | undefined} signal @returns {Promise<Page>} */
-export async function setupServer({ request, info, family, tr, target, step, choice, form, verify, identify, storage }, signal) {
+export async function setupServer({ request, info, family, tr, target, step, choice, form, verify, identify, storage, chooseSetup }, signal) {
   const emby = family === 'emby', own = family === 'mediamanager';
   const upnp = emby || (family === 'jellyfin' && !atLeast(info.Version, '10.11'));
   const preview = own ? 'Startup/User?preview=true' : 'Startup/User';
@@ -73,9 +73,10 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       defaultValue: options.find(option => option.value === (original[id] || fallback))?.value ?? options[0]?.value });
   }
   fields.push({ id: 'network', kind: 'switch', label: tr('Change network settings'), defaultValue: false });
-  const enabled = { fieldId: 'network', equals: true };
-  if (!emby) fields.push({ id: 'remote', kind: 'switch', label: tr('Allow remote access'), defaultValue: false, visibleWhen: enabled });
-  if (upnp) fields.push({ id: 'mapping', kind: 'switch', label: tr('Enable automatic port mapping'), defaultValue: false, visibleWhen: enabled });
+  /** @type {Field['conditions']} */
+  const enabled = [{ fieldId: 'network', effect: 'visible', operator: 'equal', value: true }];
+  if (!emby) fields.push({ id: 'remote', kind: 'switch', label: tr('Allow remote access'), defaultValue: false, conditions: enabled });
+  if (upnp) fields.push({ id: 'mapping', kind: 'switch', label: tr('Enable automatic port mapping'), defaultValue: false, conditions: enabled });
   if (emby) fields.push({ id: 'terms', kind: 'switch', defaultValue: false, label: tr('I accept the Emby terms of use'),
     description: 'https://emby.media/terms\nhttps://emby.media/privacy' });
 
@@ -111,8 +112,15 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   function preferences(problem) {
     const copy = connectionCopy(connectionIdentity(target), problem && { kind: 'warning', text: problem },
       keepAdministrator && { kind: 'note', text: tr('This administrator already has a password. It will not be changed.') });
-    return stage(0)({ ...form(tr(resuming ? 'Continue server setup' : 'Server settings'), copy.description, tr('Continue'),
-      fields.map(field => ({ ...field, defaultValue: draft[field.id] ?? field.defaultValue }))), ...copy }, async (values, signal) => {
+    const parent = !resuming && chooseSetup;
+    const inputs = fields.map(field => ({ ...field, defaultValue: draft[field.id] ?? field.defaultValue,
+      ...parent && { visibleWhen: { fieldId: 'action', equals: 'continue' } } }));
+    return stage(0)({ ...form(tr(resuming ? 'Continue server setup' : 'Server settings'), copy.description, tr('Continue'), [
+      ...parent ? [choice(tr('Action'), 'continue', [
+        { value: 'continue', label: tr('Continue') }, { value: 'back', label: tr('Set up server') },
+      ])] : [], ...inputs,
+    ]), ...parent && { formButtons: true }, ...copy }, async (values, signal) => {
+      if (parent && values.action === 'back') return parent(() => preferences());
       draft = { ...draft, ...values };
       settings = values;
       if (emby && values.terms !== true) return preferences(tr('Review and accept the terms before continuing.'));
@@ -149,7 +157,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     const hints = { connect: { icon: 'link' }, browse: { icon: 'folder' }, manual: { icon: 'edit' },
       edit: { icon: 'library' }, settings: { icon: 'settings' },
       account: { icon: authenticated ? 'check' : 'user', primary: !!(additions.length || existing.length || keepAdministrator) } };
-    return stage(authenticated ? 2 : 1)({ choiceButtons: true,
+    return stage(authenticated ? 2 : 1)({ choiceButtons: true, ...!authenticated && { backChoice: 'settings' },
       choiceHints: options.map(option => hints[option.value] ?? { icon: 'folder' }),
       ...form(tr('Media libraries'), copy.description, tr('Continue'), [choice(tr('Action'), 'account', options)]), ...copy
     }, async ({ action }, signal) => {
@@ -170,7 +178,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @returns {Page} */
   function manage() {
     const buttons = additions.length < 6 && additions.every(item => item.name.length <= 128);
-    return stage(authenticated ? 2 : 1)({ choiceButtons: buttons, ...form(tr('Edit or remove a library'), summary(), tr('Continue'), [
+    return stage(authenticated ? 2 : 1)({ choiceButtons: buttons, ...buttons && { backChoice: 'cancel' },
+      ...form(tr('Edit or remove a library'), summary(), tr('Continue'), [
       choice(tr('Library name'), '0', [...additions.map(({ name }, i) => ({ value: String(i), label: name })),
         { value: 'cancel', label: tr('Back to libraries') }]),
     ]) }, async ({ action }) => {
@@ -195,7 +204,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     const description = path && own && !rows.length ? path + '\n' + tr('The folder is empty.') : path || target;
     const buttons = (path || folders.length) && folders.length <= (path ? 3 : 5)
       && folders.every(row => String(row.Name || row.Path).length <= 128);
-    return stage(authenticated ? 2 : 1)({ choiceButtons: !!buttons, ...form(tr('Browse server folders'), description, tr('Continue'), [
+    return stage(authenticated ? 2 : 1)({ choiceButtons: !!buttons, ...buttons && { backChoice: path ? 'parent' : 'cancel' },
+      ...form(tr('Browse server folders'), description, tr('Continue'), [
       choice(tr('Media folder'), path ? 'use' : folders.length ? '0' : 'cancel', [
         ...path ? [{ value: 'use', label: tr('Use this folder') }, { value: 'parent', label: tr('Parent folder') }] : [],
         ...folders.map((row, i) => ({ value: String(i), label: String(row.Name || row.Path) })),
@@ -457,7 +467,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     options.push({ value: 'cancel', label: tr('Back to libraries') });
     const initial = options.find(row => row.value === 'local') ?? options[0];
     if (!initial || !providers.options.length) return complete(help);
-    return stage(1)({ choiceButtons: options.length <= 6, ...form(tr('Connect a folder'), help, tr('Continue'), [
+    return stage(1)({ choiceButtons: options.length <= 6, ...options.length <= 6 && { backChoice: 'cancel' },
+      ...form(tr('Connect a folder'), help, tr('Continue'), [
       choice(tr('Connect a folder'), initial.value, options),
     ]) }, async ({ action }) => {
       if (action === 'cancel') return libraryPage();

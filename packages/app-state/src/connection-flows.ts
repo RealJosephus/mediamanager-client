@@ -91,7 +91,7 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
   if (page.returnToSignIn && (schema || externalUrl || page.submitLabel || interval)) throw Error('response');
   if (page.choiceButtons !== undefined && typeof page.choiceButtons !== 'boolean') throw Error('response');
   if (page.formButtons !== undefined && typeof page.formButtons !== 'boolean') throw Error('response');
-  if (page.choiceHints !== undefined && !page.choiceButtons) throw Error('response');
+  if ((page.choiceHints !== undefined || page.backChoice !== undefined) && !page.choiceButtons) throw Error('response');
   if (page.choiceButtons || page.formButtons) {
     const section = schema?.sections[0], field = section?.fields[0];
     if (schema?.sections.length !== 1 || !section || field?.kind !== 'select' ||
@@ -108,6 +108,11 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
       });
       if (choiceHints.filter(hint => hint.primary).length > 1) throw Error('response');
     }
+    if (page.backChoice !== undefined) {
+      const index = field.options.findIndex(option => option.value === page.backChoice);
+      if (typeof page.backChoice !== 'string' || index < 0 || choiceHints?.[index]?.primary ||
+          choiceHints?.[index]?.description) throw Error('response');
+    }
     if (page.formButtons && (field.options.length !== 2 || field.defaultValue !== field.options[0]?.value ||
       section.fields.slice(1).some(input => input.visibleWhen?.fieldId !== field.id || input.visibleWhen.equals !== field.defaultValue)))
       throw Error('response');
@@ -116,7 +121,8 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
     ...blocks && { blocks }, ...choiceHints && { choiceHints },
     ...page.details && { details: { label: page.details.label, text: page.details.text } },
     ...page.formButtons && { formButtons: true },
-    ...page.choiceButtons && { choiceButtons: true }, ...page.returnToSignIn && { returnToSignIn: true },
+    ...page.choiceButtons && { choiceButtons: true }, ...page.backChoice && { backChoice: page.backChoice },
+    ...page.returnToSignIn && { returnToSignIn: true },
     ...progress && { progress }, ...interval && { pollIntervalMs: interval } };
 }
 

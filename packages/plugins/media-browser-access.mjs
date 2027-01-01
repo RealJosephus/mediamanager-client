@@ -123,19 +123,28 @@ export async function connectionFlow(send, context, family, imports) {
       return enterPin(result.PinFile, result.PinExpirationDate);
     });
   }
-  const setup = (/** @type {AbortSignal | undefined} */ signal) =>
-    setupServer({ request, info, family, tr, target, step, choice, form, verify, identify, storage: imports?.storage }, signal);
-  const firstRun = () => imports && !info.SetupProgress?.HasAccount ? step({ ...form(tr('Set up server'), target, tr('Continue'), [imports.field]),
-    ...connectionCopy(connectionIdentity(target)), choiceButtons: true, choiceHints: imports.choiceHints }, async (values, signal) => {
-    const direction = values[imports.field.id];
-    await verify(signal);
-    if (direction === 'empty') return setup(signal);
-    if (typeof direction !== 'string' || !imports.field.options?.some(option => option.value === direction))
-      throw Error('invalid-setting');
-    return imports.start(direction, info.Id, signal);
-  }) : setup(context.signal);
+  const canChooseSetup = !!imports && info.StartupWizardCompleted === false && !info.SetupProgress?.HasAccount;
+  /** @param {AbortSignal | undefined} signal @returns {Promise<Page>} */
+  function setup(signal) {
+    return setupServer({ request, info, family, tr, target, step, choice, form, verify, identify, storage: imports?.storage,
+      chooseSetup: canChooseSetup ? firstRun : undefined }, signal);
+  }
+  /** @param {() => Page} [resume] @returns {Page} */
+  function firstRun(resume) {
+    if (!imports) throw Error('configuration-changed');
+    return step({ ...form(tr('Set up server'), target, tr('Continue'), [imports.field]),
+      ...connectionCopy(connectionIdentity(target)), choiceButtons: true, choiceHints: imports.choiceHints }, async (values, signal) => {
+      const direction = values[imports.field.id];
+      await verify(signal);
+      if (direction === 'empty') return resume ? resume() : setup(signal);
+      if (typeof direction !== 'string' || !imports.field.options?.some(option => option.value === direction))
+        throw Error('invalid-setting');
+      return imports.start(direction, info.Id, signal);
+    });
+  }
   const page = info.StartupWizardCompleted === true ? recover()
-    : info.StartupWizardCompleted === false ? await firstRun()
+    : canChooseSetup ? firstRun()
+    : info.StartupWizardCompleted === false ? await setup(context.signal)
     : step(form(tr('Server access'), target, tr('Continue'), [
       choice(tr('Action'), 'recover', [
         { value: 'recover', label: tr('Account recovery') }, { value: 'setup', label: tr('Set up server') },

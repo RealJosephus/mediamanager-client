@@ -203,6 +203,8 @@ test('connection presentation preserves the plain review and can only annotate d
       { id: 'start', kind: 'select', label: 'Start', required: true, options },
     ] }] } };
   for (const change of [{ choiceHints: choiceHints.slice(1) }, { choiceButtons: false },
+    { backChoice: 'missing' }, { backChoice: 'new' }, { backChoice: 'existing' },
+    { backChoice: 'existing', choiceHints: undefined, choiceButtons: false },
     { choiceHints: [choiceHints[0], choiceHints[0]] }, { choiceHints: [choiceHints[0], { icon: 'https://example.test' }] },
     { description: 'Hidden decision' }, { blocks: [{ kind: 'html', label: 'Destination', text: '/movies' }] }]) {
     const invalid = createLibraryHub([provider(async () => ({
@@ -210,7 +212,8 @@ test('connection presentation preserves the plain review and can only annotate d
     }))], '1');
     try { await assert.rejects(invalid.beginConnectionFlow(request), /response/); } finally { await invalid.close(); }
   }
-  const hub = createLibraryHub([provider(async () => ({ page, async submit() { return { title: 'Done' }; } }))], '1');
+  const parent: SourceConnectionPage = { ...page, backChoice: 'existing', blocks: undefined, choiceHints: undefined };
+  const hub = createLibraryHub([provider(async () => ({ page, async submit() { return parent; } }))], '1');
   try {
     const first = await hub.beginConnectionFlow(request);
     assert.ok(blocks[0]);
@@ -218,6 +221,8 @@ test('connection presentation preserves the plain review and can only annotate d
     choiceHints.reverse();
     assert.equal(first.blocks?.[0]?.text, '/movies');
     assert.equal(first.choiceHints?.[0]?.icon, 'folder');
+    const next = await hub.submitConnectionFlow(request.id, first.revision, { start: 'existing' });
+    assert.equal(next.backChoice, 'existing');
   } finally { await hub.close(); }
 });
 

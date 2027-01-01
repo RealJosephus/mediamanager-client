@@ -634,6 +634,15 @@ for (const engine of [chromium, webkit, firefox]) {
     await button('Continue').click();
     await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
     assert.equal(await heading.innerText(), 'Media libraries');
+    assert.equal(await steps.locator('.connection-choices').getByRole('button', { name: 'Server settings' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await steps.getByRole('heading', { name: 'Server settings' }).waitFor();
+    assert.equal(await steps.getByLabel('Server name', { exact: true }).inputValue(), 'Family');
+    await steps.locator('.library-page-head .navigate').click();
+    await button('Set up a new server').click();
+    assert.equal(await steps.getByLabel('Server name', { exact: true }).inputValue(), 'Family');
+    await button('Continue').click();
+    await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
     assert.match(await steps.innerText(), /No media folders are mounted.*Storage connections/);
     assert.equal(await button('Enter a folder path').count(), 0);
     await button('Set up libraries later').click();
