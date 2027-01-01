@@ -22,7 +22,7 @@ export function managedBackupExport(request) {
         !info.Configured && tr('For a second copy, set MEDIAMANAGER_BACKUP_EXPORT to a mounted folder and restart the server.'),
         info.Configured && !info.Available && tr('Copy destination unavailable. Check the mount and permissions, then restart the server.')
       ].filter(Boolean).join('\n');
-      if (!info.Available || !archives.length) return { location, warning };
+      if (!info.Available || !archives[0]) return { location, warning };
       if (receipt?.tag !== tag) receipt = undefined;
       const values = {
         copyArchive: selected ?? receipt?.name ?? archives[0].name,
