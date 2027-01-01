@@ -675,6 +675,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
               await tab.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
               if (!again) {
                 await editFilm(tab, prefix, request, result.User, item);
+                await backdrops(request, item, sourceMovie.images);
                 await sheet.getByRole('button', { name: 'Favorite', exact: true }).click();
               }
               await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
@@ -689,6 +690,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
           assert.ok(replaced.ok, 'Poster update returned ' + replaced.status);
           updatedPoster = await posterPixels(request, item);
           assert.ok(!updatedPoster.equals(sourceMovie.poster));
+          await backdrops(request, item, sourceMovie.images);
           const swap = await fetch(base + '/Items/' + item.Id + '/Images/Backdrop/0/Index?newIndex=1', {
             method: 'POST', headers: { Authorization: 'MediaBrowser Token="' + result.AccessToken + '"' },
           });
