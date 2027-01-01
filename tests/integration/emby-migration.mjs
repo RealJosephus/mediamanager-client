@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -16,73 +16,110 @@ import { metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { watchHandoff } from './handoff-space.mjs';
 import { artworkSamples, assertArtwork } from './artwork.mjs';
+import { nativeEmby } from './native-emby.mjs';
 
 const image = 'emby/embyserver:latest';
 function docker(...args) {
   return execFileSync('docker', args, { timeout: 120000, encoding: 'utf8' }).trim();
 }
-async function withEmby(folder, run, movies, artwork, mount = '/config/metadata', mediaPath = movies) {
+async function visitEmby(root, name, run, info, owner) {
+  let token;
+  const client = 'MediaBrowser Client="Migration", Device="CI", DeviceId="' + name + '", Version="1"';
+  async function request(route, body) {
+    const headers = { 'X-Emby-Authorization': client + (token ? ', Token="' + token + '"' : '') };
+    if (token) headers['X-Emby-Token'] = token;
+    const upload = Buffer.isBuffer(body);
+    if (body) headers['Content-Type'] = upload ? 'image/png' : 'application/json';
+    const response = await fetch(root + route, { headers, signal: AbortSignal.timeout(10000),
+      method: body === undefined ? 'GET' : 'POST', body: upload ? body.toString('base64') : JSON.stringify(body) });
+    assert.ok(response.ok, route + ' returned ' + response.status);
+    if (route === 'Users/AuthenticateByName') {
+      const result = await response.json();
+      token = result.AccessToken;
+      assert.ok(token);
+      return result.User;
+    }
+    return response;
+  }
+  if (info) {
+    await run(request, info);
+    // The last account checked by the scenario is a reader. A second
+    // sign-in on this device can retire the earlier administrator session.
+    const user = await request('Users/AuthenticateByName', owner);
+    assert.equal(user.Policy.IsAdministrator, true);
+    await request('System/Shutdown', {});
+    return;
+  }
+  for (let attempt = 0; attempt < 90; attempt++) {
+    const ready = await request('System/Info/Public').catch(() => undefined);
+    if (ready) return run(request, await ready.json());
+    await sleep(500);
+  }
+  assert.fail('Emby did not open the isolated volume.');
+}
+
+async function withEmby(folder, run, { movies, artwork, mediaPath, native, owner }, mount = '/config/metadata') {
   const name = 'exchange-' + randomUUID();
+  if (native) return native(folder, (root, info) => visitEmby(root, name, run, info, owner));
   docker('run', '-d', '--rm', '--name', name, '-p', '127.0.0.1::8096', '--mount', 'type=bind,source=' + folder + ',target=/config',
     ...movies ? ['--mount', 'type=bind,source=' + movies + ',target=' + mediaPath + ',readonly'] : [],
     ...artwork ? ['--mount', 'type=bind,source=' + artwork + ',target=' + mount] : [],
     '--env', 'UID=' + process.getuid(), '--env', 'GID=' + process.getgid(), image);
   try {
     const root = 'http://' + docker('port', name, '8096/tcp') + '/emby/';
-    let token;
-    const client = 'MediaBrowser Client="Migration", Device="CI", DeviceId="' + name + '", Version="1"';
-    async function request(route, body) {
-      const headers = { 'X-Emby-Authorization': client + (token ? ', Token="' + token + '"' : '') };
-      if (token) headers['X-Emby-Token'] = token;
-      const upload = Buffer.isBuffer(body);
-      if (body) headers['Content-Type'] = upload ? 'image/png' : 'application/json';
-      const response = await fetch(root + route, { headers, signal: AbortSignal.timeout(10000),
-        method: body === undefined ? 'GET' : 'POST', body: upload ? body.toString('base64') : JSON.stringify(body) });
-      assert.ok(response.ok, route + ' returned ' + response.status);
-      if (route === 'Users/AuthenticateByName') {
-        const result = await response.json();
-        token = result.AccessToken;
-        assert.ok(token);
-        return result.User;
-      }
-      return response;
-    }
-    for (let attempt = 0; attempt < 90; attempt++) {
-      const info = await request('System/Info/Public').catch(() => undefined);
-      if (info) return await run(request, await info.json());
-      await sleep(500);
-    }
-    assert.fail('Emby did not open the isolated volume.');
+    return await visitEmby(root, name, run);
   } finally {
     docker('stop', '--time', '60', name);
     await verifyRemoval(docker, name);
   }
 }
 
-test('the selected server imports stopped Emby data and returns it to a new official container',
-  { timeout: 300000 }, t => roundTrip(t, false));
-test('an Emby movie keeps its NFO, poster and playback position through the wizard, playback and return to Emby',
-  { timeout: 300000 }, t => roundTrip(t, true));
-for (const separate of [false, true]) test(separate
-  ? 'recreated containers report a separate volatile artwork volume throughout both Emby handoffs'
-  : 'recreated Emby and MediaManager containers share artwork and remap read-only movies across both handoffs',
-  { timeout: 420000 }, async t => {
-    const output = process.env.MM_SETUP_SCREENSHOTS;
-    if (output) {
-      process.env.MM_SETUP_SCREENSHOTS = join(output, separate ? 'docker-two-volumes' : 'docker');
-      t.after(() => { process.env.MM_SETUP_SCREENSHOTS = output; });
+function managerImage(t) {
+  const runtime = execFileSync('docker', ['build', '--quiet', '-'], {
+    encoding: 'utf8', timeout: 180000, input: [
+      'FROM node:24.16.0-bookworm-slim',
+      'RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core',
+      '',
+    ].join('\n'),
+  }).trim();
+  assert.match(runtime, /^sha256:[a-f0-9]{64}$/);
+  t.diagnostic('MediaManager container runtime ' + runtime);
+  return runtime;
+}
+
+function screens(t, folder) {
+  const output = process.env.MM_SETUP_SCREENSHOTS;
+  if (!output) return;
+  process.env.MM_SETUP_SCREENSHOTS = join(output, folder);
+  t.after(() => { process.env.MM_SETUP_SCREENSHOTS = output; });
+}
+
+if (process.env.MM_EMBY_DEPLOYMENT === 'native') {
+  for (const [label, release] of [['fixed', process.env.MEDIAMANAGER_EMBY_ALTERNATE_ROOT],
+    ['latest', process.env.MEDIAMANAGER_EMBY_REFERENCE_ROOT]]) {
+    for (const docker of [false, true]) {
+      const manager = docker ? 'docker' : 'native';
+      test('native Emby ' + label + ' hands off to ' + manager + ' MediaManager and reopens its returned catalog',
+        { timeout: 420000 }, async t => {
+          assert.ok(release, label + ' Emby installation is required');
+          screens(t, label + '-' + manager);
+          await roundTrip(t, true, docker ? managerImage(t) : undefined, false, release);
+        });
     }
-    const runtime = execFileSync('docker', ['build', '--quiet', '-'], {
-      encoding: 'utf8', timeout: 180000, input: [
-        'FROM node:24.16.0-bookworm-slim',
-        'RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core',
-        '',
-      ].join('\n'),
-    }).trim();
-    assert.match(runtime, /^sha256:[a-f0-9]{64}$/);
-    t.diagnostic('MediaManager container runtime ' + runtime);
-    await roundTrip(t, true, runtime, separate);
-  });
+  }
+} else {
+  test('the selected server imports stopped Emby data and returns it to a new official container',
+    { timeout: 300000 }, t => roundTrip(t, false));
+  test('an Emby movie keeps its NFO, poster and playback position through the wizard, playback and return to Emby',
+    { timeout: 300000 }, t => roundTrip(t, true));
+  for (const separate of [false, true]) test(separate
+    ? 'recreated containers report a separate volatile artwork volume throughout both Emby handoffs'
+    : 'recreated Emby and MediaManager containers share artwork and remap read-only movies across both handoffs',
+    { timeout: 420000 }, async t => {
+      screens(t, separate ? 'docker-two-volumes' : 'docker');
+      await roundTrip(t, true, managerImage(t), separate);
+    });
+}
 
 const filmTitle = 'Crête & Soleil';
 const plot = 'A winter walk above the lake.';
@@ -178,7 +215,7 @@ async function seedLibrary(request, user, movies) {
   return { id: item.Id, poster: await posterPixels(request, item), images };
 }
 
-async function roundTrip(t, populated, runtime, separate = false) {
+async function roundTrip(t, populated, runtime, separate = false, release) {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const read = file => import(pathToFileURL(resolve(cwd, file)).href);
@@ -191,7 +228,17 @@ async function roundTrip(t, populated, runtime, separate = false) {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'mm-emby-')));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
-  const movies = populated ? join(workspace, 'movies') : undefined;
+  // Keep the native library outside the writable workspace. Its host path
+  // must be absent in Docker until the operator maps it to the media mount.
+  const movies = release ? await realpath(await mkdtemp(join(tmpdir(), 'mm-native-films-')))
+    : populated ? join(workspace, 'movies') : undefined;
+  if (release) t.after(async () => {
+    await chmod(movies, 0o755);
+    await chmod(join(movies, 'Winter (2026)'), 0o755).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    await rm(movies, { recursive: true, force: true });
+  });
   const artwork = populated ? join(workspace, 'artwork/metadata') : undefined;
   if (artwork) await mkdir(artwork, { recursive: true });
   // The host directory backs both containers at their own configured path.
@@ -202,12 +249,20 @@ async function roundTrip(t, populated, runtime, separate = false) {
     assert.notEqual((await stat(artworkSource)).dev, (await stat(workspace)).dev);
   }
   const resources = populated ? await createFilm(movies) : [];
-  const mediaPath = runtime ? '/srv/emby-films' : movies;
+  if (release) {
+    for (const file of resources) await chmod(file, 0o444);
+    await chmod(dirname(resources[0]), 0o555);
+    await chmod(movies, 0o555);
+  }
+  const mediaPath = runtime && !release ? '/srv/emby-films' : movies;
+  const movieTarget = runtime && release ? '/srv/manager-films' : movies;
   const moviePath = populated && mediaPath + resources[0].slice(movies.length);
-  const container = runtime && { image: runtime, movies, artwork, artworkSource, catalogs: [original] };
+  const container = runtime && { image: runtime, movies, movieTarget, artwork, artworkSource, catalogs: [original] };
   let sourceMovie, played, managerId, updatedPoster, reopenedMovie;
   await mkdir(original);
+  const native = release && await nativeEmby(t, release, original, artwork);
   const name = 'Owner', oldPassword = randomUUID(), readerPassword = randomUUID();
+  const deployment = { movies, artwork: artworkSource, mediaPath, native, owner: { Username: name, Pw: oldPassword } };
   const serverSettings = { ServerName: 'Cinema & TV', UICulture: 'de-DE',
     PreferredMetadataLanguage: 'it', MetadataCountryCode: 'IT' };
   function checkServerSettings(config) {
@@ -243,7 +298,7 @@ async function roundTrip(t, populated, runtime, separate = false) {
     assert.equal(signedIn.Policy.IsAdministrator, false);
     await request('Users/' + readerId + '/Configuration', { ...signedIn.Configuration, ...choices });
     checkPlayback(await (await request('Users/' + readerId)).json());
-  }, movies, artworkSource, undefined, mediaPath);
+  }, deployment);
   const sourceHashes = () => Promise.all([join(original, 'data/library.db'), join(original, 'data/users.db'), ...resources].map(file => fileHash(file)));
   const initial = await sourceHashes();
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
@@ -270,8 +325,12 @@ async function roundTrip(t, populated, runtime, separate = false) {
       });
       await page.goto(base);
       await button('Import from Emby').click();
-      await steps.getByRole('button', { name: /Source.*Emby.*Native installation/ }).click();
-      await page.getByRole('option', { name: 'Docker container' }).click();
+      const sourceType = steps.getByRole('button', { name: /Source.*Emby.*Native installation/ });
+      await sourceType.waitFor();
+      if (!native) {
+        await sourceType.click();
+        await page.getByRole('option', { name: 'Docker container' }).click();
+      }
       if (container) {
         await steps.getByRole('button', { name: /Destination.*MediaManager.*Native installation/ }).click();
         await page.getByRole('option', { name: 'Docker container' }).click();
@@ -281,7 +340,9 @@ async function roundTrip(t, populated, runtime, separate = false) {
       if (again) await steps.getByRole('button', { name: /Source.*returned/ }).waitFor();
       assert.equal(await reuse.getAttribute('aria-checked'), 'true');
       if (!populated) await reuse.click(); // Also cover an explicitly independent installation.
-      if (artwork && !again) {
+      // The native installation declares its absolute MetadataPath. Only
+      // the original container requires an operator to locate the bind.
+      if (artwork && !again && !native) {
         await steps.getByRole('switch', { name: 'My metadata is in a separate folder' }).click();
         await steps.getByRole('textbox', { name: 'Metadata folder in the workspace' }).fill('artwork/metadata');
         await setupScreen(page, 'emby-movie-volume');
@@ -303,7 +364,7 @@ async function roundTrip(t, populated, runtime, separate = false) {
         if (container) {
           const path = steps.getByRole('textbox', { name: mediaPath });
           assert.equal(await path.inputValue(), mediaPath);
-          await path.fill(movies);
+          await path.fill(movieTarget);
           await setupScreen(page, prefix + '-mount');
           await button('Review').click();
         } else if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) await button('Review').click();
@@ -360,7 +421,7 @@ async function roundTrip(t, populated, runtime, separate = false) {
           assert.doesNotMatch(details, /Temporary memory/);
         }
       }
-      if (container) assert.ok(details.includes(mediaPath + ' → ' + movies));
+      if (container) assert.ok(details.includes(mediaPath + ' → ' + movieTarget));
       assert.ok(details.includes(artwork ?? join(original, 'metadata')));
       assert.equal(details.includes(join(workspace, destination, 'data/metadata')), !populated);
       if (populated) {
@@ -421,7 +482,7 @@ async function roundTrip(t, populated, runtime, separate = false) {
         if (container) {
           const definition = JSON.parse(await readFile(target.storageConfigurationPath, 'utf8'));
           assert.equal(definition.prefixes[0].identityRoot, mediaPath);
-          assert.deepEqual(definition.instances[0].config, { root: movies, writable: false });
+          assert.deepEqual(definition.instances[0].config, { root: movieTarget, writable: false });
         }
         assert.ok((await posterPixels(request, item)).equals(again ? updatedPoster : sourceMovie.poster), 'The imported poster changed');
         await backdrops(request, item, again ? [sourceMovie.images[1]] : sourceMovie.images);
@@ -490,8 +551,12 @@ async function roundTrip(t, populated, runtime, separate = false) {
         await steps.getByRole('button', { name: /Source.*MediaManager.*Native installation/ }).click();
         await tab.getByRole('option', { name: 'Docker container' }).click();
       }
-      await steps.getByRole('button', { name: /Destination.*Emby.*Native installation/ }).click();
-      await tab.getByRole('option', { name: 'Docker container' }).click();
+      const destinationType = steps.getByRole('button', { name: /Destination.*Emby.*Native installation/ });
+      await destinationType.waitFor();
+      if (!native) {
+        await destinationType.click();
+        await tab.getByRole('option', { name: 'Docker container' }).click();
+      }
       await button('Continue').click();
       await steps.getByLabel('New folder', { exact: true }).fill('returned');
       assert.match(await steps.innerText(), /original Emby data folder/);
@@ -533,7 +598,7 @@ async function roundTrip(t, populated, runtime, separate = false) {
       assert.doesNotMatch(result, /MEDIAMANAGER_MIGRATION_PREVIOUS_SCHEMA/);
       assert.ok(result.includes(returned) && result.includes(artwork));
       if (container) {
-        assert.ok(result.includes(mediaPath) && result.includes(movies));
+        assert.ok(result.includes(mediaPath) && result.includes(movieTarget));
         assert.match(result, /Restore the original path before scanning/);
       }
       assert.equal((await fetch(base + '/System/Info/Public')).status, 503);
@@ -773,7 +838,7 @@ async function roundTrip(t, populated, runtime, separate = false) {
     assert.equal(reader.Id, readerId);
     assert.equal(reader.Policy.IsAdministrator, false);
     checkPlayback(reader);
-  }, movies, artworkSource, artwork, mediaPath);
+  }, deployment, artwork);
   if (populated) {
     if (container) container.catalogs.push(returned);
     await perform('from-emby', 'again');

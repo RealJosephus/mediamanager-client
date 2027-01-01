@@ -21,6 +21,7 @@ on:
       - 'tests/integration/first-storage.mjs'
       - 'tests/integration/setup-screens.mjs'
       - 'tests/integration/emby-migration.mjs'
+      - 'tests/integration/native-emby.mjs'
       - 'tests/integration/artwork.mjs'
       - 'tests/integration/handoff-space.mjs'
       - 'tests/integration/migration-server.mjs'
@@ -29,17 +30,18 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   setup:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
-    # Keep the two handoff suites on independent database clusters. Each
+    # Keep the handoff suites on independent database clusters. Each
     # measures database growth and writes its own screenshot manifest.
     strategy:
       fail-fast: false
       matrix:
-        suite: [server-setup, emby-migration]
+        suite: [server-setup, emby-migration, emby-native]
     services:
       postgres:
         image: postgres:17
@@ -78,8 +80,49 @@ jobs:
         env:
           MEDIAMANAGER_VALIDATION_OUTPUT_ROOT: ${{ runner.temp }}/first-storage
         run: ./.test-input/server/tools/ci/setup-webdav.ps1
-      - run: node --test --test-reporter=tap --test-concurrency=1 tests/integration/${{ matrix.suite }}.mjs
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
+        if: matrix.suite == 'emby-native'
+        with:
+          dotnet-version: 8.0.426
+      - name: Recover the selected official releases on a rerun
+        id: previous
+        if: matrix.suite == 'emby-native' && github.run_attempt != '1'
         env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          artifact=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | select(.name == "emby-migration-inputs" and (.expired | not)) | .id')
+          if [[ -n "$artifact" ]]; then
+            gh run download "$GITHUB_RUN_ID" --name emby-migration-inputs --dir "$RUNNER_TEMP"
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Select the fixed and latest official Emby releases
+        if: matrix.suite == 'emby-native'
+        id: versions
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.test-input/server/tools/ci/fetch-emby-server.ps1 -FreezeMigrationInputs (Join-Path $env:RUNNER_TEMP 'emby-migration-inputs.json')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.suite == 'emby-native' && steps.previous.outputs.found != 'true'
+        with:
+          name: emby-migration-inputs
+          path: ${{ runner.temp }}/emby-migration-inputs.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Verify the two portable Emby installations
+        if: matrix.suite == 'emby-native'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEDIAMANAGER_EMBY_INPUTS: ${{ steps.versions.outputs.selection }}
+        run: |
+          ./.test-input/server/tools/ci/fetch-emby-server.ps1 -Channel latest
+          ./.test-input/server/tools/ci/fetch-emby-server.ps1 -Channel '4.9.1.0' -Alternate
+      - run: node --test --test-reporter=tap --test-concurrency=1 tests/integration/${{ matrix.suite == 'emby-native' && 'emby-migration' || matrix.suite }}.mjs
+        env:
+          MM_EMBY_DEPLOYMENT: ${{ matrix.suite == 'emby-native' && 'native' || 'docker' }}
           MEDIAMANAGER_SERVER_ROOT: ${{ github.workspace }}/.test-input/server
           MEDIAMANAGER_TEST_POSTGRES: postgresql://validation:local-setup-validation@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
           MM_SETUP_SCREENSHOTS: ${{ runner.temp }}/setup-screens
