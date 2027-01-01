@@ -1498,7 +1498,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   photo?(id: string): Promise<SourcePhotoEntry>;
   /** Declare photos to expose the gallery. Include a usable imageUrl for every photo on the page. */
   browsePhotos?(search: string, offset: number, albumId?: string, signal?: AbortSignal): Promise<SourcePhotoPage>;
-  readonly seriesTimeBasis?: 'utc' | 'server';
+  /** Fixed series times can match a UTC weekday and time, a UTC time on any day, or a server-defined schedule. */
+  readonly seriesTimeBasis?: 'utc' | 'utc-time' | 'server';
   listChannels?(offset?: number, limit?: number, settings?: SourceChannelQuery, signal?: AbortSignal): Promise<readonly SourceChannelEntry[]>;
   /** Offer only if both channel lists support tag filtering. Search is applied before paging. */
   listChannelTags?(offset: number, limit: number, search: string, signal?: AbortSignal): Promise<readonly SourceChannelTag[]>;

@@ -191,6 +191,7 @@
   "timerRequestError": "El servidor no confirmó el cambio. Revisa las grabaciones programadas antes de volver a intentarlo.",
   "recordingUpdated": "Programación actualizada.",
   "recordingCancelled": "Programación cancelada.",
+  "dailyUtcNotice": "Cualquier día de la semana, el inicio debe diferir de esta hora UTC en menos de diez minutos. El intervalo no cruza la medianoche UTC. Elige «Cualquier horario» para incluir episodios que se desplacen con el cambio de hora.",
   "anyAirtime": "Cualquier horario",
   "originalAirtime": "Horario de emisión original",
   "originalUtcAirtime": "Día y hora de emisión originales (UTC)",

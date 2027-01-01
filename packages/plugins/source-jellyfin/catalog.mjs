@@ -1180,14 +1180,14 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
   const { listChannels, listFavoriteChannels } = guideChannels(read, userId, identifier, resolveUrl);
   const { guideRange, epgGrid, programDetails, listSuggestedPrograms } = guidePrograms(read, request, userId, identifier, instant, false);
 
-  const { recordingDefaults, scheduleRecording, listRecordingTimers, recordingTimer, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
-    request, timerPath, identifier, instant, minimumPaddingSeconds: 0, weekdayFilter: false, channelList: false,
+  const { seriesTimeBasis, recordingDefaults, scheduleRecording, listRecordingTimers, recordingTimer, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
+    request, timerPath, identifier, instant, minimumPaddingSeconds: 0, seriesTimeBasis: 'utc-time', channelList: false,
     conditional: false, remove: (path, headers, signal) => request(path, { method: 'DELETE', headers, signal }),
   });
 
   const { tune, closeTuner } = liveTuner({ request, userId, resolveUrl, token, identifier, optionalMediaInfo: true });
   return { tune, closeTuner, guide: {
-    seriesTimeBasis: /** @type {const} */ ('server'), listChannels, listFavoriteChannels, guideRange, epgGrid, programDetails, listSuggestedPrograms,
+    seriesTimeBasis, listChannels, listFavoriteChannels, guideRange, epgGrid, programDetails, listSuggestedPrograms,
     listRecordingTimers, ...recordingLibrary(read, userId, identifier),
     ...(canRecord ? { recordingDefaults, scheduleRecording, recordingTimer, editRecordingTimer, cancelRecordingTimer } : {}),
   } };

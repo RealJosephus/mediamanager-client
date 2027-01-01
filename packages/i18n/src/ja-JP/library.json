@@ -191,6 +191,7 @@
   "timerRequestError": "変更を確認できませんでした。録画予約を確認してから再試行してください。",
   "recordingUpdated": "録画予約を更新しました。",
   "recordingCancelled": "録画予約を取り消しました。",
+  "dailyUtcNotice": "曜日を問わず、この UTC 時刻との開始時刻の差が 10 分未満の番組を録画します。範囲は UTC の午前 0 時をまたぎません。夏時間で放送時刻がずれる回も含めるには「すべての放送時間」を選択してください。",
   "anyAirtime": "すべての放送時間",
   "originalAirtime": "元の放送時間",
   "originalUtcAirtime": "元の放送曜日と時刻（UTC）",

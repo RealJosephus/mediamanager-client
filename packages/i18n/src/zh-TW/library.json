@@ -191,6 +191,7 @@
   "timerRequestError": "伺服器未確認變更，請核對預約錄製清單後再試。",
   "recordingUpdated": "已更新錄製預約。",
   "recordingCancelled": "已取消錄製預約。",
+  "dailyUtcNotice": "不限星期，開播時間與此 UTC 時間須相差不到 10 分鐘，比對範圍不跨 UTC 午夜。選擇「任意播出時間」可錄製因日光節約時間而調整時段的集數。",
   "anyAirtime": "任意播出時間",
   "originalAirtime": "原播出時間",
   "originalUtcAirtime": "原播出星期和時間（UTC）",

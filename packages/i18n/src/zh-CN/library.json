@@ -191,6 +191,7 @@
   "timerRequestError": "服务器未确认更改，请核对录制预约后再试。",
   "recordingUpdated": "已更新录制预约。",
   "recordingCancelled": "已取消录制预约。",
+  "dailyUtcNotice": "不限星期，开播时间与此 UTC 时间须相差不到 10 分钟，匹配范围不跨 UTC 午夜。选择“任意播出时间”可录制因夏令时调时的剧集。",
   "anyAirtime": "任意播出时间",
   "originalAirtime": "原播出时间",
   "originalUtcAirtime": "原播出星期和时间（UTC）",

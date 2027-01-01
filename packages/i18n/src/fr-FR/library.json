@@ -191,6 +191,7 @@
   "timerRequestError": "Le serveur n’a pas confirmé la modification. Vérifiez les enregistrements programmés avant de réessayer.",
   "recordingUpdated": "Programmation mise à jour.",
   "recordingCancelled": "Programmation annulée.",
+  "dailyUtcNotice": "Quel que soit le jour, la diffusion doit commencer à moins de dix minutes de cette heure UTC. La plage ne franchit pas minuit UTC. Choisissez « Tout horaire de diffusion » pour inclure les épisodes décalés par le changement d’heure.",
   "anyAirtime": "Tout horaire de diffusion",
   "originalAirtime": "Horaire de diffusion initial",
   "originalUtcAirtime": "Jour et heure de diffusion initiaux (UTC)",

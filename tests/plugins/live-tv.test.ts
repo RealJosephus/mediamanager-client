@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs';
 import { isolatedSourceModule } from '../../packages/host-core/src/source-runtime.ts';
-import { adjacentProgram, groupGuidePrograms, guideDates, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, recorderDue, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
+import { adjacentProgram, groupGuidePrograms, guideDates, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, recorderDue, seriesAirtime, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
 import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource as mediaManager, restoreSource as restoreMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -18,6 +18,30 @@ const defaultTimer = { Id: 'default', ProgramId: programId, ChannelId: channelId
   StartDate: beforeDst, EndDate: '2027-03-28T00:45:00+01:00', PrePaddingSeconds: 37, PostPaddingSeconds: 65,
   Days: ['Sunday'], KeepUpTo: 4, RecordNewOnly: true, SkipEpisodesInLibrary: true };
 const empty = () => new Response(null, { status: 204 });
+
+test('fixed series clocks distinguish UTC weekdays, UTC times on any day and server-defined schedules', () => {
+  const original = seriesAirtime('utc', false, 'en-GB', 'h23');
+  assert.equal(original.fixedLabel, 'library:originalUtcAirtime');
+  assert.equal(original.fixedNotice, 'library:fixedUtcNotice');
+  assert.match(original.fixedTime!.format(new Date(beforeDst)), /Saturday.*23:15/);
+  for (const [mode, editable, notice] of [['utc', true, 'library:fixedTimeNotice'], ['utc-time', false, 'library:dailyUtcNotice']] as const) {
+    const clock = seriesAirtime(mode, editable, 'en-GB', 'h23');
+    assert.equal(clock.fixedLabel, 'library:originalUtcTime');
+    assert.equal(clock.fixedNotice, notice);
+    const parts = (iso: string) => clock.fixedTime!.formatToParts(new Date(iso));
+    assert.equal(parts(beforeDst).some(part => part.type === 'weekday'), false);
+    assert.equal(clock.fixedTime!.resolvedOptions().timeZone, 'UTC');
+    const hour = (iso: string) => parts(iso).find(part => part.type === 'hour')?.value;
+    assert.equal(hour(beforeDst), '23');
+    assert.equal(hour('2027-03-07T20:30:00-05:00'), '01');
+    assert.equal(hour('2027-03-14T20:30:00-04:00'), '00');
+    assert.equal(hour('2027-11-07T01:30:00-04:00'), '05');
+    assert.equal(hour('2027-11-07T01:30:00-05:00'), '06');
+  }
+  assert.deepEqual(seriesAirtime('server', false, 'en-US', 'auto'), {
+    fixedLabel: 'library:originalAirtime', fixedNotice: 'library:fixedServerNotice', fixedTime: undefined,
+  });
+});
 
 type WireRequest = { path: string; url: URL; method: string; body: Record<string, any>; match: string | null; signal?: AbortSignal };
 const timerResponse = (record: object, tag = '"schedule,1"') => Response.json(record, { headers: { ETag: tag } });
@@ -579,14 +603,18 @@ for (const profile of profiles) {
     assert.deepEqual(await session.epgGrid!(guideStart, guideEnd, []), []);
     const single = await session.scheduleRecording!({ programId, channelId, series: false, recordAnyTime: true });
     assert.equal(single.timerId, undefined);
+    assert.equal(single.utcWindowNotice, false);
     assert.equal(requests.at(-1)?.path, 'LiveTv/Timers');
     const fixed = await session.scheduleRecording!({ programId, channelId, series: true, recordAnyTime: false });
-    assert.equal(fixed.utcWindowNotice, profile.name === 'MediaManager');
+    assert.equal(session.seriesTimeBasis, profile.name === 'MediaManager' ? 'utc' : profile.name === 'Jellyfin' ? 'utc-time' : 'server');
+    assert.equal(fixed.utcWindowNotice, profile.name !== 'Emby');
     assert.equal(requests.at(-1)?.path, 'LiveTv/SeriesTimers');
     assert.equal(requests.at(-1)?.body.RecordAnyTime, false);
     assert.equal(requests.at(-1)?.body.StartDate, beforeDst);
     if (profile.name === 'MediaManager') assert.deepEqual(requests.at(-1)?.body.Days, ['Saturday']);
-    await session.scheduleRecording!({ programId, channelId, series: true, recordAnyTime: true });
+    else assert.equal(requests.at(-1)?.body.Days.length, 7);
+    const flexible = await session.scheduleRecording!({ programId, channelId, series: true, recordAnyTime: true });
+    assert.equal(flexible.utcWindowNotice, false);
     assert.equal(requests.at(-1)?.body.Days.length, 7);
     assert.equal(requests.at(-1)?.body.PrePaddingSeconds, 37);
     assert.equal(requests.at(-1)?.body.RecordAnyTime, true);
@@ -670,6 +698,7 @@ for (const profile of profiles) {
     assert.equal(expected.recordNewOnly, true);
     assert.equal(expected.skipEpisodesInLibrary, true);
     assert.equal(expected.editableDays, profile.name === 'MediaManager');
+    assert.deepEqual(expected.days, profile.name === 'Jellyfin' ? undefined : ['Tuesday', 'Thursday']);
     const edit = { expected, prePaddingSeconds: 37, postPaddingSeconds: 65, keepUpTo: 9, recordAnyTime: true,
       recordNewOnly: false, skipEpisodesInLibrary: false, recordAnyChannel: profile.name === 'Emby' ? undefined : true };
     const write = (change = {}) => session.editRecordingTimer!('timer', true, { ...edit, ...change });

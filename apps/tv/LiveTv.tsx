@@ -245,13 +245,13 @@ function SeriesRules({ guide }: { guide: LiveGuide }) {
 }
 
 function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {
-  const t = useMessages(), utc = guide.basis === 'utc';
+  const t = useMessages();
   return <>
     <View className="flex-row gap-2">
       <Action label={t('library:anyAirtime')} checked={guide.anyTime} press={() => guide.setAnyTime(true)} />
       <Action label={t(guide.fixedLabel)} checked={!guide.anyTime} press={() => guide.setAnyTime(false)} />
     </View>
-    {!guide.anyTime && <Text className="text-secondary text-lg">{utc && start ? guide.formats.utc.format(new Date(start)) + '. ' : ''}
+    {!guide.anyTime && <Text className="text-secondary text-lg">{guide.fixedTime && start ? guide.fixedTime.format(new Date(start)) + '. ' : ''}
       {t(guide.fixedNotice)}</Text>}
   </>;
 }

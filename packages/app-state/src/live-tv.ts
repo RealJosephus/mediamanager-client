@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
 import type { SourceChannelEntry, SourceChannelTag, SourceEpgProgram, SourceGuideRange, SourceGuideSettings, SourceMediaCard, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
-  SourceRecordingEntry, SourceRecordingScheduleRequest, SourceRecordingTimer, SourceSeriesRecordingOptions } from '@mediamanager/plugin-sdk';
+  SourceRecordingEntry, SourceRecordingScheduleRequest, SourceRecordingTimer, SourceSeriesRecordingOptions, SourceSession } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
 export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'liveChannelTags' | 'setChannelFavorite' | 'livePrograms' | 'recordings' | 'recordingTimers'
@@ -24,6 +24,23 @@ type RecordingSetup = {
 };
 
 const hour = 3600_000;
+type SeriesTimeBasis = NonNullable<SourceSession['seriesTimeBasis']>;
+type HourCycle = 'auto' | 'h23' | 'h12';
+const clockOptions = (hourCycle: HourCycle) => hourCycle === 'auto' ? {} : { hourCycle, hour12: hourCycle === 'h12' };
+
+export function seriesAirtime(basis: SeriesTimeBasis, editableDays: boolean, locale: string, hourCycle: HourCycle) {
+  if (basis === 'server') return {
+    fixedLabel: 'library:originalAirtime', fixedNotice: 'library:fixedServerNotice', fixedTime: undefined,
+  } as const;
+  const includeDay = basis === 'utc' && !editableDays;
+  return {
+    fixedLabel: includeDay ? 'library:originalUtcAirtime' : 'library:originalUtcTime',
+    fixedNotice: basis === 'utc-time' ? 'library:dailyUtcNotice'
+      : editableDays ? 'library:fixedTimeNotice' : 'library:fixedUtcNotice',
+    fixedTime: new Intl.DateTimeFormat(locale, { weekday: includeDay ? 'long' : undefined, hour: 'numeric',
+      minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short', ...clockOptions(hourCycle) }),
+  } as const;
+}
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const seriesOptions = [
@@ -120,7 +137,7 @@ function useVisibleGuideRead(visible: boolean, read: (signal: AbortSignal) => Pr
   }, [visible, request]);
 }
 
-export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto',
+export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: HourCycle = 'auto',
   { guideOrder, guideChannelStyle, showGuideChannelNumber }: SourceGuideSettings = {}, target?: SourceMediaCard,
   eventRevision = 0, foreground = true) {
   const linked = target?.kind === 'program' ? target : undefined;
@@ -202,7 +219,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const [next, setNext] = useState<number | null>(null);
   const [programs, setPrograms] = useState<readonly SourceEpgProgram[]>([]);
   const [timers, setTimers] = useState<readonly SourceRecordingTimer[]>([]);
-  const [basis, setBasis] = useState<'utc' | 'server'>('server');
+  const [basis, setBasis] = useState<SeriesTimeBasis>('server');
+  const airtime = useMemo(() => seriesAirtime(basis, Boolean(editableDays), locale, hourCycle), [basis, editableDays, locale, hourCycle]);
   const [loading, setLoading] = useState(true);
   const validSettings = (!editableDays || days.length > 0) && fields.every(field => field.valid);
   const canSave = timer?.canEdit !== false && changed && validSettings && !saving;
@@ -223,12 +241,11 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const scheduleScope = useMemo(() => Symbol(), [api, slotId, channel, section, linkedId, startIso, endIso]);
   const [interrupted, setInterrupted] = useState<{ scope: symbol; rows: readonly SourceEpgProgram[] }>();
   const formats = useMemo(() => {
-    const cycle = hourCycle === 'auto' ? {} : { hourCycle, hour12: hourCycle === 'h12' };
+    const cycle = clockOptions(hourCycle);
     return {
       date: new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric' }),
       wall: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', ...cycle }),
       time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset', ...cycle }),
-      utc: new Intl.DateTimeFormat(locale, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short', ...cycle }),
     };
   }, [locale, hourCycle]);
 
@@ -627,16 +644,12 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       }
       return byChannel.get(id)?.filter(current) ?? [];
     },
-    startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, fields, canSave, submission,
+    startIso, endIso, ...airtime, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, fields, canSave, submission,
     calendar, dateError, retryDates: () => retryDates(value => value + 1),
     selectDate: (value: string) => {
       const time = calendar?.resolve(value);
       if (time !== undefined) setSelectedTime(time);
     },
-    fixedLabel: basis !== 'utc' ? 'library:originalAirtime' as const
-      : editableDays ? 'library:originalUtcTime' as const : 'library:originalUtcAirtime' as const,
-    fixedNotice: basis !== 'utc' ? 'library:fixedServerNotice' as const
-      : editableDays ? 'library:fixedTimeNotice' as const : 'library:fixedUtcNotice' as const,
     switches, dayFilter: editableDays ? { choices: dayChoices, days, set: (next: readonly string[]) => {
       setDays(next); setSubmission(undefined);
     } } : undefined,

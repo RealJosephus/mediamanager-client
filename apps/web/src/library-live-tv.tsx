@@ -383,12 +383,12 @@ function SeriesRules({ guide }: { guide: LiveGuide }) {
 }
 
 function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {
-  const t = useMessages(), utc = guide.basis === 'utc';
+  const t = useMessages();
   return <>
     <ChoiceMenu label={t('library:seriesTimer')} value={guide.anyTime ? 'any' : 'fixed'}
       choices={[{ value: 'any', label: t('library:anyAirtime') }, { value: 'fixed', label: t(guide.fixedLabel) }]}
       onChange={value => guide.setAnyTime(value === 'any')} />
-    {!guide.anyTime && <p>{utc && start && <strong>{guide.formats.utc.format(new Date(start))}. </strong>}
+    {!guide.anyTime && <p>{guide.fixedTime && start && <strong>{guide.fixedTime.format(new Date(start))}. </strong>}
       {t(guide.fixedNotice)}</p>}
   </>;
 }

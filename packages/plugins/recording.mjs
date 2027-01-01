@@ -131,14 +131,16 @@ function mergeEdit(row, fresh, edit) {
  * @param {{
  *   request(path: string, init?: RequestInit): Promise<Response>,
  *   timerPath(series: boolean): string, identifier(value: unknown): string, instant(value: unknown): string,
- *   minimumPaddingSeconds: number, weekdayFilter: boolean, channelList: boolean, conditional: boolean,
+ *   minimumPaddingSeconds: number, seriesTimeBasis: NonNullable<Session['seriesTimeBasis']>, channelList: boolean, conditional: boolean,
  *   remove(path: string, headers?: Record<string, string>, signal?: AbortSignal): Promise<Response>
  * }} options
  */
-export function recorderTimers({ request, timerPath, identifier, instant, minimumPaddingSeconds, weekdayFilter, channelList, conditional, remove }) {
+export function recorderTimers({ request, timerPath, identifier, instant, minimumPaddingSeconds, seriesTimeBasis, channelList, conditional, remove }) {
+  const weekdayFilter = seriesTimeBasis === 'utc';
   /** @param {Record<string, any>} row @param {boolean} series @returns {Defaults} */
   function settings(row, series) {
-    const days = series && Array.isArray(row.Days)
+    // Preserve stored but unenforced days on the wire without promising a weekday filter.
+    const days = series && seriesTimeBasis !== 'utc-time' && Array.isArray(row.Days)
       ? row.Days.filter(/** @param {string} day */ day => weekdays.includes(day)) : undefined;
     const channelId = row.ChannelId && !/^0{32}$/.test(row.ChannelId) ? identifier(row.ChannelId) : undefined;
     return {
@@ -198,7 +200,7 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     }
     await request(timerPath(input.series), { method: 'POST', body: JSON.stringify(body), signal: bounded(signal) });
     // Creation may return 204. Timer identities come from a subsequent guide or timer list.
-    return { utcWindowNotice: weekdayFilter && input.series && !body.RecordAnyTime };
+    return { utcWindowNotice: seriesTimeBasis !== 'server' && input.series && !body.RecordAnyTime };
   };
   /** @type {NonNullable<Session['listRecordingTimers']>} */
   const listRecordingTimers = async owner => {
@@ -266,7 +268,7 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     }
     await remove(path, state?.headers, bounded(signal)).catch(recorderFailure);
   };
-  return { recordingDefaults, scheduleRecording, listRecordingTimers, recordingTimer, editRecordingTimer, cancelRecordingTimer };
+  return { seriesTimeBasis, recordingDefaults, scheduleRecording, listRecordingTimers, recordingTimer, editRecordingTimer, cancelRecordingTimer };
 }
 
 /**

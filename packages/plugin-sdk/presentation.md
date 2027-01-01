@@ -58,6 +58,13 @@ cancellation. Release parallel requests if a required response fails.
 Leaving a recording editor cancels its preview. Submitted changes and open
 tuners have independent lifetimes.
 
+For fixed series recordings, set `seriesTimeBasis` to `utc` when the recorder
+matches the original UTC weekday and time or lets the user choose UTC days.
+Use `utc-time` when it compares only the UTC time of day on every weekday.
+Both UTC modes require a difference strictly below ten minutes, with no
+wrap at midnight. Set `utcWindowNotice` for fixed series submissions in
+these modes. Omit the basis or use `server` for other scheduling rules.
+
 `prepareLiveChannel` takes an optional final signal for the attempt to tune.
 Check it before starting a new allocation. A pending offer or allocation can
 already own a tuner. Read that response with its normal timeout, release any

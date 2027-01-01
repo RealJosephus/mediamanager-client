@@ -191,6 +191,7 @@
   "timerRequestError": "The server didn’t confirm the change. Check your timers before trying again.",
   "recordingUpdated": "Recording timer updated.",
   "recordingCancelled": "Recording timer cancelled.",
+  "dailyUtcNotice": "On any day, the start must be less than ten minutes from this UTC time. The window cannot cross UTC midnight. Choose “Any airtime” to include episodes that shift with daylight saving.",
   "anyAirtime": "Any airtime",
   "originalAirtime": "Original airtime",
   "originalUtcAirtime": "Original weekday and airtime (UTC)",

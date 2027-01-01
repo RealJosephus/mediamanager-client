@@ -191,6 +191,7 @@
   "timerRequestError": "서버에서 변경을 확인하지 못했습니다. 녹화 예약을 확인한 후 다시 시도하세요.",
   "recordingUpdated": "녹화 예약을 수정했습니다.",
   "recordingCancelled": "녹화 예약을 취소했습니다.",
+  "dailyUtcNotice": "요일에 관계없이 시작 시각과 이 UTC 시각의 차이가 10분 미만이어야 합니다. 시간 범위는 UTC 자정을 넘지 않습니다. 서머타임 전환으로 시간이 바뀐 회차도 녹화하려면 ‘모든 방송 시간’을 선택하세요.",
   "anyAirtime": "모든 방송 시간",
   "originalAirtime": "원래 방송 시간",
   "originalUtcAirtime": "원래 방송 요일 및 시간(UTC)",

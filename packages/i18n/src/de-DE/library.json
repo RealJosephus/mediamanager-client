@@ -191,6 +191,7 @@
   "timerRequestError": "Der Server hat die Änderung nicht bestätigt. Prüfe vor dem nächsten Versuch die geplanten Aufnahmen.",
   "recordingUpdated": "Aufnahmetimer aktualisiert.",
   "recordingCancelled": "Aufnahmetimer gelöscht.",
+  "dailyUtcNotice": "An jedem Wochentag darf der Sendebeginn weniger als zehn Minuten von dieser UTC-Zeit abweichen. Das Zeitfenster reicht nicht über Mitternacht (UTC) hinaus. Mit „Jede Sendezeit“ werden auch durch die Zeitumstellung verschobene Folgen aufgenommen.",
   "anyAirtime": "Jede Sendezeit",
   "originalAirtime": "Ursprüngliche Sendezeit",
   "originalUtcAirtime": "Ursprünglicher Wochentag und Sendezeit (UTC)",
