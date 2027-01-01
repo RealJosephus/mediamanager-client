@@ -34,6 +34,49 @@ async function until(description, read) {
   }
 }
 
+// Compare the entire original, but keep binary payloads out of test diagnostics.
+async function verifyPartDownload(t, open, original, part) {
+  const empty = { bytes: 0, total: null, validator: null };
+  const compare = (data, offset) => {
+    const end = offset + data.byteLength;
+    assert.ok(end <= original.length && original.subarray(offset, end).equals(data),
+      'Original bytes differ in part ' + part + ' at [' + offset + ', ' + end + ')');
+    return end;
+  };
+  const finish = async (body, checkpoint) => {
+    let offset = checkpoint.bytes;
+    const replacement = await writeDownloadBody(body, checkpoint, t.signal, async data => {
+      offset = compare(data, offset);
+    });
+    assert.equal(replacement, undefined);
+    assert.equal(offset, original.length);
+  };
+  const full = await openDownloadBody(open, empty, t.signal);
+  await finish(full, { ...empty, total: full.total });
+
+  const pause = new AbortController();
+  const signal = AbortSignal.any([t.signal, pause.signal]);
+  const first = await openDownloadBody(open, empty, signal);
+  const checkpoint = { bytes: 0, total: first.total, validator: first.validator, modified: first.modified };
+  await assert.rejects(writeDownloadBody(first, checkpoint, signal, async block => {
+    checkpoint.bytes = compare(block, 0);
+    pause.abort();
+  }, 16384), { name: 'AbortError' });
+  assert.ok(pause.signal.aborted && checkpoint.bytes > 0 && checkpoint.bytes < original.length);
+  assert.equal(first.body.locked, false);
+  const requests = [];
+  const resumed = await openDownloadBody(request => {
+    requests.push(request.resume?.offset ?? 0);
+    if (request.resume) assert.ok(request.resume.validator === checkpoint.validator);
+    return open(request);
+  }, checkpoint, t.signal);
+  assert.equal(requests[0], checkpoint.validator ? checkpoint.bytes : 0);
+  if (resumed.append) assert.ok(checkpoint.validator && resumed.total === original.length);
+  await finish(resumed, { ...checkpoint, bytes: resumed.append ? checkpoint.bytes : 0, total: resumed.total });
+  t.diagnostic(JSON.stringify({ part, originalBytes: original.length, interruptedAt: checkpoint.bytes,
+    validatedResume: resumed.append, requests: requests.length }));
+}
+
 export async function verifyMovieParts(t, source, paths, types, origin, readItem) {
   const slotId = 'viewer';
   const client = {
@@ -47,6 +90,7 @@ export async function verifyMovieParts(t, source, paths, types, origin, readItem
       return source.videoExtras(id, kind, offset);
     },
   };
+  console.info('Looking up the scanned two-part movie');
   const card = await until('the scanned movie', async () =>
     (await source.browseMovies(title, 0)).entries.find(item => item.title === title));
   const main = await client.details(card.id, undefined, slotId);
@@ -60,16 +104,12 @@ export async function verifyMovieParts(t, source, paths, types, origin, readItem
     assert.deepEqual(files.map(item => item.itemId), plan.map(step => step.id));
     assert.ok(followsDownload(files[0], files[1]));
     for (const [index, item] of files.entries()) {
+      console.info('Checking the original and interrupted download for part', index + 1);
       const mediaSourceId = item.mediaSourceId ?? item.versionId;
       const { url } = await source.downloadSource(item.itemId, item.versionId, mediaSourceId);
       assert.equal(new URL(url).origin, origin);
-      const saved = { bytes: 0, total: null, validator: null };
-      const body = await openDownloadBody(request => source.openDownload(item.itemId, item.versionId, { ...request, mediaSourceId }), saved, child.signal);
-      const chunks = [];
-      await writeDownloadBody(body, { ...saved, total: body.total }, child.signal, async data => {
-        chunks.push(Buffer.from(data));
-      });
-      assert.deepEqual(Buffer.concat(chunks), await readFile(paths[index]));
+      await verifyPartDownload(child, request => source.openDownload(item.itemId, item.versionId, { ...request, mediaSourceId }),
+        await readFile(paths[index]), index + 1);
     }
   });
   const open = async (item, index, position) => {
