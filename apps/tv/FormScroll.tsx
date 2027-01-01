@@ -82,10 +82,14 @@ export function FormScroll({ children }: { children: ReactNode }) {
     return () => { ++generation.current; show.remove(); hide.remove(); };
   }, [update]);
 
+  // The first edit can add a review panel outside the scroll view. A margin
+  // calculated before that layout would briefly collapse the viewport and
+  // cause Android to evict the focused editor mid-keystroke.
+  const contentStyle = overlap ? { ...actionListContent, paddingBottom: actionListContent.padding + overlap } : actionListContent;
   const fields = <ScrollView ref={scroll} keyboardShouldPersistTaps="handled"
     onLayout={Platform.OS === 'android' ? event => { setHeight(event.nativeEvent.layout.height); update(); } : undefined}
     onContentSizeChange={Platform.OS === 'android' ? update : undefined}
-    style={overlap ? { marginBottom: overlap } : undefined} contentContainerStyle={actionListContent}>{children}</ScrollView>;
+    contentContainerStyle={contentStyle}>{children}</ScrollView>;
   return Platform.OS === 'android' ? <View ref={frame} collapsable={false} style={{ flex: 1 }} onLayout={update}
     onFocus={update} onBlur={update}>
     <EditorContext.Provider value={change}>

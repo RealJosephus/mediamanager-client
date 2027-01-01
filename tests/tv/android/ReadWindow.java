@@ -118,6 +118,12 @@ public final class ReadWindow extends Instrumentation {
         xml.attribute(null, "bounds", bounds.toShortString());
         xml.attribute(null, "focusable", Boolean.toString(node.isFocusable()));
         xml.attribute(null, "focused", Boolean.toString(node.isFocused()));
+        if ("android.widget.ScrollView".equals(String.valueOf(node.getClassName()))) {
+            xml.attribute(null, "scroll-forward", Boolean.toString(node.getActionList().contains(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)));
+            xml.attribute(null, "scroll-backward", Boolean.toString(node.getActionList().contains(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)));
+        }
         xml.attribute(null, "checked", Boolean.toString(node.isChecked()));
         if (node.getContentDescription() != null) xml.attribute(null, "content-desc", node.getContentDescription().toString());
         // Verify hardware input without putting even briefly unmasked

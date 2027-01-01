@@ -47,3 +47,18 @@ test('TV form clearance survives fractional display coordinates and follows a ta
   assert.ok(Math.abs(y + height - inputOverlap(screen, y, height, true, taller) - 212) < 0.001);
   assert.equal(inputOverlap(screen, y, height, false, undefined), 0);
 });
+
+test('the first metadata edit preserves the focused row as the change review takes space', () => {
+  const scale = 214 / 160;
+  const screen = 720 / scale, y = 182 / scale;
+  const row = 405 / scale, size = 66 / scale;
+  const keyboard = { screenY: 400 / scale, height: 320 / scale };
+  for (const height of [506 / scale, 320 / scale]) {
+    const padding = inputOverlap(screen, y, height, true, keyboard);
+    const target = inputScrollTarget(row, size, height - padding);
+    // Even the last row can scroll clear of the keyboard using content padding.
+    const offset = Math.min(target, row + size + padding - height);
+    assert.ok(row - offset >= 0);
+    assert.ok(y + row - offset + size <= keyboard.screenY);
+  }
+});

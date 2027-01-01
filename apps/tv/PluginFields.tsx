@@ -122,11 +122,15 @@ const controls = {
     // scroll view. Keep the same layout without that wrapper until Cancel
     // owns focus, including when a confirmation is opened again.
     const Review = focusable ? StatusScroll : ScrollView;
-    const review = <Review nestedScrollEnabled focusable={focusable} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      style={{ maxHeight: reviewHeight(height, form.height), flexGrow: 0, borderRadius: 10, borderWidth: tv.focusRingWidth,
-        borderColor: focused ? light ? '#1d1d1f' : tv.focusRingColor : 'transparent' }}
-      contentContainerStyle={{ padding: 8, gap: 12 }}>{children}</Review>;
-    return form.row ? <View ref={form.row} collapsable={false}>{review}</View> : review;
+    // Keep the focus ring outside the native scroller. Android's arrow
+    // navigation measures the child's bottom, but scroll range uses its
+    // height. An inset child can keep consuming Down at the last line.
+    return <View ref={form.row} collapsable={false}
+      style={{ maxHeight: reviewHeight(height, form.height), borderRadius: 10, borderWidth: tv.focusRingWidth,
+        borderColor: focused ? light ? '#1d1d1f' : tv.focusRingColor : 'transparent' }}>
+      <Review nestedScrollEnabled focusable={focusable} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        style={{ flexGrow: 0, borderRadius: 8 }} contentContainerStyle={{ padding: 8, gap: 12 }}>{children}</Review>
+    </View>;
   },
   Notice: function Notice({ label, text, error }) {
     const { light } = useContext(FormContext);

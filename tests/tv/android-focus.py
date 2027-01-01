@@ -831,7 +831,8 @@ def test_network_library():
     select_button("Edit metadata", scroll=True)
     select_button("Original title", activate=False, scroll=True)
     adb("shell", "input", "text", "Seaside")
-    wait_input("Original title", "Seaside")
+    wait_input("Original title", "Seaside", above_keyboard=True)
+    wait_focus("Original title")
     select_button("Metadata settings", scroll="up")
     select_button("Lock metadata", scroll=True)
     wait_text("Review changes")
@@ -1559,7 +1560,7 @@ def test_cached_media():
 
 def test_books():
     open_saved_library()
-    read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb)
+    read_books(select_button, wait_focus, wait_text, remote, wait_pixel, wait_secret, adb)
     wait_focus("Network television")
 
 
@@ -1630,7 +1631,25 @@ def test_backup_review():
                 break
     else:
         raise AssertionError("The inline review must expose the following action while it has focus")
-    select_button("Copy and verify", scroll=True)
+    # Read to the end using only the remote. Once the native scroll range
+    # is exhausted, a single Down must leave the cards for the action.
+    assert review.get("scroll-forward") == "true", "The fixture must exercise a scrolling preview"
+    deadline = time.monotonic() + 10
+    moved = set()
+    while review.get("scroll-forward") == "true":
+        position = tuple(node.get("bounds") for node in review.iter("node"))
+        if position not in moved:
+            moved.add(position)
+            remote("DPAD_DOWN")
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Could not reach the end of the backup preview: {moved}")
+        review = next((node for node in window() if node.get("focused") == "true"
+                       and node.get("class") == "android.widget.ScrollView" and "evening.zip" in control_label(node)), None)
+        assert review is not None, "Focus left the review before the last line"
+    assert review.get("scroll-backward") == "true"
+    remote("DPAD_DOWN")
+    wait_focus("Copy and verify")
+    remote("DPAD_CENTER")
     wait_focus("Cancel")
     wait_text(r"Copy this ZIP to the displayed folder and verify it\? Existing files will be kept\.")
     remote("DPAD_UP")

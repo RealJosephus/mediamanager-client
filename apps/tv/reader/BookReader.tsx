@@ -149,6 +149,16 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
   const paper = theme.value, light = themeable && paper !== 'dark';
   const margin = { paddingHorizontal: Math.max(insets.paddingHorizontal, width >= 1024 ? 64 : width >= 640 ? 40 : 20),
     paddingVertical: Math.max(insets.paddingVertical, width >= 1024 ? 48 : width >= 640 ? 32 : 20) };
+  const passwordForm = prompt && <View className="gap-2">
+    <Text className="text-ink text-lg">{t(prompt === 'wrong' ? 'library:readerWrongPassword' : 'library:readerPassword')}</Text>
+    <View className="flex-row items-center gap-2">
+      <Action label={t('library:readerUnlock')} press={() => unlock()} disabled={!password} />
+      <TextInput accessibilityLabel={t('library:readerPassword')} secureTextEntry autoFocus autoCapitalize="none" autoCorrect={false} value={password}
+        returnKeyType="go" submitBehavior="blurAndSubmit" onChangeText={setPassword} onSubmitEditing={e => unlock(e.nativeEvent.text)}
+        className="flex-1 bg-stage text-ink rounded-lg p-2 text-lg border-2 border-transparent focus:border-white" />
+      <Action label={t('common:cancel')} press={() => void back()} />
+    </View>
+  </View>;
   return <View style={margin} className="flex-1 gap-2 bg-canvas">
     <Animated.View style={{ flexDirection: 'row', alignItems: 'center', height: 52, paddingHorizontal: 12, gap: 12,
       backgroundColor: light ? paper === 'sepia' ? colors.sepia.canvas : '#ffffff' : colors.dark.canvas, opacity }}>
@@ -161,6 +171,9 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
         : location && !prompt && <Action key="finish" label={t(progress.finished ? 'library:readerFinished' : 'library:readerMarkFinished')}
             light={light} press={progress.finish} disabled={progress.finished || locked} />}
     </Animated.View>
+    {/* Android TV can cover the entire footer with a floating keyboard.
+        Keep the pending PDF session mounted while entering or retrying a password. */}
+    {Platform.OS === 'android' && passwordForm}
     <TVFocusGuideView trapFocusLeft trapFocusRight style={{ flex: 1 }}>
       <Pressable ref={pageButton} focusable={!prompt && !failed} accessible accessibilityRole="button"
         accessibilityState={{ busy }}
@@ -175,16 +188,7 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
         </View>
       </Pressable>
     </TVFocusGuideView>
-    {prompt && <View className="gap-2">
-      <Text className="text-ink text-lg">{t(prompt === 'wrong' ? 'library:readerWrongPassword' : 'library:readerPassword')}</Text>
-      <View className="flex-row items-center gap-2">
-        <Action label={t('library:readerUnlock')} press={() => unlock()} disabled={!password} />
-        <TextInput accessibilityLabel={t('library:readerPassword')} secureTextEntry autoFocus autoCapitalize="none" autoCorrect={false} value={password}
-          returnKeyType="go" submitBehavior="blurAndSubmit" onChangeText={setPassword} onSubmitEditing={e => unlock(e.nativeEvent.text)}
-          className="flex-1 bg-stage text-ink rounded-lg p-2 text-lg border-2 border-transparent focus:border-white" />
-        <Action label={t('common:cancel')} press={() => void back()} />
-      </View>
-    </View>}
+    {Platform.OS !== 'android' && passwordForm}
     {failed && <View className="flex-row gap-3 items-center">
       <Text accessibilityRole="alert" className="text-ink text-lg">{t(failed)}</Text>
       <Action label={t('reader:retryOpen')} preferred press={retry} />

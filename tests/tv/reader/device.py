@@ -1,7 +1,7 @@
 import re
 
 
-def read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb):
+def read_books(select_button, wait_focus, wait_text, remote, wait_pixel, wait_secret, adb):
     select_button("Books")
     titles = ["EPUB chapters", "ZIP comic", "RAR comic", "Solid 7z comic", "Tar comic", "PDF pages"]
     for index, title in enumerate(titles):
@@ -72,8 +72,15 @@ def read_books(select_button, wait_focus, wait_text, remote, wait_pixel, adb):
     wait_focus("Locked PDF")
     for number in [1, 2]:
         remote("DPAD_CENTER")
-        wait_focus("PDF password")
+        wait_secret("PDF password", 0, keyboard_open=True)
+        if number == 1:
+            adb("shell", "input", "text", "wrong")
+            wait_secret("PDF password", 5)
+            remote("ENTER")
+            wait_text(r"Incorrect password\. Enter the PDF password\.")
+            wait_secret("PDF password", 0, keyboard_open=True)
         adb("shell", "input", "text", "reader-fixture")
+        wait_secret("PDF password", len("reader-fixture"))
         remote("ENTER")
         wait_text(f"Page {number} of 2")
         if number == 1:
