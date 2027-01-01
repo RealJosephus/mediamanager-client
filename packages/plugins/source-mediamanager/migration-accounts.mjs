@@ -8,6 +8,37 @@
 /** @typedef {(title:string, lines:(string|Block)[], fields:Field[], next:string,
  * submit:(values:Values) => Page, back?:Back) => Page} Display */
 
+// Navigation and search never select a login. Preserve the exact result
+// page for Back, and accept a choice only from that page's visible rows.
+/** @param {{ accounts:Account[], note:string, label:(account:Account)=>string, tr:(key:string)=>string,
+ * display:Display, back?:Back, choose:(account:Account, previous:Back)=>Page }} options */
+export function chooseEmbyAccount({ accounts, note, label, tr, display, back, choose }) {
+  /** @param {string} filter @param {number} start @returns {Page} */
+  function find(filter, start) {
+    const text = filter.toLowerCase();
+    const matches = text ? accounts.filter(a => a.name.toLowerCase().includes(text) || a.id.toLowerCase().includes(text)) : accounts;
+    const items = matches.slice(start, start + 32);
+    return display('Choose an Emby account', [note, matches.length ?
+      (start + 1) + '–' + (start + items.length) + ' / ' + matches.length : tr('No matching accounts.')], [
+      { kind: 'text', id: 'filter', label: tr('Search by name or ID'), defaultValue: filter },
+      { kind: 'select', id: 'target', label: tr('Choose an Emby account'), required: true,
+        defaultValue: 'search', options: [{ value: 'search', label: tr('Search by name or ID') },
+          ...start ? [{ value: 'previous', label: tr('Previous page') }] : [],
+          ...start + items.length < matches.length ? [{ value: 'next', label: tr('Next page') }] : [],
+          ...items.map(account => ({ value: account.id, label: label(account) }))] },
+    ], 'Continue', values => {
+      const next = typeof values.filter === 'string' ? values.filter.trim() : '';
+      if (next !== filter || values.target === 'search') return find(next, 0);
+      if (values.target === 'previous' && start) return find(filter, start - 32);
+      if (values.target === 'next' && start + items.length < matches.length) return find(filter, start + 32);
+      const target = items.find(a => a.id === values.target);
+      if (!target) throw Error('invalid-setting');
+      return choose(target, () => find(filter, start));
+    }, back);
+  }
+  return find('', 0);
+}
+
 // Keep the schema bounded even if both installations have thousands of
 // users. Only the selected IDs survive a page change. A name is a hint,
 // never authority to move a person's history to another account.
@@ -37,30 +68,6 @@ export function reviewEmbyAccounts({ users, accounts, prior, retry, note, clean,
     if (typeof value === 'string' && byId.has(value)) saved[key] = value;
     else if (byId.get(user.id)?.name === user.name) saved[key] = user.id;
   });
-  /** @param {number} index @param {Account} user @param {string} key @param {string} [filter] @param {number} [start] @returns {Page} */
-  function find(index, user, key, filter = '', start = 0) {
-    const text = filter.toLowerCase();
-    const matches = text ? accounts.filter(a => a.name.toLowerCase().includes(text) || a.id.toLowerCase().includes(text)) : accounts;
-    const items = matches.slice(start, start + 32);
-    return display('Choose an Emby account', [label(user), matches.length ?
-      (start + 1) + '–' + (start + items.length) + ' / ' + matches.length : tr('No matching accounts.')], [
-      { kind: 'text', id: 'filter', label: tr('Search by name or ID'), defaultValue: filter },
-      { kind: 'select', id: 'target', label: tr('Choose an Emby account'), required: true,
-        defaultValue: 'search', options: [{ value: 'search', label: tr('Search by name or ID') },
-          ...start ? [{ value: 'previous', label: tr('Previous page') }] : [],
-          ...start + items.length < matches.length ? [{ value: 'next', label: tr('Next page') }] : [],
-          ...items.map(option)] },
-    ], 'Continue', values => {
-      const next = typeof values.filter === 'string' ? values.filter.trim() : '';
-      if (next !== filter || values.target === 'search') return find(index, user, key, next);
-      if (values.target === 'previous' && start) return find(index, user, key, filter, start - 32);
-      if (values.target === 'next' && start + items.length < matches.length) return find(index, user, key, filter, start + 32);
-      const target = items.find(a => a.id === values.target);
-      if (!target) throw Error('invalid-setting');
-      saved[key] = target.id;
-      return edit(index);
-    }, () => edit(index));
-  }
   /** @param {number} index @param {string} [warning] @returns {Page} */
   function edit(index, warning = '') {
     const start = index * size, group = users.slice(start, start + size);
@@ -87,7 +94,11 @@ export function reviewEmbyAccounts({ users, accounts, prior, retry, note, clean,
           else if (search < 0) search = offset;
         });
         const user = group[search];
-        if (user) return find(index, user, 'user' + (start + search));
+        if (user) return chooseEmbyAccount({ accounts, note: label(user), label, tr, display, back: () => edit(index),
+          choose(target) {
+            saved['user' + (start + search)] = target.id;
+            return edit(index);
+          } });
         /** @type {Map<string, Account>} */
         const used = new Map();
         for (let i = 0; i < start + group.length; i++) {

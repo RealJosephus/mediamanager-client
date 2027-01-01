@@ -4,7 +4,7 @@ import labels from '../media-browser-labels.mjs';
 import access from '../access-labels.mjs';
 import messages from './migration-labels.mjs';
 import { migrationRoute } from './migration-route.mjs';
-import { reviewEmbyAccounts, uploadEmbyAccounts } from './migration-accounts.mjs';
+import { chooseEmbyAccount, reviewEmbyAccounts, uploadEmbyAccounts } from './migration-accounts.mjs';
 import { connectionCopy, serverPage } from '../connection-copy.mjs';
 
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceConnectionPage} Page */
@@ -958,8 +958,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     }, reopenFolders, last);
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan
-   * @param {string} [problem] @param {Values} [prior] @returns {Page} */
-  function review(route, id, plan, problem = '', prior = {}) {
+   * @param {string} [problem] @param {Values} [prior] @param {{ account:Account, back:()=>Page }} [choice] @returns {Page} */
+  function review(route, id, plan, problem = '', prior = {}, choice) {
     reviewed = id;
     const { embyAccounts, managerAccounts: users, storage } = plan;
     if (firstRun && (plan.originalLogins !== true || embyAccounts.length || users.length)) throw Error('response');
@@ -968,9 +968,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const accounts = direction !== 'from-emby' ? embyAccounts :
       admins.length ? admins : embyAccounts.filter(a => a.administrator === undefined);
     if (embyAccounts.length && !accounts.length) return show(3, 'Review on the server', [reason('no-owner')]);
-    const onlyAdmin = direction === 'from-emby' && admins.length === 1 ? admins[0] : undefined;
-    if (direction === 'from-emby' && accounts.length > 1000)
-      return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
+    const fixedOwner = choice?.account ?? (direction === 'from-emby' && admins.length === 1 ? admins[0] : undefined);
+    const findOwner = direction === 'from-emby' && accounts.length > 1 &&
+      (accounts.length > 64 || accounts.reduce((size, account) => size + account.name.length + 3, 0) > 2048);
+    if (direction === 'from-emby' && new Set(accounts.map(a => a.id)).size !== accounts.length) throw Error('response');
     if (users.length && (direction !== 'to-emby' || users.length > accounts.length)) throw Error('response');
     const pagedAccounts = users.length > 12 || users.length > 0 && accounts.length > 64;
     /** @type {Record<string, string>} */
@@ -988,9 +989,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         options: [...selected ? [] : [{ value: 'choose', label: tr('Choose an Emby account'), disabled: true }],
           ...ordered.map(a => ({ label: clean(a.name) + ' · ' + clean(a.id), value: a.id }))] };
     }
-    const current = direction === 'from-emby' ? admins.find(a => a.id === plan.currentOwner) : undefined;
-    const original = admins.filter(a => a.canKeepPassword === true);
-    if (direction === 'from-emby' && accounts.length) {
+    const preserved = admins.filter(a => a.canKeepPassword === true);
+    const current = direction === 'from-emby' ? admins.find(a => a.id === plan.currentOwner && (!choice || choice.account === a)) : undefined;
+    const original = choice ? preserved.filter(a => a === choice.account) : preserved;
+    const roles = tr('These Emby administrators keep their roles. A new password applies only to the selected account.');
+    if (direction === 'from-emby' && accounts.length && (!findOwner || choice)) {
       const chooseLogin = current || original.length > 0;
       if (chooseLogin) {
         const selected = typeof prior.ownerLogin === 'string' ? prior.ownerLogin :
@@ -1000,10 +1003,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           options: [...selected ? [] : [{ value: 'choose', label: tr('Choose an Emby account'), disabled: true }],
             ...current ? [{ value: 'current', label: clean(current.name) + ' · ' + tr('Keep my MediaManager administrator login') }] : [],
             ...original.map(a => ({ value: a.id, label: clean(a.name) + ' · ' + tr('Use the original Emby password') })),
-            { value: 'new', label: (onlyAdmin ? clean(onlyAdmin.name) + ' · ' : '') + tr('Set a new administrator password') }] });
+            { value: 'new', label: (fixedOwner ? clean(fixedOwner.name) + ' · ' : '') + tr('Set a new administrator password') }] });
       }
       const visibleWhen = chooseLogin ? { fieldId: 'ownerLogin', equals: 'new' } : undefined;
-      if (!onlyAdmin) fields.push({ ...person('owner', tr('Administrator'), current), visibleWhen });
+      if (!fixedOwner) fields.push({ ...person('owner', tr('Administrator'), current), visibleWhen });
       fields.push({ id: 'password', label: tr('New password'), kind: 'secret', autocomplete: 'new-password', required: true, visibleWhen },
         { id: 'repeat', label: tr('Repeat new password'), kind: 'secret', autocomplete: 'new-password', confirmSecret: 'password', required: true, visibleWhen });
     }
@@ -1106,10 +1109,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       folderList, mounts,
       pagedAccounts ? { kind: 'fact', label: tr('Account settings'), text: String(users.length) } : '',
       signIn(plan.restoredServerId),
-      onlyAdmin && !current && !original.length ? tr('Administrator') + ' · ' + clean(onlyAdmin.name) : '',
-      direction === 'from-emby' && admins.length > 1 && original.length
-        ? tr('These Emby administrators keep their roles. A new password applies only to the selected account.') + '\n' +
-          original.map(a => '• ' + clean(a.name)).join('\n') : '',
+      choice ? { kind: 'fact', label: tr('Administrator'), text: clean(choice.account.name) + ' · ' + clean(choice.account.id) }
+        : fixedOwner && !current && !original.length ? tr('Administrator') + ' · ' + clean(fixedOwner.name) : '',
+      direction === 'from-emby' && admins.length > 1 && preserved.length
+        ? roles + '\n' + (findOwner ? String(preserved.length) : preserved.map(a => '• ' + clean(a.name)).join('\n')) : '',
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
       reused && returning ? tr('Allow space for the new database and temporary files. Keep the existing database until you verify the result.') +
         '\n' + tr('After handover, only this result will be available. Keep the metadata mounted at the same path.')
@@ -1130,19 +1133,25 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       connectionCopy(...details).description.length > 8192 || summary.filter(Boolean).length > 127);
     const back = route.inbound && locations.length ? () => mapFolders(route, id, plan, '', [], !!paged) : reopenFolders;
     const backLabel = route.inbound && locations.length ? 'Media folders' : 'Folders';
+    // Keep only account choices across validation errors. The next review
+    // always asks for fresh passwords and fresh approval.
+    /** @param {string} message @param {Values} values */
+    const retryReview = (message, values) => review(route, id, plan, message,
+      Object.fromEntries(Object.entries(values).filter(([key]) => /^(?:owner|ownerLogin|user\d+)$/u.test(key))), choice);
     /** @type {Flow['submit']} */
     const execute = async (submitted, signal) => {
       const values = pagedAccounts ? { ...submitted, ...mapped } : submitted;
       if (remote && (plan.wholeInstance ? values.transferInstance : values.transfer) !== true)
-        return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
+        return retryReview(tr('Confirm the SSH destination before sending any data.'), values);
       if (!values.confirm || reused && !values.exclusive || empty && !values.allowEmpty)
-        return review(route, id, plan, reason('confirm'), values);
+        return retryReview(reason('confirm'), values);
       const retain = current && values.ownerLogin === 'current';
       const existing = direction === 'from-emby' && original.find(a => a.id === values.ownerLogin);
       if (direction === 'from-emby' && accounts.length && !retain && !existing) {
+        if ((current || original.length) && values.ownerLogin !== 'new') throw Error('invalid-setting');
         if (typeof values.password !== 'string' || !values.password.trim())
-          return review(route, id, plan, reason('password'), values);
-        if (values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'), values);
+          return retryReview(reason('password'), values);
+        if (values.password !== values.repeat) return retryReview(tr('Passwords do not match.'), values);
       }
       const pairs = users.map((user, i) => {
         const selected = values['user' + i];
@@ -1150,13 +1159,13 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         return [user.id, selected];
       });
       if (new Set(pairs.map(pair => pair[1])).size !== pairs.length)
-        return review(route, id, plan, tr('Choose a different Emby account for each person.'), values);
+        return retryReview(tr('Choose a different Emby account for each person.'), values);
       let accountCursor;
       if (pairs.length > 512) {
         const batch = await uploadEmbyAccounts(id, pairs, signal, send);
         if (batch.problem !== undefined) {
           if (batch.problem === 'changed' && reopenFolders) return reopenFolders(reason('changed'));
-          return review(route, id, plan, batch.problem === 'interrupted'
+          return retryReview(batch.problem === 'interrupted'
             ? tr('The server did not confirm the accounts. Check the connection and try again.')
             : reason(batch.problem), values);
         }
@@ -1172,14 +1181,14 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           ...empty && { allowEmpty: true },
           ...retain ? { keepOwner: true, owner: current.id } : existing ? { useEmbyLogin: true, owner: existing.id } :
             direction === 'from-emby' && accounts.length > 0 && {
-              owner: onlyAdmin?.id ?? values.owner, password: values.password, repeat: values.repeat },
+              owner: fixedOwner?.id ?? values.owner, password: values.password, repeat: values.repeat },
           ...accountCursor ? { accountCursor } : !firstRun && { users: Object.fromEntries(pairs) } }, signal);
         if (started.problem && !started.state && !started.id) {
           running = '';
           delivery = undefined;
           reviewed = id;
           if (['owner', 'password', 'accounts'].includes(started.problem))
-            return review(route, id, plan, reason(started.problem), { ...values, ownerLogin: 'new' });
+            return retryReview(reason(started.problem), { ...values, ownerLogin: 'new' });
           if (reopenFolders && ['changed', 'exists', 'space', 'storage-full', 'postgres-full', 'mounts', 'artwork', 'recovery', 'emby-recovery', 'original-catalog',
             'handoff-artwork', 'receiver', 'receiver-space', 'receiver-generation', 'receiver-destination'].includes(started.problem))
             return reopenFolders(reason(started.problem));
@@ -1199,7 +1208,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       const compact = lines => paged ? lines.filter(line => typeof line === 'string' || !alerts.includes(line))
         .map(line => line === folderList ? count : line) : lines;
       const step = show(3, 'Review migration', compact(summary), fields, fresh ? 'Create server' : 'Start migration', execute);
-      const decision = previous ? navigable(step, paged || pagedAccounts ? 'Previous page' : backLabel, previous) : step;
+      const decision = previous ? navigable(step, paged || pagedAccounts || choice ? 'Previous page' : backLabel, previous) : step;
       if (!firstRun || !decision.schema) return decision;
       const text = connectionCopy(...compact(details)).description;
       if (text.length > 8192) return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
@@ -1207,16 +1216,27 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     }
     /** @param {(() => Page) | undefined} previous @returns {Page} */
     function matchAccounts(previous) {
+      /** @type {Parameters<typeof chooseEmbyAccount>[0]['display']} */
+      const display = (title, lines, inputs, next, proceed, goBack) => {
+        const step = show(3, title, lines, inputs, next, async values => proceed(values));
+        return goBack ? navigable(step, 'Previous page', goBack) : step;
+      };
+      if (findOwner) return chooseEmbyAccount({ accounts, tr, display, back: previous,
+        note: [tr('Administrator'), preserved.length ? roles : ''].filter(Boolean).join('\n'),
+        label(account) {
+          return [clean(account.name), clean(account.id),
+            account === current && tr('Keep my MediaManager administrator login'),
+            preserved.includes(account) && tr('Use the original Emby password')].filter(Boolean).join(' · ');
+        },
+        choose: (account, back) => review(route, id, plan, '', {}, { account, back }) });
       if (!pagedAccounts) return confirmReview(previous);
-      return reviewEmbyAccounts({ users, accounts, prior, retry: !!problem, note: signIn(), clean, tr,
-        back: previous, display(title, lines, inputs, next, proceed, goBack) {
-          const step = show(3, title, lines, inputs, next, async values => proceed(values));
-          return goBack ? navigable(step, 'Previous page', goBack) : step;
-        }, finish(goBack, selections) {
+      return reviewEmbyAccounts({ users, accounts, prior, retry: !!problem, note: signIn(), clean, tr, display,
+        back: previous, finish(goBack, selections) {
           mapped = selections;
           return confirmReview(goBack);
         } });
     }
+    if (choice) return confirmReview(choice.back);
     if (!paged) return matchAccounts(back);
     return readFolders(locations.flatMap((folder, i) => folderBlocks(folder, i, folderText(folder))),
       back, backLabel, matchAccounts, !!problem);

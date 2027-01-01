@@ -694,27 +694,30 @@ test('only a first Emby export needs an installation and the workspace selection
   }
 });
 
+async function embyReview(direction, embyAccounts, managerAccounts = [], currentOwner, firstRun = false, restoredServerId) {
+  const signal = new AbortController().signal;
+  const sent = [];
+  const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+    if (body.action === 'status') return { state: 'idle', workspace: '/local', template: true };
+    if (body.action === 'execute') {
+      sent.push(body);
+      return { id: body.id, direction, state: 'running' };
+    }
+    assert.equal(body.action, 'review');
+    return { id: randomUUID(), plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
+      availableBytes: '1024', managerAccounts, embyAccounts, currentOwner, restoredServerId, originalLogins: firstRun } };
+  }, firstRun);
+  await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
+  const page = await flow.submit({ stopped: true, name: 'new' }, signal);
+  assert.ok(validateUiSchema(page.schema).valid);
+  return { flow, sent, page, schema: page.schema, values: defaultValuesForSchema(page.schema) };
+}
+
 test('Emby account choices use confirmed roles and identities, never the first account or a name alone', async () => {
   const child = { name: 'Child', id: randomUUID() }, owner = { name: 'Owner', id: randomUUID(), administrator: true };
   const other = { name: 'Other', id: randomUUID(), administrator: true };
   const signal = new AbortController().signal;
-  const form = async (direction, embyAccounts, managerAccounts = [], currentOwner, firstRun = false, restoredServerId) => {
-    const sent = [];
-    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
-      if (body.action === 'status') return { state: 'idle', workspace: '/local', template: true };
-      if (body.action === 'execute') {
-        sent.push(body);
-        return { id: body.id, direction, state: 'running' };
-      }
-      assert.equal(body.action, 'review');
-      return { id: randomUUID(), plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
-        availableBytes: '1024', managerAccounts, embyAccounts, currentOwner, restoredServerId, originalLogins: firstRun } };
-    }, firstRun);
-    await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
-    const page = await flow.submit({ stopped: true, name: 'new' }, signal);
-    assert.ok(validateUiSchema(page.schema).valid);
-    return { flow, sent, page, schema: page.schema, values: defaultValuesForSchema(page.schema) };
-  };
+  const form = embyReview;
   const single = await form('from-emby', [child, owner], [], child.id);
   assert.equal(single.values.owner, undefined);
   assert.match(single.page.description, /Administrator · Owner/);
@@ -785,6 +788,71 @@ test('Emby account choices use confirmed roles and identities, never the first a
   assert.deepEqual(paged.sent, []);
   await paged.flow.submit(pluginInputValues(final.schema, { ...defaultValuesForSchema(final.schema), confirm: true }), signal);
   assert.deepEqual(paged.sent[0].users, Object.fromEntries(sources.map((source, i) => [source.id, targets[i].id])));
+});
+
+test('a large Emby import selects a specific administrator before offering that person’s login methods', async () => {
+  const signal = new AbortController().signal;
+  const child = { id: randomUUID(), name: 'Private child', administrator: false, canKeepPassword: true };
+  const admins = Array.from({ length: 1100 }, (_, i) => ({ id: randomUUID(), name: 'Administrator ' + i,
+    administrator: true, canKeepPassword: i > 0 }));
+  const current = admins.at(-1);
+  await assert.rejects(embyReview('from-emby', [...admins, { ...current }]), /response/);
+  for (const login of ['current', current.id]) {
+    const { flow, sent, page } = await embyReview('from-emby', [child, ...admins], [], current.id);
+    let step = page;
+    async function submit(changes) {
+      assert.ok(validateUiSchema(step.schema).valid);
+      assert.ok(JSON.stringify(step.schema).length <= 512 * 1024);
+      step = await flow.submit(pluginInputValues(step.schema, { ...defaultValuesForSchema(step.schema), ...changes }), signal);
+    }
+    assert.equal(step.title, 'Choose an Emby account');
+    assert.equal(defaultValuesForSchema(step.schema).target, 'search');
+    assert.match(step.description, /1–32 \/ 1100/);
+    assert.doesNotMatch(JSON.stringify(step), /Private child/);
+    await assert.rejects(flow.submit({ target: current.id }, signal), /invalid-setting/);
+    await submit({ target: 'next' });
+    assert.match(step.description, /33–64/);
+    await submit({ target: 'previous' });
+    await submit({ filter: child.name });
+    assert.match(step.description, /No matching accounts/);
+    const filter = current.id.toUpperCase();
+    await submit({ filter });
+    await submit({ target: current.id });
+    assert.equal(step.title, 'Review migration');
+    assert.ok(step.description.includes(current.name) && step.description.includes(current.id));
+    assert.throws(() => pluginInputValues(step.schema, defaultValuesForSchema(step.schema)), /Administrator login/);
+    const methods = step.schema.sections[0].fields.find(field => field.id === 'ownerLogin');
+    assert.deepEqual(methods.options.filter(o => !o.disabled).map(o => o.value), ['current', current.id, 'new']);
+    await submit({ navigation: 'back', ownerLogin: 'new', password: 'discard', repeat: 'discard', confirm: true });
+    assert.equal(defaultValuesForSchema(step.schema).filter, filter);
+    assert.doesNotMatch(JSON.stringify(step), /discard/);
+    await submit({ target: current.id });
+    assert.equal(defaultValuesForSchema(step.schema).confirm, false);
+    assert.deepEqual(sent, []);
+    await submit({ ownerLogin: login, password: 'discard', repeat: 'discard', confirm: true });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].owner, current.id);
+    assert.equal(sent[0].keepOwner, login === 'current' ? true : undefined);
+    assert.equal(sent[0].useEmbyLogin, login === current.id ? true : undefined);
+    assert.ok(!('password' in sent[0]) && !('repeat' in sent[0]));
+    await flow.dispose();
+  }
+  const wide = admins.slice(0, 40).map(a => ({ ...a, name: a.name + 'x'.repeat(80) }));
+  const { flow, sent, page } = await embyReview('from-emby', wide, [], wide[1].id);
+  assert.equal(page.title, 'Choose an Emby account');
+  const picked = await flow.submit({ target: wide[0].id }, signal);
+  assert.ok(validateUiSchema(picked.schema).valid);
+  assert.ok(!picked.schema.sections[0].fields.some(f => f.id === 'ownerLogin' || f.id === 'owner'));
+  const retry = await flow.submit({ password: 'secret-one', repeat: 'secret-two', confirm: true }, signal);
+  assert.ok(retry.description.includes(wide[0].id));
+  assert.doesNotMatch(JSON.stringify(retry), /secret-/);
+  assert.equal(defaultValuesForSchema(retry.schema).confirm, false);
+  assert.deepEqual(sent, []);
+  await flow.submit(pluginInputValues(retry.schema, { ...defaultValuesForSchema(retry.schema),
+    password: 'assigned', repeat: 'assigned', confirm: true }), signal);
+  assert.equal(sent[0].owner, wide[0].id);
+  assert.equal(sent[0].password, 'assigned');
+  await flow.dispose();
 });
 
 test('a large Emby account review searches, repairs duplicates across pages and retries an interrupted upload', async () => {
