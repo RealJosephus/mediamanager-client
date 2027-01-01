@@ -72,7 +72,7 @@ export function reviewEmbyAccounts({ users, accounts, prior, retry, note, clean,
       const more = accounts.length > 64;
       const choices = new Set([...(current ? [current] : []), ...hints, ...more ? [] : accounts]);
       return { kind: 'select', id: key, label: label(user) + ' → Emby', required: true,
-        defaultValue: current?.id ?? (more ? 'search' : 'choose'),
+        ...current ? { defaultValue: current.id } : more ? { defaultValue: 'search' } : {},
         options: [...current || more ? [] : [{ value: 'choose', label: tr('Choose an Emby account'), disabled: true }],
           ...Array.from(choices, option), ...more ? [{ value: 'search', label: tr('Find another Emby account') }] : []] };
     });

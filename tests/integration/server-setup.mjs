@@ -770,6 +770,21 @@ test('Emby account choices use confirmed roles and identities, never the first a
   const duplicate = await outbound.flow.submit({ ...outbound.values, confirm: true, user1: owner.id }, signal);
   assert.match(duplicate.description, /different Emby account/);
   assert.equal(defaultValuesForSchema(duplicate.schema).user1, owner.id);
+
+  const targets = Array.from({ length: 13 }, (_, i) => ({ id: randomUUID(), name: 'Viewer ' + i }));
+  const sources = targets.map((account, i) => i % 12 ? account : { ...account, id: randomUUID() });
+  const paged = await form('to-emby', targets, sources);
+  assert.equal(paged.page.title, 'Account settings');
+  assert.throws(() => pluginInputValues(paged.schema, paged.values), /Viewer 0/);
+  const last = await paged.flow.submit(pluginInputValues(paged.schema, { ...paged.values, user0: targets[0].id }), signal);
+  assert.ok(validateUiSchema(last.schema).valid);
+  const unmatched = defaultValuesForSchema(last.schema);
+  assert.throws(() => pluginInputValues(last.schema, unmatched), /Viewer 12/);
+  const final = await paged.flow.submit(pluginInputValues(last.schema, { ...unmatched, user12: targets[12].id }), signal);
+  assert.equal(final.title, 'Review migration');
+  assert.deepEqual(paged.sent, []);
+  await paged.flow.submit(pluginInputValues(final.schema, { ...defaultValuesForSchema(final.schema), confirm: true }), signal);
+  assert.deepEqual(paged.sent[0].users, Object.fromEntries(sources.map((source, i) => [source.id, targets[i].id])));
 });
 
 test('a large Emby account review searches, repairs duplicates across pages and retries an interrupted upload', async () => {
