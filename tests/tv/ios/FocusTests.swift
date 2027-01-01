@@ -440,6 +440,44 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testFreshServerAccess() throws {
+        continueAfterFailure = false
+        let resource = try XCTUnwrap(Bundle(for: FocusTests.self).url(forResource: "tv-access-port", withExtension: "txt"))
+        let port = try String(contentsOf: resource, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let remote = XCUIRemote.shared
+        func enter(_ label: String, _ text: String, secure: Bool = false) {
+            selectButton(label, type: secure ? .secureTextField : .textField)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+            app.typeText(text)
+            remote.press(.menu)
+            let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+            XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 8), .completed, app.debugDescription)
+        }
+        app.launch()
+        XCTAssertTrue(focused("Media library").waitForExistence(timeout: 45), app.debugDescription)
+        remote.press(.select)
+        selectButton("Sign in to MediaManager Server")
+        XCTAssertTrue(focused("Back").waitForExistence(timeout: 10), app.debugDescription)
+        enter("Server URL", "http://127.0.0.1:\(port)/library")
+        selectButton("Set up or recover access")
+        XCTAssertTrue(app.staticTexts["Account recovery"].waitForExistence(timeout: 15), app.debugDescription)
+        enter("Username", "viewer")
+        selectButton("Continue")
+        XCTAssertTrue(app.secureTextFields["Recovery code"].waitForExistence(timeout: 15), app.debugDescription)
+        selectButton("Cancel")
+        XCTAssertTrue(app.textFields["Server URL"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.secureTextFields["Recovery code"].exists)
+        // The original address must survive cancelling the independent form.
+        enter("Username", "viewer")
+        enter("Password", "tv-fixture-password", secure: true)
+        selectButton("Sign in")
+        XCTAssertTrue(focused("Network television").waitForExistence(timeout: 45), app.debugDescription)
+        app.terminate()
+        openLibrary()
+        app.terminate()
+    }
+
+    @MainActor
     func testSignedDirectoryPlaybackAcrossHome() async throws {
         continueAfterFailure = false
         let resource = try XCTUnwrap(Bundle(for: FocusTests.self).url(forResource: "tv-cache-port", withExtension: "txt"))

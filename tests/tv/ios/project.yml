@@ -33,6 +33,8 @@ targets:
         buildPhase: resources
       - path: ../../../.test-output/tvos/tv-cache-port.txt
         buildPhase: resources
+      - path: ../../../.test-output/tvos/tv-access-port.txt
+        buildPhase: resources
     dependencies:
       - target: TestHost
     settings:
