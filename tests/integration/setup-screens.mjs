@@ -43,10 +43,14 @@ export async function setupScreen(page, step, adminTitle, surface) {
 // Keep the initial folder picker and the expanded review as separate frames.
 // On phones the file count can be a full screen below the disclosure.
 export async function metadataScreen(page, source) {
-  const visible = await page.locator('.connection-details[open] p').evaluate(paragraph => {
+  await reviewLine(page, source + '-metadata', 'Metadata files · ');
+  await reviewLine(page, source + '-storage', 'Storage on this server');
+}
+
+async function reviewLine(page, name, label) {
+  const visible = await page.locator('.connection-details[open] p').evaluate((paragraph, label) => {
     const pane = paragraph.closest('.connection-step-content');
     const text = paragraph.firstChild;
-    const label = 'Metadata files · ';
     const start = text?.textContent?.indexOf(label) ?? -1;
     if (!pane || start < 0 || text.nodeType !== Node.TEXT_NODE) return false;
     const range = document.createRange();
@@ -57,9 +61,9 @@ export async function metadataScreen(page, source) {
     const line = range.getBoundingClientRect();
     return line.top >= Math.max(0, bounds.top) && line.bottom <= Math.min(innerHeight, bounds.bottom)
       && line.width > 0 && pane.scrollWidth <= pane.clientWidth + 1;
-  });
-  assert.ok(visible, 'The metadata file count must be readable in the review pane');
-  await setupScreen(page, source + '-metadata');
+  }, label);
+  assert.ok(visible, label + ' must be readable in the review pane');
+  await setupScreen(page, name);
 }
 
 // Visit the unclaimed server before the live import. Looking around, backing

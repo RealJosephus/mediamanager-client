@@ -13,13 +13,14 @@ import { connectionCopy } from '../connection-copy.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
 /** @typedef {{count:number,bytes:string}} DatabaseUsage */
+/** @typedef {{program?:string,folders:{role:string,location:string,path:string}[]}} Preservation */
 /** @typedef {{identityRoot:string, root:string, status:string, ready?:boolean, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
  * databaseBytes?:string,availableBytes:string,estimatedCopyBytes?:string,copySpaceWarning?:boolean,
  * retainedPostgresBytes?:string,retainedEmbyBytes?:string,earlierPostgres?:DatabaseUsage,setupPostgres?:DatabaseUsage,
  * embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,wholeInstance?:boolean,resuming?:boolean,
- * currentOwner?:string,pendingLogins?:number,
+ * currentOwner?:string,pendingLogins?:number,preservation?:Preservation,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
 /** @param {unknown} value */
@@ -106,6 +107,38 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   if (recovering && !firstRun) throw Error('forbidden');
   const returning = direction.startsWith('to-');
   const product = direction.endsWith('jellyfin') ? 'Jellyfin' : 'Emby';
+  /** @param {Preservation | undefined} review */
+  function protection(review) {
+    if (review === undefined) return { notice: '', inventory: '' };
+    const roles = new Map([
+      ['source', tr('Program data')], ['configuration', tr('Configuration')], ['catalog', 'SQLite'],
+      ['metadata', tr('Metadata')], ['destination', tr('New folder')], ['template', 'Emby'],
+      ['templateConfiguration', 'Emby · ' + tr('Configuration')], ['templateCatalog', 'Emby SQLite'],
+      ['templateMetadata', 'Emby · ' + tr('Metadata')],
+    ]);
+    const locations = new Map([
+      ['host', 'Host filesystem'], ['mounted', 'Mounted storage'], ['memory', 'Temporary memory'],
+      ['container', 'Container filesystem'], ['program', 'In the program folder'], ['unknown', 'Unknown'],
+    ]);
+    if (!review || !Array.isArray(review.folders) || review.folders.length > roles.size ||
+      review.program !== undefined && typeof review.program !== 'string') throw Error('response');
+    const inventory = [], risks = [];
+    if (!firstRun && review.program) inventory.push(tr('MediaManager program folder') + '\n' + clean(review.program));
+    for (const folder of review.folders) {
+      const label = roles.get(folder?.role), location = locations.get(folder?.location);
+      if (!label || !location || typeof folder.path !== 'string' || !folder.path.trim()) throw Error('response');
+      roles.delete(folder.role);
+      const entry = label + ' · ' + tr(location);
+      inventory.push(entry + '\n' + clean(folder.path));
+      if (['memory', 'program', 'container', 'unknown'].includes(folder.location)) risks.push(entry);
+    }
+    if (roles.has('destination')) throw Error('response');
+    const notice = [
+      tr('Before uninstalling, check which folders and volumes will be removed. Protect your data, PostgreSQL and keys.'),
+      ...risks, risks.length && tr('Verify persistent storage before removing the program or container.'),
+    ].filter(Boolean).join('\n');
+    return { notice, inventory: inventory.join('\n') };
+  }
   /** @param {Folder} f */
   function mediaPath(f) {
     const original = clean(f.identityRoot), current = clean(f.root);
@@ -632,7 +665,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const destination = { kind: 'path', label: remote ? 'SSH · ' + clean(remote) : tr('New folder'), text: clean(plan.output) };
     /** @type {Block} */
     const available = { kind: 'fact', label: tr('Available space'), text: capacity(plan.availableBytes) };
-    const issues = [warning(problem), warning(copyWarning)];
+    const { notice, inventory: pathsToKeep } = protection(plan.preservation);
+    const issues = [warning(problem), warning(copyWarning), warning(notice)];
     const mounts = !plan.wholeInstance && storage && !storage.ready
       ? warning(tr('Resolve all issues and mount original paths before scanning.')) : '';
     /** @type {(string|Block)[]} */
@@ -646,6 +680,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         : remote ? warning(tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.')) : '',
       plan.resuming ? tr('The receiver will check the existing files before resuming.') : '',
       destination, available, retainedDetails, database, artworkDetails, temporary,
+      pathsToKeep ? { kind: 'path', label: tr('Storage on this server'), text: pathsToKeep } : '',
       !firstRun && copyEstimate ? { kind: 'note', text: copyEstimate } : '',
       route.inbound && (firstRun || !copyEstimate) ? tr('PostgreSQL needs additional space for the imported data, indexes and logs.') : '',
       folders.length ? { kind: 'path', label: tr('Media folders'), text: folders.join('\n') } : '', mounts,

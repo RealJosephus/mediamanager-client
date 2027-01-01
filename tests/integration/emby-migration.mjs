@@ -277,6 +277,7 @@ async function roundTrip(t, populated, runtime) {
       assert.match(await steps.innerText(), again ? /previous MediaManager password/ : /original Emby account/);
       assert.match(await steps.innerText(), /SQLite · /);
       assert.match(await steps.innerText(), /Metadata · /);
+      assert.match(await steps.innerText(), /Before uninstalling/);
       if (populated) {
         assert.match(await steps.innerText(), /Reuse the original metadata folder/);
         assert.match(await steps.innerText(), /No extra copy of the original database or artwork/);
@@ -298,6 +299,13 @@ async function roundTrip(t, populated, runtime) {
       await setupScreen(page, prefix + '-review');
       await steps.locator('details summary').click();
       const details = await steps.innerText();
+      assert.match(details, /Storage on this server/);
+      assert.doesNotMatch(details, /MediaManager program folder/);
+      if (container) {
+        for (const role of ['Program data', 'Configuration', 'SQLite', 'Metadata', 'New folder'])
+          assert.ok(details.includes(role + ' · Mounted storage'), details);
+        assert.doesNotMatch(details, /Container filesystem|Temporary memory/);
+      }
       if (container) assert.ok(details.includes(mediaPath + ' → ' + movies));
       assert.ok(details.includes(artwork ?? join(original, 'metadata')));
       assert.equal(details.includes(join(workspace, destination, 'data/metadata')), !populated);
@@ -434,6 +442,11 @@ async function roundTrip(t, populated, runtime) {
       await button('Review').click();
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       assert.match(await steps.innerText(), /After handover/);
+      assert.match(await steps.innerText(), /MediaManager program folder/);
+      if (container) {
+        assert.match(await steps.innerText(), /MediaManager program folder\s+\/server\b/);
+        assert.match(await steps.innerText(), /Emby SQLite · Mounted storage/);
+      }
       assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB\s+Emby SQLite · [\d.]+ [KMG]iB/);
       assert.match(await steps.innerText(), /PostgreSQL setup databases \(1\) · [\d.]+ [KMG]iB/);
       assert.ok((await steps.innerText()).includes(artwork));

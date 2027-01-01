@@ -311,6 +311,13 @@ test('both local imports reuse one artwork volume and require explicit consent e
           embyAccounts: [], managerAccounts: [], originalLogins: true, metadataMode: 'reuse',
           databaseMode: direction === 'from-emby' ? 'retained-source' : 'reserved-source',
           metadata: '/old/metadata', metadataOutput: '/old/metadata', databaseBytes: String(40 * 2 ** 30),
+          preservation: { program: '/private/server', folders: [
+            { role: 'source', path: '/old', location: 'container' },
+            { role: 'configuration', path: '/old/config', location: 'program' },
+            { role: 'catalog', path: '/old/data', location: 'unknown' },
+            { role: 'metadata', path: '/old/metadata', location: 'mounted' },
+            { role: 'destination', path: '/new', location: 'memory' },
+          ] },
           metadataBytes: String(100 * 2 ** 30), estimatedCopyBytes: '0', copySpaceWarning: false,
           availableBytes: String(60 * 2 ** 30) } };
       }
@@ -327,6 +334,13 @@ test('both local imports reuse one artwork volume and require explicit consent e
     assert.equal(defaultValuesForSchema(recovery.schema).stopped, false);
     const review = await flow.submit(draft, signal);
     assert.match(review.description, /No extra copy of the original database or artwork/);
+    assert.match(review.description, /Program data · Container filesystem/);
+    assert.match(review.description, /Configuration · In the program folder/);
+    assert.match(review.description, /SQLite · Unknown/);
+    assert.match(review.description, /New folder · Temporary memory/);
+    assert.match(review.description, /Verify persistent storage/);
+    assert.match(review.details.text, /Metadata · Mounted storage\n\/old\/metadata/);
+    assert.doesNotMatch(review.details.text, /private\/server/);
     assert.match(review.description, /PostgreSQL/);
     assert.doesNotMatch(review.description, /240\.00 GiB|working copy|may fill this drive/);
     assert.equal(defaultValuesForSchema(review.schema).exclusive, false);
