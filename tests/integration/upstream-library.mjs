@@ -657,7 +657,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       assert.match(String(inventory.values.overview), /uninstaller.*persistent storage/);
       const volumes = Object.keys(inventory.values).filter(id => id.startsWith('volume.'));
       if (kind === 'emby') assert.equal(volumes.length, 0);
-      if (kind === 'jellyfin' && ['10.11.11', '12.4'].includes(version)) {
+      if (kind === 'jellyfin' && ['10.11.11', '12.4', '13.0.0'].includes(version)) {
         assert.ok(volumes.some(id => String(inventory.values[id]).includes('Program data')));
         assert.ok(volumes.some(id => String(inventory.values[id]).includes('Media library')));
       }

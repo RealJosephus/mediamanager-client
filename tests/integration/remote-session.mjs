@@ -3,6 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 
+// In the pinned upstream builds SessionManager stores the full reported
+// queue on stop, but only PlaylistItemId during active playback.
+export function reportsOnlyOccurrence(kind, version) {
+  return kind === 'jellyfin' && /^(?:12\.4|13\.0\.0)(?:\.|$)/.test(version);
+}
+
 export async function connectReceiver({ root, kind, plugin, username, password }) {
   const deviceId = randomUUID(), device = 'Receiver-' + deviceId.slice(0, 8);
   let authenticated, capabilities;
@@ -228,10 +234,8 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
       else playback.SubtitleStreamIndex = index;
       await report('progress');
     }
-    // jellyfin/jellyfin a3b2b9c07f removed the active queue assignment.
-    // 12.4 still reports the selected occurrence and accepts ordered PlayNow.
-    if (controller && kind === 'jellyfin' && /^12\.4(?:\.|$)/.test(version)) {
-      await t.test('Jellyfin 12.4 retains occurrence checks without exposing an active queue', async () => {
+    if (controller && reportsOnlyOccurrence(kind, version)) {
+      await t.test('Jellyfin ' + version + ' retains occurrence checks without exposing an active queue', async () => {
         const remote = async () => {
           const response = await fetch(new URL('Sessions', root), { headers: headers(), signal: AbortSignal.timeout(8000) });
           assert.ok(response.ok);

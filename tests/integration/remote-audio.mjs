@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { musicProfiles } from '../../packages/app-state/src/music-profiles.ts';
 import { changeReceiverQueue } from '../../packages/app-state/src/playback-receiver.ts';
-import { connectReceiver } from './remote-session.mjs';
+import { connectReceiver, reportsOnlyOccurrence } from './remote-session.mjs';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 async function until(read, reason) {
@@ -113,7 +113,7 @@ export async function verifyAudioReceiver(t, { root, kind, version, plugin, user
       }, 'Paused remote audio');
       assert.equal(playing.itemId, first);
       assert.equal(playing.title, media.track.title);
-      if (kind === 'jellyfin' && /^12\.4(?:\.|$)/.test(version)) assert.equal(playing.queue, undefined);
+      if (reportsOnlyOccurrence(kind, version)) assert.equal(playing.queue, undefined);
       else {
         assert.deepEqual(playing.queue, { index: 2, length: 3 });
         const reviewed = await controller.readDeviceQueue(id, playing.revision);

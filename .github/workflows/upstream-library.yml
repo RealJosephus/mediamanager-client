@@ -94,7 +94,7 @@ permissions:
 
 jobs:
   library:
-    name: ${{ matrix.kind }} ${{ matrix.version }}
+    name: ${{ matrix.kind }} ${{ matrix.version }}${{ matrix.build && format(' (development build {0})', matrix.build) || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -113,6 +113,10 @@ jobs:
           - kind: jellyfin
             version: '12.4'
             image: jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+          - kind: jellyfin
+            version: '13.0.0'
+            build: '2026122112'
+            image: jellyfin/jellyfin:2026122112@sha256:ef02eb18e9d3ef14eb5f1a0fd92e195417856bed6df6e5abd30528244257e65c
           - kind: emby
             version: '4.9.1.0'
             image: emby/embyserver@sha256:dfe2866d411fe6de66dad1c6aa756bfbff39a6549e79549b6d335f43da6c6dc8
@@ -221,6 +225,11 @@ jobs:
             -v "$RUNNER_TEMP/music:/music:ro" -v "$RUNNER_TEMP/photos:/photos:ro" -v "$RUNNER_TEMP/series:/series:ro" \
             "${caption_mount[@]}" "$IMAGE"
           echo "SOURCE_ADDRESS=http://$(docker port upstream 8096/tcp)" >> "$GITHUB_ENV"
+          if [[ -n "${{ matrix.build }}" ]]; then
+            build=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' upstream)
+            test "$build" = "${{ matrix.build }}"
+            echo "Testing upstream development build $build from $IMAGE"
+          fi
           if [[ "${{ matrix.kind }}" == jellyfin ]]; then
             echo "SOURCE_PACKAGE_GATEWAY=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.Gateway}}' upstream)" >> "$GITHUB_ENV"
           fi
