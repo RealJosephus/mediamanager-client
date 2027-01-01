@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { readRemoteSubtitle } from '../../packages/libmedia-custom/src/remote-subtitle.ts';
 import { presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 
-function probe(filename, input) {
+export function probeVobSub(filename, input) {
   const { streams, packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_packets',
     '-show_data_hash', 'sha256', '-show_entries', 'stream=index,codec_name:packet=pts_time,stream_index,data_hash',
     '-of', 'json', filename], { input, encoding: 'utf8' }));
@@ -23,7 +23,7 @@ export async function makeLibraryVobSub(root, movie) {
   await writeFile(french, presentationGraphics({ x: 120, y: 120 }));
   const base = movie.slice(0, -4) + '.dvd';
   await writeBilingualVobSub(english, french, base + '.idx', base + '.sub');
-  const packets = probe(base + '.idx');
+  const packets = probeVobSub(base + '.idx');
   assert.equal(packets.length, 2);
   assert.notDeepEqual(packets[0], packets[1]);
   await rename(base + '.sub', base + '.SuB');
@@ -46,7 +46,7 @@ export async function verifyLibraryVobSub(t, viewer, id, types, packets) {
       assert.ok([401, 403].includes((await fetch(url)).status));
       const file = await readRemoteSubtitle(track.url, track.format, t.signal, stream.rangeHeaders);
       const bytes = Buffer.from(await file.arrayBuffer());
-      assert.deepEqual(probe('pipe:0', bytes), [packets[index]]);
+      assert.deepEqual(probeVobSub('pipe:0', bytes), [packets[index]]);
       const slice = await fetch(track.url, { headers: { Range: 'bytes=8-47' } });
       assert.equal(slice.status, 206);
       assert.deepEqual(Buffer.from(await slice.arrayBuffer()), bytes.subarray(8, 48));

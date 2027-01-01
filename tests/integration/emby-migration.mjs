@@ -17,6 +17,8 @@ import { librarySettings } from '../browser/library-controls.mjs';
 import { watchHandoff } from './handoff-space.mjs';
 import { artworkSamples, assertArtwork } from './artwork.mjs';
 import { nativeEmby } from './native-emby.mjs';
+import { probeVobSub } from './library-vobsub.mjs';
+import { presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 
 const image = 'emby/embyserver:latest';
 // Keep identifiers, paths, account settings and raw comparison data in
@@ -139,7 +141,7 @@ const imdbId = 'tt0000510';
 const plot = 'A winter walk above the lake.';
 const startingTicks = 120 * 10_000_000;
 const returningTicks = 150 * 10_000_000;
-async function createFilm(movies) {
+async function createFilm(movies, bitmapWork) {
   const folder = join(movies, 'Winter (2026)');
   await mkdir(folder, { recursive: true });
   const film = join(folder, 'Winter (2026).webm'), nfo = join(folder, 'movie.nfo');
@@ -152,7 +154,37 @@ async function createFilm(movies) {
   const captions = join(folder, 'Winter (2026).eng.srt');
   await writeFile(captions, '1\r\n00:01:59,000 --> 00:02:12,000\r\nAbove the lake.\r\n\r\n' +
     '2\r\n00:02:29,000 --> 00:02:42,000\r\nOver the ridge.\r\n');
-  return [film, nfo, captions];
+  const files = [film, nfo, captions];
+  if (bitmapWork) {
+    const english = join(bitmapWork, 'dialogue.sup'), french = join(bitmapWork, 'commentary.sup');
+    await writeFile(english, presentationGraphics());
+    await writeFile(french, presentationGraphics({ x: 120, y: 120 }));
+    const idx = join(folder, 'Winter (2026).idx'), sub = join(folder, 'Winter (2026).sub');
+    await writeBilingualVobSub(english, french, idx, sub);
+    files.push(idx, sub);
+  }
+  return files;
+}
+
+function bitmapStreams(item) {
+  const tracks = item.MediaSources[0].MediaStreams ?? item.MediaStreams;
+  const external = tracks.filter(track => track.IsExternal && track.Type === 'Subtitle');
+  const dvd = external.filter(track => /^(?:dvd_?sub(?:title)?|vobsub)$/iu.test(track.Codec));
+  assert.ok(dvd.length, 'Missing external VobSub. Subtitle codecs: ' + external.map(row => row.Codec).join(', '));
+  return dvd.map(({ Index, Language, Codec }) => ({ Index, Language, Codec }));
+}
+
+async function verifyBitmapStreams(request, item, expected, packets) {
+  const tracks = bitmapStreams(item);
+  assert.deepEqual(tracks, expected);
+  const source = item.MediaSources[0].Id;
+  assert.ok(source);
+  for (const [position, track] of tracks.entries()) {
+    const response = await request('Videos/' + item.Id + '/' + source + '/Subtitles/' + track.Index + '/0/Stream.dvdsub');
+    assert.equal(response.status, 200);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual(probeVobSub('pipe:0', bytes), [packets[position]]);
+  }
 }
 async function movieItem(request, user) {
   for (let attempt = 0; attempt < 75; attempt++) {
@@ -316,7 +348,16 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     t.after(() => rm(artworkSource, { recursive: true, force: true }));
     assert.notEqual((await stat(artworkSource)).dev, (await stat(workspace)).dev);
   }
-  const resources = populated ? await createFilm(movies) : [];
+  // Keep the text-only case on every release too. Exercise the original
+  // bilingual sidecars on both native releases and the split Docker mounts.
+  const bitmap = separate || !!release && !runtime;
+  const resources = populated ? await createFilm(movies, bitmap ? workspace : undefined) : [];
+  const bitmapIndex = resources.find(file => file.endsWith('.idx'));
+  const packets = bitmapIndex && probeVobSub(bitmapIndex);
+  if (packets) {
+    assert.equal(packets.length, 2);
+    assert.notDeepEqual(packets[0], packets[1]);
+  }
   if (release) {
     for (const file of resources) await chmod(file, 0o444);
     await chmod(dirname(resources[0]), 0o555);
@@ -402,6 +443,11 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     await request('System/Configuration', { ...config, ...serverSettings });
     checkServerSettings(await (await request('System/Configuration')).json());
     if (populated) sourceMovie = await seedLibrary(request, account, mediaPath);
+    if (packets) {
+      sourceMovie.bitmap = bitmapStreams(await movieItem(request, account));
+      t.diagnostic('Original Emby VobSub tracks ' + JSON.stringify(sourceMovie.bitmap));
+      assert.equal(sourceMovie.bitmap.length, packets.length);
+    }
     const reader = await (await request('Users/New', { Name: 'Reader' })).json();
     readerId = reader.Id;
     await request('Users/' + reader.Id + '/Password', { NewPw: readerPassword });
@@ -602,6 +648,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         else managerFilmId = item.Id;
         assert.equal(item.Path, moviePath);
         await filmMetadata(request, result.User, item, again);
+        if (packets) await verifyBitmapStreams(request, item, sourceMovie.bitmap, packets);
         if (container) {
           const definition = JSON.parse(await readFile(target.storageConfigurationPath, 'utf8'));
           assert.equal(definition.prefixes[0].identityRoot, mediaPath);
@@ -632,7 +679,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
               }
               await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
               await sheet.getByRole('button', { name: /^Subtitles / }).click();
-              await tab.getByRole('option', { name: /English|\beng\b|\bSRT\b/i }).click();
+              await tab.getByRole('option', { name: packets ? /\b(?:SRT|SubRip)\b/i : /English|\beng\b|\bSRT\b/i }).click();
             },
           });
         if (!again) {
@@ -946,6 +993,10 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       assert.equal(item.Id, sourceMovie.id);
       assert.equal(item.Path, moviePath);
       await filmMetadata(request, user, item, true);
+      if (packets) {
+        assert.deepEqual(bitmapStreams(item), sourceMovie.bitmap);
+        assert.deepEqual(probeVobSub(bitmapIndex), packets);
+      }
       assert.ok((await posterPixels(request, item)).equals(updatedPoster), 'The returned poster changed');
       await backdrops(request, item, sourceMovie.images.toReversed());
       await request('Items/' + item.Id + '/Images/Backdrop/1/Delete', {});
@@ -985,6 +1036,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
             const item = await movieItem(request, account);
             assert.equal(item.Id, reopenedMovie.Id);
             await filmMetadata(request, account, item, true);
+            if (packets) await verifyBitmapStreams(request, item, sourceMovie.bitmap, packets);
             assert.equal(item.Path, moviePath);
             assert.equal(item.UserData.IsFavorite, true);
             assert.equal(item.UserData.PlaybackPositionTicks, played);

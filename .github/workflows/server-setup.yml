@@ -21,6 +21,8 @@ on:
       - 'tests/integration/first-storage.mjs'
       - 'tests/integration/setup-screens.mjs'
       - 'tests/integration/emby-migration.mjs'
+      - 'tests/integration/library-vobsub.mjs'
+      - 'tests/subtitles/bitmap-fixture.mjs'
       - 'tests/integration/native-emby.mjs'
       - 'tests/integration/artwork.mjs'
       - 'tests/integration/handoff-space.mjs'
