@@ -10,7 +10,16 @@ Declare `deviceSignIn` and implement `beginDeviceSignIn(values, context)`. Retur
 
 Source manifests can declare an optional `serverProbe.info.setupComplete` response field name. Only a public, unambiguous product match with a literal boolean `false` suggests initial setup. Declare `connectionFlow` and implement `beginConnectionFlow` to handle the request. Recheck server identity and current setup state in the flow before making any change. An optional `progress` on a connection page carries up to eight translated `labels` and the zero-based `current` index. Subpages can share a milestone.
 
-To offer a short list of entry points, set `choiceButtons: true` on a page with one section and a single required `select`. Give it two to six enabled options with translated labels, each at most 128 characters. Leave out visibility conditions. The host renders one button per option and submits only the chosen value with the current page revision. Use the subsequent page to review any changes before writing.
+Use a descriptive `title` for the current task. The web and TV clients use the regular application header. They accept milestone data without drawing a step navigator. Put essential decisions, permissions and warnings in the description or fields. A translated `details` label and text can hold additional paths and settings for review.
+
+To offer a short list of entry points, set `choiceButtons: true` on a page with one section and a single required `select`. Give it two to six enabled options with translated labels, each at most 128 characters. Leave out visibility conditions. The host submits only the chosen value with the current page revision. Use the subsequent page to review any changes before writing.
+
+- Set `backChoice` to an existing option value to put that action in the header. Its label names the destination. The action must leave the page without committing changes.
+- Optional `choiceHints` follow the exact option order. Use the SDK icon names and a short translated description. At most one option can be primary. Omit descriptions from primary and back actions, and keep the two actions distinct.
+- For a form with inputs, set `formButtons: true` and start the only section with a required two-option select. Default to the first option for submission. The second option goes back. Set every other field's `visibleWhen` to the first option. Use `conditions` for additional visibility rules. The back action receives only its selection.
+- For a password pair, use required single-line `secret` fields with `autocomplete: "new-password"`. Set the second field's `confirmSecret` to the first field's ID in the same section. Leave both defaults unset. The host checks both active fields before submitting. Verify the values again inside the plugin before a write.
+
+Use optional `blocks` to structure the description. Each block contains a kind, text and optional label. Join a label and its text with one newline and join blocks with two newlines. The result must equal `description` so clients without formatting see the same information. A leading identity can appear in the dialog subtitle.
 
 After verifying that the intended server is ready at the original address, a standalone flow can finish with `{ title, returnToSignIn: true }`. The host closes the flow and redisplays the existing sign-in form. This cannot change the address, authenticate the user or supply credentials. Initial pages and authenticated administration guides cannot request this transition.
 
