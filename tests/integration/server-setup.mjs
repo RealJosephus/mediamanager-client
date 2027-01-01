@@ -958,6 +958,18 @@ test('all guide translations cover the same offline instructions and command exa
   assert.match(guide.steps.stream.example, /db:send .*--expect-server-id ID" \| npm --silent run db:receive .*--expect-server-id ID$/);
 });
 
+// A plugin can finish its request and close its worker before the click
+// settles. Read the actual browser response as soon as its headers arrive.
+async function readSubmission(page, base, path, action) {
+  const response = await page.waitForResponse(item => {
+    const url = new URL(item.url()), request = item.request();
+    return url.origin === base && url.pathname === path && request.method() === 'POST'
+      && (!action || request.postDataJSON().action === action);
+  });
+  assert.equal(response.status(), 200);
+  return response.json();
+}
+
 async function openServerManager(page) {
   await librarySettings(page, 1).click();
   // The empty library has a second shortcut behind the settings dialog.
@@ -1311,11 +1323,10 @@ async function blankSetup(t, mode) {
       assert.ok(confirmation.includes(item), confirmation);
     if (!repeat) await setupScreen(creator, 'offsite-confirm', 'Review the selected archive and destination');
     const [copy] = await Promise.all([
-      creator.waitForResponse(response => new URL(response.url()).pathname === '/Backup/Export' && response.request().method() === 'POST'),
+      readSubmission(creator, base, '/Backup/Export'),
       dialog.getByRole('button', { name: 'Copy and verify', exact: true }).click(),
     ]);
-    assert.equal(copy.status(), 200);
-    assert.deepEqual(await copy.json(), { ArchiveFileName: archiveName, Bytes: String(original.length), Sha256: sha256, AlreadyPresent: repeat });
+    assert.deepEqual(copy, { ArchiveFileName: archiveName, Bytes: String(original.length), Sha256: sha256, AlreadyPresent: repeat });
     await creator.getByText(repeat ? 'Existing copy verified.' : 'Backup copied and verified.', { exact: true }).waitFor();
     // The result arrives before the refreshed form replaces the previous
     // receipt. Wait for the new form to accept input before inspecting it.
@@ -2058,12 +2069,11 @@ test('production setup from the client survives a stopped database export and a 
           await consent.click();
           await outage.click();
           await change();
-          const refused = page.waitForResponse(response => new URL(response.url()).pathname === endpoint &&
-            response.request().method() === 'POST' && response.request().postDataJSON().action === 'execute');
-          await button('Start migration').click();
-          const rejection = await refused;
-          assert.equal(rejection.status(), 200);
-          assert.deepEqual(await rejection.json(), { problem });
+          const [rejection] = await Promise.all([
+            readSubmission(page, base, endpoint, 'execute'),
+            button('Start migration').click(),
+          ]);
+          assert.deepEqual(rejection, { problem });
           await steps.getByRole('heading', { name: 'Folders', exact: true }).waitFor();
           assert.match(await steps.innerText(), message);
           assert.deepEqual(await readdir(receiver.volume), []);
