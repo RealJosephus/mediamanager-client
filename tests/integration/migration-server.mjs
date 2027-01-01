@@ -23,7 +23,7 @@ export async function verifyRemoval(docker, name) {
 
 // Mount the same tested build in each disposable container. The volume holding
 // the server is writable. Movies, stopped catalogs and SSH keys are read-only.
-function containerServer(env, args, managed, { image, movies, artwork, catalogs = [], ssh }) {
+function containerServer(env, args, managed, { image, movies, movieTarget = movies, artwork, catalogs = [], ssh }) {
   const name = 'manager-setup-' + randomUUID();
   const bind = (source, target = source, readOnly = true) => ['--mount',
     'type=bind,source=' + source + ',target=' + target + (readOnly ? ',readonly' : '')];
@@ -40,14 +40,14 @@ function containerServer(env, args, managed, { image, movies, artwork, catalogs 
     '--tmpfs', '/tmp:rw,nosuid,nodev', '--workdir', '/server', '--env', 'HOME=/tmp',
     ...bind(env.MEDIAMANAGER_SERVER_ROOT, '/server'), ...bind(env.MEDIAMANAGER_WEB_DIR, '/web'),
     '--env', 'MEDIAMANAGER_WEB_DIR=/web', ...variables.filter(key => env[key]).flatMap(key => ['--env', key]),
-    ...writable.flatMap(folder => bind(folder, folder, false)), ...readOnly.flatMap(folder => bind(folder)),
+    ...writable.flatMap(folder => bind(folder, folder, false)), ...readOnly.flatMap(folder => bind(folder, folder === movies ? movieTarget : folder)),
     image, 'node', ...args], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   return {
     child,
     async verify() {
       const mounts = JSON.parse(invoke('inspect', '--format', '{{json .Mounts}}', name));
       for (const root of [...writable, ...readOnly]) {
-        const mount = mounts.find(entry => entry.Destination === root);
+        const mount = mounts.find(entry => entry.Destination === (root === movies ? movieTarget : root));
         assert.equal(mount?.Source, root);
         assert.equal(mount.RW, writable.includes(root));
       }

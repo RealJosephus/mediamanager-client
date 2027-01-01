@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
+import { verifyFirstStorage } from './first-storage.mjs';
 import { makeSeriesFixture } from './series.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { receiverFixture, transferImage } from './ssh-receiver.mjs';
@@ -1057,6 +1058,8 @@ test('the administrator can skip the first library and connect a folder after si
   { timeout: 120000 }, t => blankSetup(t, 'later'));
 test('a concurrent library with a different type preserves the draft across a second disconnection',
   { timeout: 120000 }, t => blankSetup(t, 'conflict'));
+test('a container rejects the unmapped host path and incorrect WebDAV credentials before opening both read-only roots',
+  { timeout: 300000 }, t => blankSetup(t, 'network'));
 
 async function blankSetup(t, mode) {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
@@ -1066,7 +1069,8 @@ async function blankSetup(t, mode) {
   const { PostgresDatabase } = await server('src/database/postgres.js');
   const { dropPostgresTestDatabase } = await server('tests/database/postgres-fixture.ts');
   const work = await realpath(await mkdtemp(join(tmpdir(), 'mm-blank-')));
-  const instance = join(work, 'instance'), media = join(work, 'Films');
+  const firstData = mode === 'network' ? join(work, 'managed') : undefined;
+  const instance = join(firstData ?? work, 'instance'), media = join(work, 'Films');
   const offsite = join(work, 'backup-target');
   await mkdir(offsite);
   const schema = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
@@ -1092,6 +1096,7 @@ async function blankSetup(t, mode) {
     await rm(work, { recursive: true, force: true });
   });
   await mkdir(media);
+  if (firstData) await mkdir(firstData);
   if (mode === 'conflict') {
     const storage = JSON.parse(guide.steps.storage.example);
     storage.instances[0].config.root = media;
@@ -1102,7 +1107,8 @@ async function blankSetup(t, mode) {
     await mkdir(join(media, 'Features'));
   }
   await prepareInstance(['--new', instance, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', schema], env);
-  running = await migrationServer(t, mode === 'connect' ? await firstScanEnvironment(work, env) : env);
+  const container = firstData && { image: transferImage(), movies: media, movieTarget: '/films' };
+  running = await migrationServer(t, mode === 'connect' ? await firstScanEnvironment(work, env) : env, firstData, 0, false, container);
   const context = await browser.newContext({ locale: 'en-US', viewport: { width: 360, height: 640 } });
   if (mode === 'later') await t.test('closing the administrator form discards unsubmitted credentials in the same profile', async () => {
     const abandoned = await context.newPage();
@@ -1236,6 +1242,13 @@ async function blankSetup(t, mode) {
     assert.equal(await control('Scan all libraries').count(), 0);
     await setupScreen(page, 'empty-libraries', 'Media libraries');
     await control('Connect a folder').click();
+    const missing = join(media, 'not-mounted');
+    await page.getByLabel('Server folder', { exact: true }).fill(missing);
+    await control('Check access and connect read-only').click();
+    await confirm('Check access and connect read-only').click();
+    await page.getByText(/Folder not found.*inside the container/).first().waitFor();
+    assert.equal(await page.getByLabel('Server folder', { exact: true }).inputValue(), missing);
+    await setupScreen(page, 'admin-missing-folder', 'Connect a folder');
     await page.getByLabel('Server folder', { exact: true }).fill(media);
     await control('Check access and connect read-only').click();
     await confirm('Check access and connect read-only').click();
@@ -1249,7 +1262,7 @@ async function blankSetup(t, mode) {
     await confirm('Add library').click();
     await control('After login').waitFor();
     await control('Library scans').waitFor();
-    assert.equal(writes.filter(path => path === '/Storage/Management').length, 1);
+    assert.equal(writes.filter(path => path === '/Storage/Management').length, 2);
     assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
     return;
   }
@@ -1257,6 +1270,21 @@ async function blankSetup(t, mode) {
     button('Create administrator and connect a folder'));
   await steps.getByRole('heading', { name: 'Connect a folder' }).waitFor();
   assert.ok(writes.indexOf('/Users/AuthenticateByName') > writes.indexOf('/Startup/Complete'));
+  if (container) {
+    const { startActualWebDav } = await server('tests/storage/helpers/actual-webdav.ts');
+    const dav = await startActualWebDav({ evidenceDirectory: process.env.MM_SETUP_SCREENSHOTS });
+    try {
+      await verifyFirstStorage({ page, button, field, steps, writes, administrator, password, dav, container, base: running.base,
+        async restart() {
+          const port = Number(new URL(running.base).port);
+          await running.close();
+          running = undefined;
+          running = await migrationServer(t, env, firstData, port, true, container);
+          return running.base;
+        } });
+    } finally { await dav.stop(); }
+    return;
+  }
   await setupScreen(page, 'connect-folder');
   await button('Back to libraries').evaluate(button => {
     const header = button.closest('.library-page-head');
@@ -1269,7 +1297,7 @@ async function blankSetup(t, mode) {
   await local.click();
   await field('Server folder').fill(join(media, 'missing'));
   await button('Check access and connect read-only').click();
-  await steps.getByText(/The server cannot read this folder/).waitFor();
+  await steps.getByText(/Folder not found.*inside the container/).waitFor();
   assert.equal(await field('Server folder').inputValue(), join(media, 'missing'));
   await setupScreen(page, 'local-folder');
   await field('Server folder').fill(media);

@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setupScreen } from './setup-screens.mjs';
+
+async function clip(root, name, color) {
+  const file = join(root, name);
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':size=320x180:rate=5',
+    '-t', '12', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '5', file]);
+  return readFile(file);
+}
+
+export async function verifyFirstStorage({ page, steps, button, field, writes, administrator, password, dav, container, base, restart }) {
+  const { movies, movieTarget } = container;
+  const local = 'Mountain (2025).webm', network = 'Ocean (2026).webm';
+  const diskBytes = await clip(movies, local, 'orange');
+  const networkBytes = await clip(dav.media, network, 'blue');
+  const rejected = randomUUID();
+  const secrets = [rejected, dav.password, dav.authorization];
+  const privateValuesAbsent = value => secrets.every(secret => !JSON.stringify(value).includes(secret));
+  const read = async (path, token = administrator.AccessToken) => {
+    const response = await fetch(base + path, { headers: { Authorization: 'MediaBrowser Token="' + token + '"' } });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.ok(privateValuesAbsent(result));
+    return result;
+  };
+  const settings = '/Storage/Management';
+  const original = await read(settings);
+  const submit = button('Check access and connect read-only');
+  await button('Local folder').click();
+  await field('Server folder').fill(movies);
+  await submit.click();
+  await steps.getByText(/Folder not found.*inside the container/).waitFor();
+  assert.equal(await field('Server folder').inputValue(), movies);
+  assert.equal((await read(settings)).revision, original.revision);
+  await setupScreen(page, 'container-host-folder-rejected');
+  await field('Server folder').fill(movieTarget);
+  await submit.click();
+  await button('Use this folder').waitFor();
+  const mounted = await read(settings);
+  assert.notEqual(mounted.revision, original.revision);
+  assert.deepEqual(mounted.mounts.filter(row => row.purpose === 'library').map(row => row.identityRoot), [movieTarget]);
+  await button('Back to libraries').click();
+  await button('Connect a folder').click();
+  await button('WebDAV').click();
+  await field('Server URL').fill(dav.baseUrl);
+  await field('Username').fill(dav.username);
+  await field('Password').fill(rejected);
+  await submit.click();
+  await steps.getByText(/Storage sign-in failed/).waitFor();
+  assert.equal(await field('Server URL').inputValue(), dav.baseUrl);
+  assert.equal(await field('Username').inputValue(), dav.username);
+  assert.equal((await field('Password').inputValue()).length, 0);
+  assert.equal((await read(settings)).revision, mounted.revision);
+  assert.equal((await read('/Library/VirtualFolders')).length, 0);
+  assert.ok(privateValuesAbsent(await page.context().storageState({ indexedDB: true })));
+  await setupScreen(page, 'webdav-access-rejected');
+
+  await field('Password').fill(dav.password);
+  await submit.click();
+  await button('Use this folder').click();
+  const saved = await read(settings);
+  const web = saved.instances.find(row => row.type === 'webdav');
+  assert.ok(web?.available && web.assigned.includes('password'));
+  const remote = saved.mounts.find(row => row.instanceId === web.id && row.purpose === 'library')?.identityRoot;
+  assert.ok(remote && remote !== movieTarget);
+  assert.equal(await field('Media folder').inputValue(), remote);
+  await field('Library name').fill('Two roots');
+  await field('Add folder').fill(movieTarget);
+  await button('Add library').click();
+  await button('Save changes').click();
+  const complete = steps.getByRole('heading', { name: 'Server setup complete' });
+  const ready = steps.getByText(/Two roots · Scan complete · Media found · 2/);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    await complete.waitFor();
+    if (await ready.count()) break;
+    await page.waitForTimeout(500);
+    await button('Check scan status').click();
+  }
+  await ready.waitFor();
+  assert.ok(privateValuesAbsent(await page.context().storageState({ indexedDB: true })));
+  assert.ok(privateValuesAbsent(await page.evaluate(() => JSON.stringify(sessionStorage))));
+  assert.equal(writes.filter(path => path === settings).length, 4);
+  assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
+  await setupScreen(page, 'webdav-container-library');
+  await button('Continue to sign in').click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+
+  base = await restart();
+  const login = await fetch(base + '/Users/AuthenticateByName', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Readback", Device="Browser", DeviceId="remount", Version="1"' },
+    body: JSON.stringify({ Username: 'Owner', Pw: password }) });
+  assert.equal(login.status, 200);
+  const { AccessToken, ServerId, User } = await login.json();
+  assert.equal(ServerId, administrator.ServerId);
+  assert.equal(User.Id, administrator.User.Id);
+  const mounts = (await read(settings, AccessToken)).mounts.filter(row => row.purpose === 'library');
+  assert.deepEqual(mounts.map(row => row.identityRoot).sort(), [movieTarget, remote].sort());
+  for (const mount of mounts) assert.deepEqual(mount.writes, []);
+  const library = (await read('/Library/VirtualFolders', AccessToken)).find(row => row.Name === 'Two roots');
+  assert.deepEqual(library?.Locations.sort(), [movieTarget, remote].sort());
+  const { Items } = await read('/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path', AccessToken);
+  for (const [file, bytes] of [[join(movieTarget, local), diskBytes], [join(remote, network), networkBytes]]) {
+    const item = Items.find(row => row.Path === file);
+    assert.ok(item?.Id, file);
+    const stream = await fetch(base + '/Videos/' + item.Id + '/stream?Static=true',
+      { headers: { Authorization: 'MediaBrowser Token="' + AccessToken + '"' } });
+    assert.equal(stream.status, 200);
+    assert.deepEqual(Buffer.from(await stream.arrayBuffer()), bytes);
+  }
+}

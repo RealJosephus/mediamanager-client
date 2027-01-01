@@ -11,7 +11,7 @@ import { connectionCopy, connectionIdentity } from './connection-copy.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{authenticate(id: string, username: string, password: string, signal: AbortSignal): Promise<void>,
  * providers(signal: AbortSignal): Promise<{options: {value:string,label:string}[],
- * open(type:string):Promise<{fields:Field[],save(input:Values, signal:AbortSignal):Promise<string>}>}>}} StorageSetup */
+ * open(type:string):Promise<{fields:Field[],problem?(error:unknown):string|undefined,save(input:Values, signal:AbortSignal):Promise<string>}>}>}} StorageSetup */
 /** @typedef {{ request: import('./media-browser-admin.mjs').AdminRequest, info: Info,
  *   family: import('./media-browser-access.mjs').Family, tr: ReturnType<typeof import('./localize.mjs').localize>, target: string,
  *   storage?:StorageSetup, chooseSetup?: (resume: () => Page) => Page, identify(signal: AbortSignal, progress?: boolean): Promise<Info>,
@@ -507,7 +507,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
               return libraryPage(tr('This connection has changed. Check the saved folders before continuing.'));
             }
             const safe = Object.fromEntries(editor.fields.filter(field => field.kind !== 'secret').map(field => [field.id, values[field.id]]));
-            return edit(safe, tr('The server cannot read this folder. Check the mount and permissions.'));
+            return edit(safe, editor.problem?.(error) ?? tr('The server cannot read this folder. Check the mount and permissions.'));
           }
           noMounts = false;
           return browse([root], next);

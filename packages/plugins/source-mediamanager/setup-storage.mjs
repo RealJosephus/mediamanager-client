@@ -10,6 +10,20 @@ import storage from './storage-labels.mjs';
 /** @typedef {import('../media-browser-access.mjs').Field} Field */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 
+const problems = new Map([
+  ['storage_login', 'Storage sign-in failed. Check the credentials and try again.'],
+  ['storage_access', 'Allow the server to list this folder and read its files.'],
+  ['storage_path', 'Folder not found. Check the path on the server or inside the container.'],
+  ['storage_unavailable', 'Cannot reach storage. Check the address and network connection.'],
+]);
+
+/** @param {unknown} error @param {(key:string) => string} tr */
+export function folderProblem(error, tr) {
+  const { status, reason } = /** @type {{status?:number,reason?:string}} */ (error ?? {});
+  const message = status === 422 && reason && problems.get(reason);
+  return message ? tr(message) : undefined;
+}
+
 /** @param {import('./storage-model.mjs').Management} data @param {string} type
  * @param {ReturnType<typeof localize>} tr @param {string} locale */
 export async function folderConnection(data, type, tr, locale) {
@@ -97,7 +111,7 @@ export function setupStorage(request, locale, setToken) {
         if (!verify(current)) throw Error('configuration-changed');
         return root;
       }
-      return { fields, save };
+      return { fields, save, problem: (/** @type {unknown} */ error) => folderProblem(error, tr) };
     }
     return { options, open };
   }

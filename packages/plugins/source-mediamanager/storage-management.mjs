@@ -2,7 +2,7 @@
 import { instanceEditor, proxyEditor } from './storage-instances.mjs';
 import { mountEditor } from './storage-mounts.mjs';
 import { editor, management } from './storage-model.mjs';
-import { folderConnection } from './setup-storage.mjs';
+import { folderConnection, folderProblem } from './setup-storage.mjs';
 import { localize } from '../localize.mjs';
 import access from '../access-labels.mjs';
 import { action } from '../media-browser-controls.mjs';
@@ -121,17 +121,26 @@ export function storageManagement(read) {
       if (active !== review || current.revision !== review.version) throw Error('configuration-changed');
       if (change.body.action === 'remove-proxy' && (change.body.id === current.streamProxy.selected ||
         change.body.id === current.matroskaProxy?.profile)) throw Error('configuration-changed');
-      const saved = management(await read(path, {
-        method: 'POST', body: JSON.stringify({ ...change.body, revision: current.revision }), timeoutMs: 120000,
-      }).catch(error => {
+      let reply;
+      try {
+        reply = await read(path, {
+          method: 'POST', body: JSON.stringify({ ...change.body, revision: current.revision }), timeoutMs: 120000,
+        });
+      } catch (error) {
         // The server rejected the submitted values without committing them.
         // A transport failure leaves the outcome unknown and needs a new review.
-        if (error?.status === 400) {
+        const message = review.target.kind === 'folder' && folderProblem(error, tr);
+        if (message) {
+          review.consumed = false;
+          return { outcome: 'blocked', message, refresh: false };
+        }
+        if (/** @type {{status?:number}} */ (error)?.status === 400) {
           review.consumed = false;
           throw Error('invalid-setting');
         }
         throw error;
-      }));
+      }
+      const saved = management(reply);
       if (saved.revision === current.revision || !change.verify(saved)) throw Error('configuration-changed');
       if (active === review && review.target.kind !== 'folder') {
         if (change.next) links.set(review.page, change.next);

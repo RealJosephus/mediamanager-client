@@ -63,6 +63,34 @@ function fixture() {
   return { instance, data, writes, load, open, act };
 }
 
+test('a refused folder check can be corrected but never displays an arbitrary provider error', async () => {
+  const { data } = fixture();
+  const local = { type: 'local', label: 'Local folder', required: ['root'], scope: ['root'], permissions: [],
+    defaults: { root: '', createRoot: false, writable: false },
+    fields: [{ id: 'root', kind: 'text', label: 'Server folder' }, { id: 'createRoot', kind: 'switch', label: 'Create' },
+      { id: 'writable', kind: 'switch', label: 'Writable' }] };
+  const reasons = ['storage_path', 'storage_login', 'storage_access', 'storage_unavailable', 'private'];
+  const request: AdminRequest = async (path, init) => {
+    assert.equal(path, 'Storage/Management');
+    if (!init?.method) return Response.json({ ...data, types: [...data.types, local] });
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.action, 'create-library-source');
+    assert.equal(body.values.writable, false);
+    throw Object.assign(Error('request'), { status: 422, reason: reasons.shift() });
+  };
+  const session = adminOperations(request, 'https://library.example/', { labels, extension: storageAdmin(request) });
+  const page = await session.loadAdminState('storage-entry:library-folder');
+  const act = () => session.performAdminAction('connectFolder', { 'setting.root': '/disk' }, page.baselineSnapshot);
+  for (const prompt of [/Folder not found/, /Storage sign-in failed/, /Allow the server/, /Cannot reach storage/]) {
+    const result = await act();
+    assert.equal(result.outcome, 'blocked');
+    assert.equal(result.refresh, false);
+    assert.match(result.message, prompt);
+  }
+  await assert.rejects(act(), /^Error: request$/);
+  await assert.rejects(act(), /configuration-changed/);
+});
+
 test('storage connection forms preserve provider translations even when they match an administrator message', async () => {
   const { load, data } = fixture();
   const provider = data.types[0]!;

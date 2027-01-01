@@ -17,6 +17,7 @@ on:
       - 'packages/plugins/source-mediamanager/migration-*.mjs'
       - 'packages/plugins/source-mediamanager/setup-*.mjs'
       - 'tests/integration/server-setup.mjs'
+      - 'tests/integration/first-storage.mjs'
       - 'tests/integration/setup-screens.mjs'
       - 'tests/integration/emby-migration.mjs'
       - 'tests/integration/handoff-space.mjs'
@@ -63,6 +64,11 @@ jobs:
           persist-credentials: false
       - run: npm ci --bin-links=false --ignore-scripts && npm run build
         working-directory: .test-input/server
+      - name: Provision the pinned WebDAV server for network folder setup
+        shell: pwsh
+        env:
+          MEDIAMANAGER_VALIDATION_OUTPUT_ROOT: ${{ runner.temp }}/first-storage
+        run: ./.test-input/server/tools/ci/setup-webdav.ps1
       - run: node --test --test-concurrency=1 tests/integration/server-setup.mjs tests/integration/emby-migration.mjs
         env:
           MEDIAMANAGER_SERVER_ROOT: ${{ github.workspace }}/.test-input/server
