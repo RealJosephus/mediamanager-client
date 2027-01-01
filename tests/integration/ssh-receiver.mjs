@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { verifyRemoval } from './migration-server.mjs';
 
 export function transferImage() {
@@ -38,7 +41,7 @@ function dockerReceiver(image, keys, data, libraries) {
       }
       const published = docker('port', name, '2222/tcp');
       assert.match(published, /^127\.0\.0\.1:[0-9]+$/);
-      return ['HostName 127.0.0.1', 'HostKeyAlias isolated-receiver', 'Port ' + published.split(':')[1]];
+      return Number(published.split(':')[1]);
     },
     async close() {
       if (docker('ps', '-q', '--filter', 'name=^/' + name + '$')) docker('stop', '--time', '15', name);
@@ -47,16 +50,40 @@ function dockerReceiver(image, keys, data, libraries) {
   };
 }
 
-// Native transfers use inetd mode. Docker transfers use an isolated daemon
-// published only on loopback. Both require real host and user authentication.
+// Hand the socket to sshd in inetd mode. Neither a native sender nor a
+// container with host networking needs access to the receiver's keys.
+async function nativeReceiver(keys) {
+  const children = new Set();
+  const listener = createServer({ pauseOnConnect: true }, socket => {
+    const child = spawn('/usr/sbin/sshd', ['-i', '-e', '-f', join(keys, 'sshd_config')],
+      { stdio: [socket, socket, 'inherit'] });
+    children.add(child);
+    child.once('close', () => {
+      children.delete(child);
+      socket.destroy();
+    });
+  });
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  return {
+    connection: () => listener.address().port,
+    async close() {
+      const closed = once(listener, 'close');
+      listener.close();
+      for (const child of children) child.kill('SIGTERM');
+      await closed;
+    },
+  };
+}
+
 export async function receiverFixture(t, serverId, libraries, image) {
   // StrictModes checks every ancestor of authorized_keys back to the
   // account's home. A private subdirectory of world-writable /tmp fails.
   const root = await mkdtemp(join(userInfo().homedir, '.mm-receiver-'));
-  let container;
+  let endpoint;
   t.after(async () => {
-    await container?.close();
-    await rm(root, { force: true, recursive: true });
+    try { await endpoint?.close(); }
+    finally { await rm(root, { force: true, recursive: true }); }
   });
   const cli = join(process.env.MEDIAMANAGER_SERVER_ROOT, 'tools/database/stream-jellyfin.ts');
   const keys = join(root, 'receiver'), sender = join(root, 'sender'), data = join(root, 'data');
@@ -81,17 +108,17 @@ export async function receiverFixture(t, serverId, libraries, image) {
     'KbdInteractiveAuthentication no', 'UsePAM no', 'PermitTTY no', 'AllowAgentForwarding no',
     'DisableForwarding yes', 'PermitUserRC no', 'ForceCommand ' + receiver, '',
   ].join('\n'), { mode: 0o600 });
-  if (image) container = dockerReceiver(image, keys, data, libraries ?? []);
+  endpoint = image ? dockerReceiver(image, keys, data, libraries ?? []) : await nativeReceiver(keys);
   await writeFile(config, [
-    'Host isolated-receiver', 'User ' + account, ...container ? container.connection() : [
-      'HostName isolated-receiver', 'ProxyCommand /usr/sbin/sshd -i -e -f ' + join(keys, 'sshd_config')],
+    'Host isolated-receiver', 'User ' + account, 'HostName 127.0.0.1', 'HostKeyAlias isolated-receiver',
+    'Port ' + endpoint.connection(),
     'IdentityFile ' + join(sender, 'transfer'), 'IdentitiesOnly yes',
     'UserKnownHostsFile ' + join(sender, 'known_hosts'), 'RemoteCommand ' + receiver, '',
   ].join('\n'), { mode: 0o600 });
   // Fail early with SSH diagnostics if the runner cannot start the isolated
   // receiver. No source bytes or credentials are passed during this check.
-  const preview = execFileSync('ssh', ['-a', '-T', '-F', config, '-o', 'BatchMode=yes', '-o', 'ConnectionAttempts=6',
-    '-o', 'StrictHostKeyChecking=yes', 'isolated-receiver'], { input: '', encoding: 'utf8', timeout: 15000 });
+  const { stdout: preview } = await promisify(execFile)('ssh', ['-n', '-a', '-T', '-F', config, '-o', 'BatchMode=yes',
+    '-o', 'ConnectionAttempts=6', '-o', 'StrictHostKeyChecking=yes', 'isolated-receiver'], { encoding: 'utf8', timeout: 15000 });
   const [hello, closed] = preview.trim().split('\n').map(line => JSON.parse(line));
   assert.equal(hello.output, output);
   assert.equal(hello.serverId, serverId);

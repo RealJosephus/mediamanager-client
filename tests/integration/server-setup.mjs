@@ -1923,8 +1923,8 @@ test('production setup from the client survives a stopped database export and a 
         if (receiver.image) {
           await steps.getByRole('button', { name: /Destination.*Jellyfin.*Native installation/ }).click();
           await page.getByRole('option', { name: 'Docker container' }).click();
-          await setupScreen(page, 'jellyfin-' + name + '-deployment');
         }
+        if (container || receiver.image) await setupScreen(page, 'jellyfin-' + name + '-deployment');
       }
       await button('Continue').click();
       if (receiver?.wholeInstance) {
@@ -1982,7 +1982,7 @@ test('production setup from the client survives a stopped database export and a 
         if (receiver.wholeInstance) {
           assert.match(plan, /accounts, configuration, artwork, cache, logs, plugins and private databases/);
           assert.doesNotMatch(plan, /only the database/);
-          await setupScreen(page, receiver.image ? 'jellyfin-' + name + '-review' : 'jellyfin-ssh-review');
+          await setupScreen(page, container || receiver.image ? 'jellyfin-' + name + '-review' : 'jellyfin-ssh-review');
         }
         const consent = steps.getByRole('switch', { name: /I approve sending/ });
         const outage = steps.getByRole('switch', { name: /I approve a brief outage/ });
@@ -2111,7 +2111,7 @@ test('production setup from the client survives a stopped database export and a 
           for (const file of ['config/network.xml', 'data/data/device.txt', 'data/data/extension/private.db'])
             assert.deepEqual(await readFile(join(target, file)), await readFile(join(root, file)));
           assert.match(await readFile(join(target, 'config/system.xml'), 'utf8'), /Studio/);
-          await setupScreen(page, receiver.image ? 'jellyfin-' + name + '-done' : 'jellyfin-ssh-done');
+          await setupScreen(page, container || receiver.image ? 'jellyfin-' + name + '-done' : 'jellyfin-ssh-done');
         }
         const db = new DatabaseSync(receiver.wholeInstance ? join(target, 'data/data/jellyfin.db') : receiver.output, { readOnly: true });
         try {
@@ -2227,6 +2227,8 @@ test('production setup from the client survives a stopped database export and a 
   await guided('to-jellyfin', 'ssh-docker', undefined, databaseTarget);
   const instanceTarget = await receiverFixture(t, seed.serverId, libraries, image);
   await guided('to-jellyfin', 'ssh-docker-complete', undefined, instanceTarget, { image, movies, ssh: instanceTarget.sender });
+  const nativeTarget = await receiverFixture(t, seed.serverId, libraries);
+  await guided('to-jellyfin', 'ssh-to-native', undefined, nativeTarget, { image, movies, ssh: nativeTarget.sender });
   const native = await guided('to-jellyfin', 'native');
   // Inspect the persisted identity before a scan can replace the record.
   // Its configuration moved with the instance. Its media did not move.

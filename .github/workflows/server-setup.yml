@@ -11,6 +11,8 @@ on:
       - 'packages/app-state/src/server-probe.ts'
       - 'packages/plugins/media-browser-setup.mjs'
       - 'packages/plugins/media-browser-access.mjs'
+      - 'packages/plugins/media-browser-backups.mjs'
+      - 'packages/plugins/source-mediamanager/backup-export.mjs'
       - 'packages/plugins/source-mediamanager/manifest.json'
       - 'packages/plugins/source-mediamanager/migration-*.mjs'
       - 'packages/plugins/source-mediamanager/setup-*.mjs'
