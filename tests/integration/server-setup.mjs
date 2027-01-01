@@ -569,6 +569,64 @@ test('both local imports reuse one artwork volume and require explicit consent e
   }
 });
 
+test('repairing handoff files reopens the same choices with a fresh review and no previous consent', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['from-jellyfin', 'from-emby']) for (const changed of [false, true]) {
+    const calls = [], original = randomUUID(), replacement = randomUUID();
+    let active, failed, retired = false, interrupted = false;
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      calls.push(body.action);
+      if (body.action === 'status') {
+        if (retired && !interrupted) {
+          interrupted = true;
+          throw Error('request');
+        }
+        return { state: 'idle', workspace: '/local', canHandoff: true, canMapMetadata: true };
+      }
+      if (body.action !== 'review') assert.equal(body.id, active);
+      if (body.action === 'acknowledge' || body.action === 'cancel') {
+        assert.equal(body.action === 'acknowledge', active === failed);
+        retired = true;
+        return { state: 'idle' };
+      }
+      if (body.action === 'execute') {
+        failed = active;
+        return { id: active, direction, state: 'failed', ...(direction === 'from-emby'
+          ? { problem: 'handoff-review', receipt: { report: '/local/check.json' } }
+          : { problem: 'jellyfin-asset', receipt: { missingFile: 'E:/Media/Winter.sub' } }) };
+      }
+      assert.ok(['review', 'folders'].includes(body.action));
+      active = randomUUID();
+      return { id: active, plan: { direction, output: '/local/New', source: '/local/Original',
+        serverId: changed && retired ? replacement : original, originalLogins: true, managerAccounts: [], embyAccounts: [],
+        metadataMode: 'reuse', availableBytes: '1024', storage: { ready: true, folders: [
+          { root: body.paths?.[0] ?? '/old/films', identityRoot: '/old/films', status: 'readable' },
+        ] } } };
+    }, true);
+    const step = await flow.submit({ location: 'local', source: 'docker', target: 'host', storage: 'mount' }, signal);
+    const settings = { ...defaultValuesForSchema(step.schema), name: 'New', source: 'Original',
+      separateMetadata: true, metadataFolder: 'art/metadata', stopped: true };
+    await flow.submit(settings, signal);
+    await flow.submit({ folder0: '/mnt/films' }, signal);
+    const error = await flow.submit({ confirm: true, exclusive: true }, signal);
+    assert.equal(error.submitLabel, 'Review folders again');
+    assert.equal(error.blocks.at(-1).kind, 'path');
+    assert.equal(error.blocks.at(-1).text, direction === 'from-emby' ? '/local/check.json' : 'E:/Media/Winter.sub');
+    await assert.rejects(flow.submit({}, signal), { message: 'request' });
+    const next = await flow.submit({}, signal);
+    assert.deepEqual(defaultValuesForSchema(next.schema), { ...settings, stopped: false });
+    assert.equal((await flow.submit(defaultValuesForSchema(next.schema), signal)).title, 'Folders');
+    const map = await flow.submit(settings, signal);
+    assert.equal(defaultValuesForSchema(map.schema).folder0, changed ? '/old/films' : '/mnt/films');
+    const review = await flow.submit(defaultValuesForSchema(map.schema), signal);
+    assert.notEqual(active, failed);
+    assert.equal(defaultValuesForSchema(review.schema).exclusive, false);
+    assert.equal(defaultValuesForSchema(review.schema).confirm, false);
+    await flow.dispose();
+    assert.deepEqual(calls, ['status', 'review', 'folders', 'execute', 'acknowledge', 'status', 'status', 'review', 'folders', 'cancel']);
+  }
+});
+
 test('an explicitly independent Emby copy explains its extra space and warns before consent', async () => {
   const signal = new AbortController().signal;
   for (const warning of [true, false]) {
@@ -2816,6 +2874,7 @@ test('production setup from the client survives a stopped database export and a 
     page.setDefaultTimeout(20000);
     const button = name => page.getByRole('button', { name, exact: true });
     const requests = [], operations = [], unexpected = [];
+    const executionIds = new Set(), importTickets = new Set();
     page.on('request', request => {
       const { pathname } = new URL(request.url());
       if (inbound && pathname !== endpoint &&
@@ -2823,7 +2882,12 @@ test('production setup from the client survives a stopped database export and a 
         unexpected.push(pathname);
       if (pathname === endpoint && request.method() === 'POST') {
         requests.push(request.url());
-        operations.push(request.postDataJSON().action);
+        const { action, id, ticket } = request.postDataJSON();
+        operations.push(action);
+        if (action === 'execute') {
+          executionIds.add(id);
+          if (inbound && ticket) importTickets.add(ticket);
+        }
       }
     });
     const steps = page.locator('.connection-steps');
@@ -2985,6 +3049,41 @@ test('production setup from the client survives a stopped database export and a 
         await consent.click();
       }
       if (!receiver) {
+        if (inbound) {
+          // The server has already reviewed a healthy mount. Losing a
+          // single referenced subtitle during shutdown must not publish
+          // the new catalog or silently carry consent into another plan.
+          const disconnected = join(work, 'disconnected.srt');
+          await steps.getByRole('switch', { name: /allow only one server/ }).click();
+          await steps.getByRole('switch', { name: /I checked the mounts/ }).click();
+          await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
+          await rename(subtitle, disconnected);
+          try {
+            await button('Start migration').click();
+            await button('Review folders again').waitFor({ timeout: 60000 });
+            assert.match(await steps.innerText(), /No switch was made/);
+            assert.ok((await steps.innerText()).includes(subtitle));
+            assert.equal(operations.filter(action => action === 'execute').length, 1);
+            assert.ok(!operations.includes('activate') && !operations.includes('acknowledge'));
+            assert.equal((await (await fetch(base + '/System/Info/Public')).json()).Id, info.Id);
+            assert.equal(JSON.parse(await readFile(join(work, 'current.json'), 'utf8')).postgresSchema, seedSchema);
+            await assert.rejects(readdir(join(work, name)), { code: 'ENOENT' });
+            await setupScreen(page, 'jellyfin-missing-subtitle');
+          } finally { await rename(disconnected, subtitle); }
+          await button('Review folders again').click();
+          await steps.getByRole('heading', { name: 'Folders', exact: true }).waitFor();
+          assert.deepEqual(operations.slice(-2), ['acknowledge', 'status']);
+          assert.equal(await stopped.getAttribute('aria-checked'), 'false');
+          assert.equal(await steps.getByLabel('New folder', { exact: true }).inputValue(), name);
+          await stopped.click();
+          await button('Review').click();
+          await steps.getByRole('heading', { name: 'Media folders', exact: true }).waitFor();
+          await button('Review').click();
+          await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
+          for (const label of [/allow only one server/, /I checked the mounts/, /I approve a brief outage/])
+            assert.equal(await steps.getByRole('switch', { name: label }).getAttribute('aria-checked'), 'false');
+          assert.equal(operations.filter(action => action === 'execute').length, 1);
+        }
         if (!inbound) {
           assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB/);
           await setupScreen(page, 'jellyfin-return-review');
@@ -3095,7 +3194,11 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, 'jellyfin-interrupted-' + name, 'Migration interrupted', '.connection-steps');
         throw error;
       }
-      assert.equal(operations.filter(action => action === 'execute').length, receiver?.wholeInstance ? 3 : receiver ? 2 : 1);
+      assert.equal(operations.filter(action => action === 'execute').length, receiver?.wholeInstance ? 3 : receiver || inbound ? 2 : 1);
+      if (inbound) {
+        assert.equal(executionIds.size, 2);
+        assert.equal(importTickets.size, 2);
+      }
       if (receiver) assert.deepEqual(operations.slice(operations.indexOf('execute'), operations.lastIndexOf('execute') + 1),
         receiver.wholeInstance ? ['execute', 'review', 'execute', 'review', 'execute'] : ['execute', 'review', 'execute']);
       assert.ok(operations.slice(operations.lastIndexOf('execute') + 1).includes('status'));

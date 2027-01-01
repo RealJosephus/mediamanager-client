@@ -1020,6 +1020,11 @@ export async function beginConnectionFlow(context) {
         ticket = data.ticket;
         delete data.ticket;
       }
+      // Acknowledging a failed import retires its first-run handle. A
+      // subsequent review must start with a new status request and ticket.
+      if (startupServerId && 'action' in input && input.action === 'acknowledge' &&
+          (data?.state === 'idle' && !data.problem || data?.problem === 'changed'))
+        ticket = undefined;
       return data;
     }, !!startupServerId, signal => {
       const read = adminOperations(path => request(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) }), root);

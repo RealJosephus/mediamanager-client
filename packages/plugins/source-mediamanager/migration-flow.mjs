@@ -19,6 +19,8 @@ import { connectionCopy, serverPage } from '../connection-copy.mjs';
  * earlierCatalogs?:{verified:number,unavailable:number}}} Preservation */
 /** @typedef {{identityRoot:string, root:string, status:string, ready?:boolean, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{output:string,schema?:string,serverId?:string,restoredServerId?:string,mediaReview:string[]}} MountReceipt */
+/** @typedef {{workspace:string,receiver?:string,instanceReceiver?:string,template?:boolean,templatePath?:string,installations?:string[],suggestedName?:string,
+ *   canMapMetadata?:boolean,metadataPath?:string,canHandoff?:boolean,originalCatalog?:boolean}} Locations */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
  * databaseBytes?:string,availableBytes:string,estimatedCopyBytes?:string,copySpaceWarning?:boolean,
@@ -263,8 +265,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   let reviewed = '', running = '', completed = '', checks = 0;
   /** @type {Values} */
   let deployment = {};
-  /** @type {((problem?: string) => Page) | undefined} */
+  /** @type {((problem?: string, updated?: Locations) => Page) | undefined} */
   let reopenFolders;
+  /** @type {Review | undefined} */
+  let failedImport;
   /** @type {Review | undefined} */
   let delivery;
   /** @type {MountReceipt | undefined} */
@@ -494,6 +498,34 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     }
     return result;
   }
+  // Only a known failed, unpublished handoff can start a fresh review.
+  // A committed import has its own mount repair and activation controls.
+  /** @param {any} data @param {(string|Block)[]} lines */
+  function failedHandoff(data, lines) {
+    const reopen = reopenFolders;
+    const id = running;
+    if (!reopen || !id || data.id !== id || data.direction !== direction || data.activation ||
+        data.resumable || data.receipt?.output || data.receipt?.handedOff)
+      return show(4, 'Review on the server', lines);
+    let retired = false;
+    return show(4, 'Review on the server', lines, [], 'Review folders again', async (_, signal) => {
+      if (!retired) {
+        if (id !== running) throw Error('configuration-changed');
+        completed = '';
+        const reply = await send({ action: 'acknowledge', id }, signal);
+        // A previous acknowledgement may have reached the server even
+        // when its response was lost. Require a separate idle read below.
+        if (reply.problem !== 'changed' && (reply.state !== 'idle' || reply.problem)) throw Error('configuration-changed');
+        retired = true;
+        running = '';
+        delivery = undefined;
+        checks = 0;
+      }
+      const current = await send({ action: 'status', direction }, signal);
+      if (current.state !== 'idle' || current.problem) throw Error('configuration-changed');
+      return reopen('', current);
+    });
+  }
   /** @param {any} data @param {string} problem @param {boolean} awaitingConsent @returns {Page} */
   function resultPage(data, problem, awaitingConsent) {
     if (firstRun && ['resume', 'resume-denied'].includes(data.problem)) {
@@ -523,12 +555,12 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       return show(4, 'Review on the server', [{ kind: 'warning', text: reason(data.problem) }]);
     }
     if (data.state === 'failed' && data.problem === 'jellyfin-asset') {
-      return show(4, 'Review on the server', [reason(data.problem), clean(data.receipt?.missingFile)]);
+      return failedHandoff(data, [warning(reason(data.problem)), { kind: 'path', text: clean(data.receipt?.missingFile) }]);
     }
     if (data.state === 'failed' && data.problem === 'handoff-review' && data.receipt?.report) {
-      return show(4, 'Review on the server', [
-        tr('No switch was made. Restore missing files or resolve conflicting edits, then review again.'),
-        tr('Exchange report') + '\n' + clean(data.receipt.report),
+      return failedHandoff(data, [
+        warning(tr('No switch was made. Restore missing files or resolve conflicting edits, then review again.')),
+        { kind: 'path', label: tr('Exchange report'), text: clean(data.receipt.report) },
       ]);
     }
     const retry = retryableSwitch(data);
@@ -1079,6 +1111,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       if (new Set(pairs.map(pair => pair[1])).size !== pairs.length)
         return review(route, id, plan, tr('Choose a different Emby account for each person.'), values);
       running = id;
+      failedImport = route.inbound ? plan : undefined;
       delivery = remote ? plan : undefined;
       reviewed = '';
       try {
@@ -1125,8 +1158,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       back, backLabel, confirmReview, !!problem);
   }
   /** @param {ReturnType<typeof migrationRoute>} route
-   * @param {{workspace:string,receiver?:string,instanceReceiver?:string,template?:boolean,templatePath?:string,installations?:string[],suggestedName?:string,
-   *   canMapMetadata?:boolean,metadataPath?:string,canHandoff?:boolean,originalCatalog?:boolean}} settings
+   * @param {Locations} settings
    * @param {string[]} tips @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function paths(route, settings, tips, problem = '', prior = {}) {
     /** @type {Field[]} */
@@ -1152,7 +1184,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (!Array.isArray(sources) || sources.length > 32 || sources.some(s =>
       typeof s !== 'string' || !s.trim() || clean(s) !== s || ['choose', 'manual'].includes(s))) throw Error('response');
     if (sources.length) {
-      const selected = typeof prior.installation === 'string' ? prior.installation : sources.length === 1 ? sources[0] : undefined;
+      const selected = typeof prior.installation === 'string'
+        ? prior.installation === 'manual' || sources.includes(prior.installation) ? prior.installation : undefined
+        : prior[pathField] ? 'manual' : sources.length === 1 ? sources[0] : undefined;
       fields.push({ id: 'installation', kind: 'select', label: tr(chooseTemplate ? 'Emby program data folder' : 'Source'), required: true,
         ...selected && { defaultValue: selected },
         options: [...selected ? [] : [{ value: 'choose', label: tr('Choose an installation'), disabled: true }],
@@ -1214,8 +1248,25 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
       if (data.plan.receiver !== (full ? instance : databaseOnly ? receiver : undefined) ||
         !!data.plan.wholeInstance !== full || full && data.plan.wholeInstance !== true) throw Error('response');
-      reopenFolders = message => paths(route, settings, tips, message, { ...values, stopped: false });
-      return mapFolders(route, data.id, data.plan);
+      reopenFolders = (message, updated) => {
+        if (updated && updated.workspace !== settings.workspace) {
+          failedImport = undefined;
+          return paths(route, updated, tips, reason('changed'));
+        }
+        return paths(route, updated ?? settings, tips, message, { ...values, stopped: false });
+      };
+      // Reuse only visible mapping drafts for the same catalog and ordered
+      // roots. They go through a new review before any write is possible.
+      const previous = failedImport;
+      failedImport = undefined;
+      const rows = previous?.storage?.folders;
+      const next = data.plan.storage?.folders;
+      const draft = previous && previous.serverId && previous.serverId === data.plan.serverId &&
+        previous.source === data.plan.source && previous.metadata === data.plan.metadata &&
+        rows?.length && Array.isArray(next) && next.length === rows.length &&
+        rows.every((row, i) => row.identityRoot === next[i]?.identityRoot) && rows.some(row => row.root !== row.identityRoot)
+        ? rows.map(row => row.root) : undefined;
+      return mapFolders(route, data.id, data.plan, '', draft);
     });
     return navigable(step, 'Back to deployment', () => deploymentPage(deployment));
   }
