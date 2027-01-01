@@ -65,7 +65,7 @@ def inspect(codec):
     adb("shell", "am", "force-stop", PACKAGE)
     adb("logcat", "-c")
     print(adb("shell", "am", "start", "-W", "-n", PACKAGE + "/dev.mediamanager.playback.ProjectionActivity",
-              "--es", "eightK", codec))
+              "--es", "eightK", codec, "--ez", "recreate", "true" if codec == "av1" else "false"))
     # A native abort in an unrelated system daemon (e.g. traced) is not
     # a decoder crash. Follow only the original activity process, including
     # its render and codec threads. A restart cannot complete this inspection.
@@ -79,6 +79,10 @@ def inspect(codec):
         if finished or crashed or time.monotonic() >= deadline:
             print(log, flush=True)
             if not finished or crashed:
+                return False
+            if log.count("Starting Android codec inspection " + codec) != 1 or log.count("Finished Android codec inspection") != 1:
+                return False
+            if codec == "av1" and "Reattached to Android codec inspection" not in log:
                 return False
             if f"{codec} MediaCodec delivered all 3 pictures in presentation order" in log:
                 info = re.search(rf"{codec} MediaCodec (\S+) hardwareAccelerated=(true|false)", log)

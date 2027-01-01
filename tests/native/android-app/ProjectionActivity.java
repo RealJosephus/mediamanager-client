@@ -1,6 +1,7 @@
 package dev.mediamanager.playback;
 
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.PixelFormat;
@@ -16,6 +17,8 @@ import android.opengl.EGLDisplay;
 import android.opengl.EGLSurface;
 import android.opengl.GLES30;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import java.io.File;
@@ -29,8 +32,58 @@ import static android.opengl.EGL14.*;
 
 /** Compares decoded circular and cubemap movies against independently authored spherical directions. */
 public final class ProjectionActivity extends Activity {
+    // The full-resolution decoder owns an ImageReader, independent of the
+    // activity window. Keep exactly one inspection across window recreation.
+    private static final class Inspection {
+        private final Handler main = new Handler(Looper.getMainLooper());
+        private ProjectionActivity owner;
+        private boolean completed;
+
+        void start(Context application, String codec) {
+            new Thread(() -> {
+                Log.i("MM8K", "Starting Android codec inspection " + codec);
+                try { HeadsetCodecTest.run(application, codec); }
+                catch (Exception error) { throw new IllegalStateException(error); }
+                main.post(() -> {
+                    completed = true;
+                    if (owner != null) owner.finish();
+                });
+            }, "Headset codec inspection").start();
+        }
+    }
+
+    private Inspection inspection;
+
+    @Override public Object onRetainNonConfigurationInstance() {
+        return inspection;
+    }
+
+    @Override protected void onDestroy() {
+        if (inspection != null && inspection.owner == this) inspection.owner = null;
+        super.onDestroy();
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getIntent().hasExtra("eightK")) {
+            inspection = (Inspection) getLastNonConfigurationInstance();
+            if (inspection != null) {
+                inspection.owner = this;
+                Log.i("MM8K", "Reattached to Android codec inspection");
+                if (inspection.completed) finish();
+                return;
+            }
+            if (state != null) throw new IllegalStateException("Lost the running codec inspection");
+            inspection = new Inspection();
+            inspection.owner = this;
+            inspection.start(getApplicationContext(), getIntent().getStringExtra("eightK"));
+            if (getIntent().getBooleanExtra("recreate", false)) {
+                getWindow().getDecorView().post(() -> {
+                    if (!isFinishing() && !isDestroyed()) recreate();
+                });
+            }
+            return;
+        }
         new Thread(() -> {
             try { exercise(); runOnUiThread(this::finish); }
             catch (Exception error) { throw new IllegalStateException(error); }
@@ -51,10 +104,6 @@ public final class ProjectionActivity extends Activity {
             verifyMetadata("apple-fisheye.mp4", null, "fisheye");
             verifyMetadata("cube-unknown.mkv", null, "unknown");
             Log.i("MMProjection", "Verified all 13 container layouts");
-            return;
-        }
-        if (getIntent().hasExtra("eightK")) {
-            HeadsetCodecTest.run(this, getIntent().getStringExtra("eightK"));
             return;
         }
         if (getIntent().getBooleanExtra("dolby", false)) {
