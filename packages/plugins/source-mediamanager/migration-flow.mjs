@@ -214,6 +214,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (problem === 'backup-managed') return tr('Start the server with a managed data directory to enable recovery.') + ' · MEDIAMANAGER_DATA_DIR';
     if (problem === 'backup-key') return tr('Storage credentials need the original private key file on the server.') + ' · MEDIAMANAGER_RECOVERY_KEY';
     if (problem === 'receiver') return tr('Check the SSH receiver, destination, server ID and connection. Keep any existing files.');
+    if (problem === 'receiver-destination') return tr('The SSH destination changed. Check the mounted drive and review the destination again.');
     if (problem === 'receiver-space') return tr('The SSH receiver needs more space. Keep the files already transferred, free up space on the destination drive and retry.');
     if (problem === 'receiver-generation') return tr('The source no longer matches the files on the SSH receiver. Keep those files and select an empty destination for a new transfer.');
     if (problem === 'recovery') return tr('Keep the SQLite recovery files together. Let Jellyfin recover the database and shut down cleanly before trying again.');
@@ -266,7 +267,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         [tr('This page refreshes automatically while the server restarts. Closing it will not stop the migration.')],
         [], 'Check progress', async (_, signal) => poll(signal)), pollIntervalMs };
     }
-    if (data.state === 'failed' && (data.problem === 'receiver-space' || data.problem === 'receiver-generation')) {
+    if (data.state === 'failed' && ['receiver-space', 'receiver-generation', 'receiver-destination'].includes(data.problem)) {
       return show(4, 'Review on the server', [{ kind: 'warning', text: reason(data.problem) }]);
     }
     if (data.state === 'failed' && data.problem === 'jellyfin-asset') {
@@ -694,7 +695,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           if (['owner', 'password', 'accounts'].includes(started.problem))
             return review(route, id, plan, reason(started.problem), { ...values, ownerLogin: 'new' });
           if (reopenFolders && ['changed', 'exists', 'space', 'mounts', 'artwork', 'recovery', 'emby-recovery', 'original-catalog',
-            'handoff-artwork', 'receiver', 'receiver-space', 'receiver-generation'].includes(started.problem))
+            'handoff-artwork', 'receiver', 'receiver-space', 'receiver-generation', 'receiver-destination'].includes(started.problem))
             return reopenFolders(reason(started.problem));
         }
         if (started.problem) return outcome(started);

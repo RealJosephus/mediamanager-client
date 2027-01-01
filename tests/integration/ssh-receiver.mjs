@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,7 +12,9 @@ export async function receiverFixture(t, serverId, libraries) {
   const root = await mkdtemp(join(userInfo().homedir, '.mm-receiver-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const cli = join(process.env.MEDIAMANAGER_SERVER_ROOT, 'tools/database/stream-jellyfin.ts');
-  const output = join(root, libraries ? 'returned-server' : 'returned.db'), config = join(root, 'config');
+  const volume = join(root, 'incoming');
+  await mkdir(volume, { mode: 0o700 });
+  const output = join(volume, libraries ? 'returned-server' : 'returned.db'), config = join(root, 'config');
   for (const value of [root, cli, process.execPath, serverId, userInfo().username]) assert.match(value, /^[a-zA-Z0-9_./-]+$/);
   for (const name of ['host', 'transfer'])
     execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(root, name)]);
@@ -42,8 +44,10 @@ export async function receiverFixture(t, serverId, libraries) {
   const [hello, closed] = preview.trim().split('\n').map(line => JSON.parse(line));
   assert.equal(hello.output, output);
   assert.equal(hello.serverId, serverId);
+  assert.match(hello.destination, /^[0-9a-f]{64}$/);
   assert.equal(closed.review, true);
   if (libraries) assert.deepEqual(hello.libraries, libraries.map(row => row.root));
-  return { output, wholeInstance: !!libraries, environment: { MEDIAMANAGER_MIGRATION_SSH_CONFIG: config,
+  else assert.equal(closed.destination, hello.destination);
+  return { output, volume, destination: hello.destination, wholeInstance: !!libraries, environment: { MEDIAMANAGER_MIGRATION_SSH_CONFIG: config,
     [libraries ? 'MEDIAMANAGER_MIGRATION_SSH_INSTANCE_RECEIVER' : 'MEDIAMANAGER_MIGRATION_SSH_RECEIVER']: 'isolated-receiver' } };
 }

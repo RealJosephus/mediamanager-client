@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -813,7 +813,8 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
 
 test('a private installation needs its own receiver, explicit file consent and a matching full receipt', async () => {
   const signal = new AbortController().signal;
-  for (const scenario of ['normal', 'wrong-plan', 'wrong-receipt', 'wrong-output', 'database', 'receiver-space', 'receiver-generation']) {
+  for (const scenario of ['normal', 'wrong-plan', 'wrong-receipt', 'wrong-output', 'database', 'receiver-space',
+    'receiver-generation', 'receiver-destination']) {
     const id = randomUUID(), serverId = randomUUID(), output = '/private/received';
     const full = scenario !== 'database', receiver = full ? 'private-host' : 'database-host';
     let sent = false;
@@ -861,6 +862,7 @@ test('a private installation needs its own receiver, explicit file consent and a
       assert.equal(result.title, 'Review on the server');
       assert.equal(result.blocks[0].kind, 'warning');
       assert.match(result.description, scenario === 'receiver-space' ? /Keep the files already transferred.*free up space/
+        : scenario === 'receiver-destination' ? /SSH destination changed.*mounted drive/
         : /no longer matches.*empty destination/);
       assert.equal(result.submitLabel, undefined);
       await flow.dispose();
@@ -1938,13 +1940,39 @@ test('production setup from the client survives a stopped database export and a 
       if (receiver) {
         const plan = await steps.innerText();
         assert.ok(plan.includes('isolated-receiver') && plan.includes(receiver.output));
+        assert.ok(!plan.includes(receiver.destination));
         await assert.rejects(readFile(receiver.output), { code: 'ENOENT' });
         if (receiver.wholeInstance) {
           assert.match(plan, /accounts, configuration, artwork, cache, logs, plugins and private databases/);
           assert.doesNotMatch(plan, /only the database/);
           await setupScreen(page, 'jellyfin-ssh-review');
         }
-        await steps.getByRole('switch', { name: /I approve sending/ }).click();
+        const consent = steps.getByRole('switch', { name: /I approve sending/ });
+        const outage = steps.getByRole('switch', { name: /I approve a brief outage/ });
+        await consent.click();
+        await outage.click();
+        // The SSH account and output path stay the same while the destination
+        // volume changes. No restart or database transfer is authorized.
+        await rename(receiver.volume, receiver.volume + '-original');
+        await mkdir(receiver.volume, { mode: 0o700 });
+        const refused = page.waitForResponse(response => new URL(response.url()).pathname === endpoint &&
+          response.request().method() === 'POST' && response.request().postDataJSON().action === 'execute');
+        await button('Start migration').click();
+        const rejection = await refused;
+        assert.equal(rejection.status(), 200);
+        assert.deepEqual(await rejection.json(), { problem: 'receiver-destination' });
+        await steps.getByRole('heading', { name: 'Folders', exact: true }).waitFor();
+        assert.match(await steps.innerText(), /SSH destination changed.*mounted drive/);
+        assert.deepEqual(await readdir(receiver.volume), []);
+        assert.deepEqual(await readdir(receiver.volume + '-original'), []);
+        await setupScreen(page, 'jellyfin-' + name + '-replaced');
+        await rename(receiver.volume, receiver.volume + '-replacement');
+        await rename(receiver.volume + '-original', receiver.volume);
+        await button('Review').click();
+        await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
+        assert.equal(await consent.getAttribute('aria-checked'), 'false');
+        assert.equal(await outage.getAttribute('aria-checked'), 'false');
+        await consent.click();
       }
       if (!receiver) {
         if (!inbound) {
@@ -2029,8 +2057,10 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, 'jellyfin-interrupted-' + name, 'Migration interrupted', '.connection-steps');
         throw error;
       }
-      assert.equal(operations.filter(action => action === 'execute').length, 1);
-      assert.ok(operations.slice(operations.indexOf('execute') + 1).includes('status'));
+      assert.equal(operations.filter(action => action === 'execute').length, receiver ? 2 : 1);
+      if (receiver) assert.deepEqual(operations.slice(operations.indexOf('execute'), operations.lastIndexOf('execute') + 1),
+        ['execute', 'review', 'execute']);
+      assert.ok(operations.slice(operations.lastIndexOf('execute') + 1).includes('status'));
       assert.ok(!operations.includes('activate'));
       assert.match(await steps.innerText(), /Verification complete/);
       assert.deepEqual([...new Set(requests)], [base + endpoint]);
