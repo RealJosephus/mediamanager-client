@@ -818,8 +818,8 @@ test('return instructions keep the current mount and the required native path di
   for (const product of ['Emby', 'Jellyfin']) {
     const direction = 'to-' + product.toLowerCase(), id = randomUUID();
     const folders = [
-      { root: '/current/movies', identityRoot: '/original', status: 'readable', rcloneMount: '/current', returnAction: 'restore-original-path' },
       { root: '/mounted', identityRoot: '/mounted', status: 'readable', rcloneMount: '/mounted', returnAction: 'keep-rclone-mounted' },
+      { root: '/current/movies', identityRoot: '/original', status: 'readable', rcloneMount: '/current', returnAction: 'restore-original-path' },
       { root: '/music', identityRoot: '/music', status: 'virtual', returnAction: 'restore-original-path' },
     ];
     let finished = false;
@@ -847,8 +847,43 @@ test('return instructions keep the current mount and the required native path di
       assert.match(page.description, /storage connections for this virtual folder/);
       assert.doesNotMatch(page.description, /\/original → \/current/);
     }
+    assert.equal(after.title, 'Restore media paths');
+    assert.equal(after.blocks[0].kind, 'warning');
+    assert.ok(after.blocks[0].text.indexOf('/original') < after.blocks[0].text.indexOf('/mounted'));
     assert.equal(after.schema, undefined);
   }
+});
+
+test('a stopped writer keeps the remount warning before paths, reports and reinstall instructions', async () => {
+  const route = { location: 'local', source: 'host', target: 'host', storage: 'mount' };
+  const signal = new AbortController().signal;
+  const folder = { root: '/manager/videos', identityRoot: '/original/videos', status: 'readable', returnAction: 'restore-original-path' };
+  const result = async (returnFolders, locale = 'en-US') => {
+    const direction = 'to-jellyfin';
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale }, async body => {
+      assert.equal(body.action, 'status');
+      return { id: randomUUID(), direction, state: 'done', receipt: { verified: true, ready: true, returnFolders,
+        output: '/handover', metadata: '/artwork', managedSetup: true, handedOff: true, arguments: ['--datadir', '/ready'] } };
+    });
+    return flow.submit(route, signal);
+  };
+  // Even an inconsistent ready flag cannot override an explicit remapping.
+  const page = await result([folder]);
+  assert.equal(page.title, 'Restore media paths');
+  assert.match(page.blocks[0].text, /has stopped writing/);
+  assert.equal(page.blocks[1].kind, 'warning');
+  assert.match(page.blocks[1].text, /MediaManager · \/manager\/videos.*Jellyfin · \/original\/videos/s);
+  assert.match(page.description, /Restore the original path.*\/handover.*\/artwork.*--setup-after-handoff/s);
+  assert.doesNotMatch(page.description, /--datadir/);
+  assert.equal(page.submitLabel, undefined);
+  assert.equal((await result([folder], 'zh-CN')).title, '恢复媒体路径');
+  const oversized = await result(Array.from({ length: 140 }, (_, i) => ({ ...folder, root: folder.root + i })));
+  assert.ok(oversized.description.length <= 8192);
+  assert.match(oversized.description, /has stopped writing.*manual inventory.*Restore the original path.*\/handover.*\/artwork/s);
+  assert.doesNotMatch(oversized.description, /--datadir|\/manager\/videos/);
+  const direct = await result([]);
+  assert.equal(direct.title, 'Verification complete');
+  assert.match(direct.description, /--datadir/);
 });
 
 test('returning to Emby distinguishes new accounts from problems that prevent starting the server', async () => {

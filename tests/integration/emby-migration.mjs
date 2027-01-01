@@ -844,7 +844,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       await approval.click();
       await setupScreen(tab, 'emby-handoff-confirm');
       await button('Start migration').click();
-      await steps.getByRole('heading', { name: /^(Verification complete|Review on the server)$/ }).waitFor({ timeout: 60000 });
+      await steps.getByRole('heading', { name: /^(Verification complete|Review on the server|Restore media paths)$/ }).waitFor({ timeout: 60000 });
       assert.equal(requests.filter(action => action === 'execute').length, 1);
       const result = await steps.innerText();
       assert.match(result, /MediaManager has stopped writing/);
@@ -855,6 +855,14 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       if (container) {
         assert.ok(result.includes(mediaPath) && result.includes(movieTarget));
         assert.match(result, /Restore the original path before scanning/);
+        const warning = steps.getByRole('alert').filter({ hasText: 'Restore the original path before scanning' });
+        const paths = await warning.innerText();
+        assert.ok(paths.includes(mediaPath) && paths.includes(movieTarget));
+        assert.ok(await warning.evaluate(node => {
+          const viewport = node.closest('.connection-body').getBoundingClientRect();
+          const box = node.getBoundingClientRect();
+          return box.top >= viewport.top - 1 && box.bottom <= Math.min(viewport.bottom, innerHeight) + 1;
+        }), 'The first phone screen must identify both paths and the required remount');
       }
       assert.equal((await fetch(base + '/System/Info/Public')).status, 503);
       const { exists } = await read('src/migration/emby/files.js');
@@ -864,7 +872,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       t.diagnostic(JSON.stringify({ direction: 'to-emby', ...issueSummary(report) }));
       await checkSortTitles(report);
       assert.equal(report.issues.length, 0, 'A managed library must return without manual steps.');
-      assert.equal(await steps.getByRole('heading', { name: container ? 'Review on the server' : 'Verification complete',
+      assert.equal(await steps.getByRole('heading', { name: container ? 'Restore media paths' : 'Verification complete',
         exact: true }).count(), 1);
       await setupScreen(tab, 'emby-handoff-complete');
       await button('Done').click();

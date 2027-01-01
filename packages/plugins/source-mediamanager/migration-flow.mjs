@@ -49,6 +49,7 @@ const reviewActions = {
   inferred: 'Estimated values. Check the chapter and credit markers.',
   retained: 'Preserved values. Check the imported markers in playback.',
 };
+const descriptionLimit = 8150;
 const accountAdvice = 'Set passwords and check library access before enabling these accounts.';
 const originGroups = {
   library: 'Library structure', sortTitles: 'Sort titles', fieldLocks: 'Field locks', metadata: 'Other metadata',
@@ -255,7 +256,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   function show(current, title, lines, fields, next, action) {
     if (action) submit = action;
     const copy = connectionCopy(...lines);
-    if (copy.description.length > 8150) return { title: tr('Review on the server'), description: tr('Use the manual inventory for this large plan.') };
+    if (copy.description.length > descriptionLimit) return { title: tr('Review on the server'), description: tr('Use the manual inventory for this large plan.') };
     return { title: tr(title), ...copy, progress: { labels: labelsForSteps, current: current > 0 ? current - 1 : current },
       ...next && { submitLabel: tr(next) },
       ...fields?.length && { schema: { version: 1, sections: [{ id: 'migrate', title: tr(title), fields }] } } };
@@ -399,10 +400,18 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const result = data.receipt;
     const resumeHint = firstRun && data.resumable
       ? tr('To continue on another device within 30 minutes, open this setup again and enter the code from setup-resume.json on the original server.') : '';
-    const mounts = returning && result.returnFolders ? result.returnFolders.map(mediaPath).join('\n\n') : '';
+    /** @type {Folder[]} */
+    const folders = returning ? result.returnFolders ?? [] : [];
+    if (!Array.isArray(folders)) throw Error('response');
+    // A verified database can still refer to the old container's mounts.
+    // Put the required mappings ahead of mounts that only need to stay online.
+    const remount = folders.filter(folder => folder.returnAction === 'restore-original-path');
+    const mounts = [...remount, ...folders.filter(folder => folder.returnAction !== 'restore-original-path')]
+      .map(mediaPath).join('\n\n');
+    const restorePaths = remount.length > 0;
     const emby = direction?.endsWith('-emby');
     let actions = emby ? exchangeReview(result, tr, direction === 'to-emby') : '';
-    const okay = result.verified === true && result.ready !== false && !actions;
+    const okay = result.verified === true && result.ready !== false && !actions && !restorePaths;
     if (delivery && (result.receiver !== delivery.receiver || result.serverId !== delivery.serverId ||
       result.output !== delivery.output || !!result.wholeInstance !== !!delivery.wholeInstance ||
       !!result.databaseOnly === !!delivery.wholeInstance)) throw Error('response');
@@ -485,7 +494,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     const followUps = direction === 'from-emby' && result.issues > 0 && result.loginReviews + notes === result.issues &&
       result.ready === true && target?.disabledAccounts === result.loginReviews;
     const newLogins = direction === 'to-emby' && result.loginReviews > 0;
-    const loginOnly = newLogins && result.ready === true && result.issues === result.loginReviews;
+    const loginOnly = newLogins && result.ready === true && result.issues === result.loginReviews && !restorePaths;
     if (!firstRun && followUps && result.loginReviews || newLogins && result.loginNames !== undefined) {
       const names = newLogins ? result.loginNames : target.loginNames;
       if (!Array.isArray(names) || names.length !== result.loginReviews ||
@@ -495,9 +504,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     }
     const retryHint = retry ? reason('startup') + '\n' +
       tr('Check the port and mounts, then approve another switch. The imported database will be reused.') : '';
+    const stopped = result.handedOff ? tr('MediaManager has stopped writing. Stop its service before starting the other server. Keep the original data and database.') : '';
     const lines = [
       retryHint,
-      result.handedOff ? tr('MediaManager has stopped writing. Stop its service before starting the other server. Keep the original data and database.') : '',
+      stopped,
+      restorePaths ? warning(mounts) : '',
       result.handedOff ? tr('New folder') + '\n' + clean(result.output) : '',
       result.handedOff ? tr('Metadata') + '\n' + clean(result.metadata) : '',
       result.handedOff && result.schema ? 'PostgreSQL · ' + clean(result.schema) : '',
@@ -512,13 +523,27 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       result.report ? tr('Exchange report') + '\n' + clean(result.report) + '\n' +
         tr('Conflicts') + ' · ' + clean(result.conflicts) + '\n' + tr('Issues') + ' · ' + clean(result.issues) : '',
       result.storage ? 'MEDIAMANAGER_STORAGE\n' + clean(result.storage) : '',
-      mounts,
+      restorePaths ? '' : mounts,
       target || !okay && !followUps && !loginOnly ? '' : returning ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
         : 'MEDIAMANAGER_INSTANCE\n' + clean(result.output) + '\nMEDIAMANAGER_POSTGRES_SCHEMA\n' + clean(result.schema),
       !okay && !followUps && !loginOnly && (!mounts || actions) ? tr('Resolve all issues and mount original paths before scanning.') : '',
       tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.'),
     ];
+    if (stopped && connectionCopy(...lines).description.length > descriptionLimit) {
+      // Never replace a completed handover with the generic large-plan page.
+      // Keep whole paths only, so a clipped path cannot be mistaken for a mount.
+      const notice = [stopped, warning(tr('Use the manual inventory for this large plan.')),
+        restorePaths ? warning(tr('Restore the original path before scanning')) : ''];
+      for (const [label, value] of [['New folder', result.output], ['Metadata', result.metadata],
+        ['Exchange report', result.report]]) {
+        if (!value) continue;
+        const entry = tr(label) + '\n' + clean(value);
+        if (connectionCopy(...notice, entry).description.length <= descriptionLimit) notice.push(entry);
+      }
+      return show(4, 'Review on the server', notice);
+    }
     if (loginOnly) return show(4, 'Account review required', lines);
+    if (restorePaths && result.verified === true && !actions) return show(4, 'Restore media paths', lines);
     if (!target || !okay && !followUps || !direction?.startsWith('from-'))
       return show(4, okay ? 'Verification complete' : 'Review on the server', lines);
     const keep = tr('Keep both instances. Before switching back, save changes made since the switch.');

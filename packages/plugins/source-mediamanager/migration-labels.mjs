@@ -1,5 +1,6 @@
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Restore media paths": ["Restore media paths", "恢复媒体路径", "恢復媒體路徑", "恢復媒體路徑", "メディアのパスを復元", "미디어 경로 복원", "Medienpfade wiederherstellen", "Rétablir les chemins des médias", "Restaurar las rutas de los archivos multimedia", "استعادة مسارات الوسائط", "שחזור נתיבי המדיה"],
   "Library structure": ["Library structure", "媒体库结构", "媒體庫結構", "媒體庫結構", "ライブラリ構成", "라이브러리 구조", "Bibliotheksstruktur", "Structure de la médiathèque", "Estructura de la biblioteca", "بنية المكتبة", "מבנה הספרייה"],
   "Sort titles": ["Sort titles", "排序标题", "排序標題", "排序標題", "並べ替え用タイトル", "정렬용 제목", "Sortiertitel", "Titres de tri", "Títulos de ordenación", "عناوين الفرز", "כותרות למיון"],
   "Field locks": ["Field locks", "字段锁定", "欄位鎖定", "欄位鎖定", "フィールドのロック", "필드 잠금", "Feldsperren", "Verrouillage des champs", "Bloqueos de campos", "أقفال الحقول", "נעילת שדות"],
