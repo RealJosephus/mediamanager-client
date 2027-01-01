@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inputOverlap, inputScrollTarget } from '../../apps/tv/input-viewport.ts';
+import { inputOverlap, inputScrollTarget, reviewHeight, reviewScrollTarget } from '../../apps/tv/input-viewport.ts';
+
+test('TV inline reviews expose both adjacent actions when playback reduces the form viewport', () => {
+  for (const scale of [1, 214 / 160]) {
+    const viewport = (578 - 182) / scale;
+    const top = 333 / scale;
+    const size = reviewHeight(720 / scale, viewport);
+    const offset = reviewScrollTarget(top, size, viewport);
+    assert.ok(size >= 64);
+    assert.ok(top - offset >= 64);
+    assert.ok(top - offset + size + 64 <= viewport);
+  }
+  assert.equal(reviewScrollTarget(10, 100, 300), 0);
+  assert.equal(reviewHeight(720, 0), 720 * 0.34);
+});
 
 test('TV input stays above a floating or docked keyboard when Next moves focus without a new inset', () => {
   for (const keyboard of [null, undefined, { screenY: 720, height: 0 }, { screenY: 720, height: 320 },

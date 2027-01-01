@@ -19,3 +19,14 @@ export function inputOverlap(screen: number, y: number, height: number, editing:
 export function inputScrollTarget(y: number, height: number, viewport: number) {
   return Math.max(0, y - Math.min(48, Math.max(0, viewport - height - 8)));
 }
+
+// Keep a row and its gap on either side of an inline scrollable review.
+// The inner scroller owns the D-pad until the last card is reached.
+export function reviewHeight(screen: number, viewport: number) {
+  const limit = screen * 0.34;
+  return viewport > 0 ? Math.min(limit, Math.max(64, viewport - 2 * 64)) : limit;
+}
+
+export function reviewScrollTarget(top: number, height: number, viewport: number) {
+  return Math.max(0, top - Math.max(0, (viewport - height) / 2));
+}

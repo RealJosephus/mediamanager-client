@@ -1,10 +1,31 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import { Dimensions, Keyboard, Platform, ScrollView, TextInput, View } from 'react-native';
 import { actionListContent } from './Action';
-import { inputOverlap, inputScrollTarget } from './input-viewport';
+import { inputOverlap, inputScrollTarget, reviewScrollTarget } from './input-viewport';
 
 type Editor = RefObject<ComponentRef<typeof TextInput> | null>;
 const EditorContext = createContext<((field: Editor, focused: boolean) => void) | undefined>(undefined);
+const ReviewContext = createContext<{ scroll: RefObject<ComponentRef<typeof ScrollView> | null>; height: number } | null>(null);
+
+export function useFormReview(focused: boolean, dialog: boolean) {
+  const container = useContext(ReviewContext);
+  const row = useRef<ComponentRef<typeof View>>(null);
+  const scroll = dialog ? null : container?.scroll;
+  const height = dialog ? 0 : container?.height ?? 0;
+  useEffect(() => {
+    if (!focused || !scroll || !height) return;
+    let active = true;
+    const frame = requestAnimationFrame(() => {
+      const content = scroll.current?.getInnerViewRef();
+      if (!content) return;
+      row.current?.measureLayout(content, (_x, top, _width, size) => {
+        if (active && size > 0) scroll.current?.scrollTo({ y: reviewScrollTarget(top, size, height), animated: false });
+      });
+    });
+    return () => { active = false; cancelAnimationFrame(frame); };
+  }, [focused, scroll, height]);
+  return { row: scroll ? row : null, height };
+}
 
 export function useFormInputFocus() {
   const change = useContext(EditorContext);
@@ -17,6 +38,7 @@ export function FormScroll({ children }: { children: ReactNode }) {
   const frame = useRef<ComponentRef<typeof View>>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const [overlap, setOverlap] = useState(0);
+  const [height, setHeight] = useState(0);
   const generation = useRef(0);
   const editor = useRef<Editor | null>(null);
 
@@ -60,11 +82,14 @@ export function FormScroll({ children }: { children: ReactNode }) {
     return () => { ++generation.current; show.remove(); hide.remove(); };
   }, [update]);
 
-  const fields = <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" onLayout={Platform.OS === 'android' ? update : undefined}
+  const fields = <ScrollView ref={scroll} keyboardShouldPersistTaps="handled"
+    onLayout={Platform.OS === 'android' ? event => { setHeight(event.nativeEvent.layout.height); update(); } : undefined}
     onContentSizeChange={Platform.OS === 'android' ? update : undefined}
     style={overlap ? { marginBottom: overlap } : undefined} contentContainerStyle={actionListContent}>{children}</ScrollView>;
   return Platform.OS === 'android' ? <View ref={frame} collapsable={false} style={{ flex: 1 }} onLayout={update}
     onFocus={update} onBlur={update}>
-    <EditorContext.Provider value={change}>{fields}</EditorContext.Provider>
+    <EditorContext.Provider value={change}>
+      <ReviewContext.Provider value={{ scroll, height }}>{fields}</ReviewContext.Provider>
+    </EditorContext.Provider>
   </View> : fields;
 }

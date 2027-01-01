@@ -55,7 +55,9 @@ function Rail({ items, reduced }: { items: Destination[]; reduced: boolean }) {
     if (Platform.OS === 'android') setTargets(buttons.map(button => findNodeHandle(button.current) ?? undefined));
   }, [buttons]);
   const opacity = useRef(new Animated.Value(0)).current, movement = useRef(new Animated.Value(-32)).current;
-  const [expanded, setExpanded] = useState(false), leaving = useRef<number | undefined>(undefined);
+  const [focusedIcon, setFocusedIcon] = useState<IconName>(), leaving = useRef<number | undefined>(undefined);
+  const position = items.findIndex(item => item.icon === focusedIcon);
+  const expanded = position >= 0;
   useEffect(() => {
     const animation = Animated.parallel([
       Animated.timing(opacity, { toValue: expanded ? 1 : 0, duration: reduced ? 0 : 200, useNativeDriver: true }),
@@ -66,7 +68,11 @@ function Rail({ items, reduced }: { items: Destination[]; reduced: boolean }) {
   }, [expanded, reduced, opacity, movement]);
   useEffect(() => () => { if (leaving.current !== undefined) cancelAnimationFrame(leaving.current); }, []);
   const style = { opacity, transform: [{ translateX: movement }] };
-  return <TVFocusGuideView autoFocus style={styles.rail}>
+  // Limit Android's fallback focus search to the menu between its endpoints.
+  // Down at the last item must still reach a compact player below the shelf.
+  return <TVFocusGuideView autoFocus style={styles.rail}
+    trapFocusUp={Platform.OS === 'android' && position > 0}
+    trapFocusDown={Platform.OS === 'android' && expanded && position < items.length - 1}>
     <Animated.View pointerEvents="none" style={[styles.backdrop, style]} />
     <View pointerEvents="none" accessible={false} style={styles.railBrand}>
       <TVFolioSymbol size={26} />
@@ -74,8 +80,8 @@ function Rail({ items, reduced }: { items: Destination[]; reduced: boolean }) {
     </View>
     {items.map((item, index) => <Pressable key={item.icon} ref={buttons[index]} accessibilityRole="button" accessibilityLabel={item.label}
       nextFocusUp={targets[index - 1]} nextFocusDown={targets[index + 1]}
-      onFocus={() => { if (leaving.current !== undefined) cancelAnimationFrame(leaving.current); setExpanded(true); }}
-      onBlur={() => { leaving.current = requestAnimationFrame(() => setExpanded(false)); }}
+      onFocus={() => { if (leaving.current !== undefined) cancelAnimationFrame(leaving.current); setFocusedIcon(item.icon); }}
+      onBlur={() => { leaving.current = requestAnimationFrame(() => setFocusedIcon(current => current === item.icon ? undefined : current)); }}
       style={({ focused }) => [styles.railButton, focused && { backgroundColor: '#242426' }, focused && styles.focused]}
       onPress={item.press}>
       <Icon name={item.icon} color="#f5f5f7" />

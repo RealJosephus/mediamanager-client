@@ -14,7 +14,8 @@ import { Modal } from './LocalizedModal';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { Action, actionListContent } from './Action';
 import { ChoiceResults } from './ChoiceResults';
-import { useFormInputFocus } from './FormScroll';
+import { useFormInputFocus, useFormReview } from './FormScroll';
+import { reviewHeight } from './input-viewport';
 
 type NativeForm = {
   light?: boolean;
@@ -26,7 +27,7 @@ type NativeForm = {
 };
 type FocusTarget = RefObject<(PressableInstance & { requestTVFocus?(): void }) | null>;
 const FormContext = createContext<NativeForm & { lastButton?: RefObject<FocusTarget | null> }>({});
-const DialogFocus = createContext<{ ready: boolean; enter?: () => void }>({ ready: true });
+const DialogFocus = createContext<{ ready: boolean; enter?: () => void; dialog?: boolean }>({ ready: true });
 
 function useDialogFocus(preferred = false) {
   const { ready, enter } = useContext(DialogFocus);
@@ -116,14 +117,16 @@ const controls = {
     const { focusable } = useDialogFocus();
     const { height } = useWindowDimensions();
     const [focused, setFocused] = useState(false);
+    const form = useFormReview(focused, !!useContext(DialogFocus).dialog);
     // TVTextScrollView unconditionally sets isTVSelectable on its native
     // scroll view. Keep the same layout without that wrapper until Cancel
     // owns focus, including when a confirmation is opened again.
     const Review = focusable ? StatusScroll : ScrollView;
-    return <Review nestedScrollEnabled focusable={focusable} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      style={{ maxHeight: height * 0.34, flexGrow: 0, borderRadius: 10, borderWidth: tv.focusRingWidth,
+    const review = <Review nestedScrollEnabled focusable={focusable} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      style={{ maxHeight: reviewHeight(height, form.height), flexGrow: 0, borderRadius: 10, borderWidth: tv.focusRingWidth,
         borderColor: focused ? light ? '#1d1d1f' : tv.focusRingColor : 'transparent' }}
       contentContainerStyle={{ padding: 8, gap: 12 }}>{children}</Review>;
+    return form.row ? <View ref={form.row} collapsable={false}>{review}</View> : review;
   },
   Notice: function Notice({ label, text, error }) {
     const { light } = useContext(FormContext);
@@ -282,7 +285,7 @@ const controls = {
           style={{ maxHeight: '85%', minWidth: '40%', maxWidth: '85%', backgroundColor: light ? '#fff' : '#1a1a1c', padding: 24, borderRadius: 16 }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 4 }}>
             <Text accessibilityRole="header" className={light ? 'text-black text-xl' : 'text-white text-xl'}>{label}</Text>
-            <DialogFocus.Provider value={{ ready, enter }}>{children}</DialogFocus.Provider>
+            <DialogFocus.Provider value={{ ready, enter, dialog: true }}>{children}</DialogFocus.Provider>
           </ScrollView>
         </TVFocusGuideView>
       </View>

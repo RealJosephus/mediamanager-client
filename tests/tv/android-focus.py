@@ -248,13 +248,15 @@ def wait_input(label, expected, *, above_keyboard=False):
     raise AssertionError(f"Expected {len(expected)} characters in {label}, observed (length, bounds, keyboard top) {observed}")
 
 
-def wait_secret(label, length):
+def wait_secret(label, length, *, keyboard_open=False):
     deadline = time.monotonic() + 8
     bounds = None
     acknowledged = False
     while time.monotonic() < deadline:
         snapshot = hierarchy()
         keyboard_top = snapshot.get("keyboard-top")
+        if keyboard_open and snapshot.get("keyboard") != "true":
+            continue
         for node in snapshot.iter("node"):
             if node.get("content-desc") != label or node.get("focused") != "true":
                 continue
@@ -265,6 +267,22 @@ def wait_secret(label, length):
                 return
     raise AssertionError(f"The secure {label} editor must remain visible and acknowledge the hardware input. "
                          f"Bounds {bounds}, keyboard top {keyboard_top}, acknowledged {acknowledged}")
+
+
+def enter_credential(label, credential):
+    wait_focus(label)
+    if label == "Password":
+        # Next can focus the new editor while the previous IME is closing.
+        # Check the blank editor, then the first key and the remaining burst.
+        wait_secret(label, 0, keyboard_open=True)
+        adb("shell", "input", "text", credential[0])
+        wait_secret(label, 1)
+        if len(credential) > 1:
+            adb("shell", "input", "text", credential[1:])
+            wait_secret(label, len(credential))
+    else:
+        adb("shell", "input", "text", credential)
+        wait_input(label, credential, above_keyboard=True)
 
 
 def wait_text(pattern, timeout=20):
@@ -665,14 +683,7 @@ def test_network_library():
     wait_input("Server URL", address)
     remote("ENTER")
     for label, credential in [("Username", "viewer"), ("Password", new_password)]:
-        wait_focus(label)
-        if label == "Password":
-            wait_secret(label, 0)
-        adb("shell", "input", "text", credential)
-        if label == "Password":
-            wait_secret(label, len(credential))
-        else:
-            wait_input(label, credential)
+        enter_credential(label, credential)
         if label == "Username":
             remote("DEL")
             wait_input(label, credential[:-1])
@@ -1108,7 +1119,15 @@ def test_music():
     # Leaving the library closes the stream. Edit the persisted cue without
     # opening another playback session or sending a server progress report.
     select_button("Minimize player")
-    select_button("Files")
+    wait_focus("Coda")
+    select_button("Home", activate=False)
+    # Each step must move exactly one row even with the compact player present.
+    for label in ["Library", "Search", "Live TV", "Downloads", "Files", "Sources"]:
+        remote("DPAD_DOWN")
+        wait_focus(label)
+    remote("DPAD_UP")
+    wait_focus("Files")
+    remote("DPAD_CENTER")
     select_button("Media library")
     select_button(r"Queue \(2\)")
     wait_text("0:25 / 2:00")
@@ -1565,6 +1584,20 @@ def test_backup_review():
     select_button("Sources")
     select_button("Manage server", scroll=True)
     select_button("Copy a backup", scroll=True)
+    select_button(r"Backup archive · .*evening\.zip", activate=False, scroll=True)
+    remote("DPAD_DOWN")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        nodes = window()
+        review = next((node for node in nodes if node.get("focused") == "true"
+                       and node.get("class") == "android.widget.ScrollView" and "/mnt/archive" in control_label(node)), None)
+        action = next((node for node in nodes if node.get("content-desc") == "Copy and verify"), None)
+        if review is not None and action is not None:
+            _, top, _, bottom = map(int, re.findall(r"-?\d+", action.get("bounds")))
+            if bottom > top >= int(re.findall(r"-?\d+", review.get("bounds"))[-1]):
+                break
+    else:
+        raise AssertionError("The inline review must expose the following action while it has focus")
     select_button("Copy and verify", scroll=True)
     wait_focus("Cancel")
     wait_text(r"Copy this ZIP to the displayed folder and verify it\? Existing files will be kept\.")
@@ -1892,12 +1925,7 @@ def test_directory_source():
     wait_focus("Back")
     remote("DPAD_DOWN")
     for label, credential in [("Server URL", sys.argv[2] + "/directory"), ("Username", "viewer"), ("Password", "tv-files")]:
-        wait_focus(label)
-        adb("shell", "input", "text", credential)
-        if label == "Password":
-            wait_secret(label, len(credential))
-        else:
-            wait_input(label, credential)
+        enter_credential(label, credential)
         remote("ENTER")
     for label in ["One-time code", "Starting folder", "Folder password"]:
         wait_focus(label)
@@ -2024,12 +2052,7 @@ def test_home_sections():
     wait_focus("Back")
     remote("DPAD_DOWN")
     for label, credential in [("Server URL", sys.argv[2] + "/home"), ("Username", "reader"), ("Password", "tv-sections")]:
-        wait_focus(label)
-        adb("shell", "input", "text", credential)
-        if label == "Password":
-            wait_secret(label, len(credential))
-        else:
-            wait_input(label, credential)
+        enter_credential(label, credential)
         remote("ENTER")
     # Adding a server preserves the preferred account's merged layout.
     # Open only the new account before editing its private sections.
