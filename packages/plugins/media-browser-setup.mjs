@@ -298,9 +298,9 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         { value: 'back', label: tr('Back to libraries') },
       ]),
       ...configured ? [] : /** @type {Field[]} */ ([
-        { id: 'username', kind: 'text', label: tr('Username'), required: true, defaultValue: draftName ?? originalName, visibleWhen: when },
-        { id: 'password', kind: 'secret', label: tr('New password'), required: true, visibleWhen: when },
-        { id: 'confirm', kind: 'secret', label: tr('Repeat new password'), required: true, visibleWhen: when },
+        { id: 'username', kind: 'text', label: tr('Username'), autocomplete: 'username', required: true, defaultValue: draftName ?? originalName, visibleWhen: when },
+        { id: 'password', kind: 'secret', label: tr('New password'), autocomplete: 'new-password', required: true, visibleWhen: when },
+        { id: 'confirm', kind: 'secret', label: tr('Repeat new password'), autocomplete: 'new-password', confirmSecret: 'password', required: true, visibleWhen: when },
       ]),
     ]) }, async (values, signal) => {
       if (values.action === 'back') return libraryPage();

@@ -19,7 +19,8 @@ export async function setupScreen(page, step, adminTitle, surface) {
   const form = page.locator(surface ?? (adminTitle ? '.admin-panel' : '.connection-steps[aria-busy="false"]'));
   await form.waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  assert.equal(await page.locator('input[type=password]').evaluateAll(inputs => inputs.some(input => input.value)), false);
+  assert.equal(await page.locator('input:is([type=password], [autocomplete=new-password], [autocomplete=current-password])')
+    .evaluateAll(inputs => inputs.some(input => input.value)), false);
   const locale = await page.locator('html').getAttribute('lang');
   const viewport = page.viewportSize();
   const file = step + '.png';

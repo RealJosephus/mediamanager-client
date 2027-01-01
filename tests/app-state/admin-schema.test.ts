@@ -10,6 +10,27 @@ import { AdminPathGrants, createMemoryBackend, createScopedStorage } from '../..
 import { adminActionMessage, applyLocaleEnvironment, i18n, serverSchemaText } from '../../packages/i18n/src/index.ts';
 import chinese from '../../packages/i18n/src/zh-CN/contracts.json' with { type: 'json' };
 
+test('new passwords must match exactly within the active section and never leak into a hidden action', () => {
+  const active = { fieldId: 'change', equals: true };
+  const password = { id: 'value', kind: 'secret' as const, label: 'New', autocomplete: 'new-password' as const,
+    required: true, visibleWhen: active };
+  const confirm = { ...password, id: 'repeat', label: 'Repeat', confirmSecret: 'value' };
+  const toggle = { id: 'change', label: 'Change', kind: 'switch' as const };
+  const schema: UiSchemaDocument = { version: 1, sections: [{ id: 'access', title: 'Access', fields: [toggle, password, confirm] }] };
+  assert.ok(validateUiSchema(schema).valid);
+  const pair = { change: true, value: ' a ', repeat: 'a' };
+  assert.equal(schemaInputError(schema, pair), 'Repeat — Passwords do not match.');
+  assert.throws(() => pluginInputValues(schema, pair), /Passwords do not match/);
+  assert.deepEqual(pluginInputValues(schema, { ...pair, change: false }), { change: false });
+  assert.deepEqual(pluginInputValues(schema, { ...pair, repeat: pair.value }).value, pair.value);
+  assert.match(schemaInputError(schema, { change: true, value: ' ', repeat: ' ' }) ?? '', /required/);
+  for (const fields of [[toggle, confirm, password], [toggle, password, { ...confirm, confirmSecret: 'change' }],
+    [toggle, { ...password, kind: 'text' }], [toggle, { ...password, defaultValue: 'invalid' }],
+    [toggle, password, { ...confirm, autocomplete: 'current-password' }]]) {
+    assert.equal(validateUiSchema({ version: 1, sections: [{ id: 'access', title: 'Access', fields }] }).valid, false);
+  }
+});
+
 test('a remote can scroll a contiguous status block without swallowing a visible action or input', () => {
   const card = (id: string) => ({ kind: 'status-card' as const, id, label: id });
   const toggle = { kind: 'switch' as const, id: 'advanced', label: 'Advanced' };

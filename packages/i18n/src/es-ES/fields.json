@@ -49,6 +49,7 @@
   "pageRequired": "Esta entrada requiere una página de configuración autorizada.",
   "unsupported": "Tipo de campo no admitido ({kind})",
   "required": "Se requiere un valor.",
+  "passwordMismatch": "Las contraseñas no coinciden.",
   "text": "Introduce texto.",
   "url": "Introduce una URL válida.",
   "number": "Introduce un número finito.",

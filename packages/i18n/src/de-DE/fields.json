@@ -49,6 +49,7 @@
   "pageRequired": "Dieser Eintrag erfordert eine autorisierte Konfigurationsseite.",
   "unsupported": "Nicht unterstützter Feldtyp {kind}",
   "required": "Ein Wert ist erforderlich.",
+  "passwordMismatch": "Die Passwörter stimmen nicht überein.",
   "text": "Gib Text ein.",
   "url": "Gib eine gültige URL ein.",
   "number": "Gib eine endliche Zahl ein.",

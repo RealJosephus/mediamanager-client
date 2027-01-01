@@ -640,9 +640,29 @@ for (const engine of [chromium, webkit, firefox]) {
     assert.match(await active.innerText(), /Set up administrator/);
     assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     assert.deepEqual(posts, []);
-    await steps.getByLabel('Username', { exact: true }).fill('Owner');
-    await steps.getByLabel('New password', { exact: true }).fill('first-secret');
-    await steps.getByLabel('Repeat new password', { exact: true }).fill('first-secret');
+    const owner = steps.getByLabel('Username', { exact: true });
+    const first = steps.getByLabel('New password', { exact: true });
+    const repeat = steps.getByLabel('Repeat new password', { exact: true });
+    await owner.fill('Owner');
+    await owner.press('Enter');
+    assert.ok(await first.evaluate(input => input.matches(':focus') && input.autocomplete === 'new-password'));
+    await first.fill('first-secret');
+    await first.press('Enter');
+    assert.ok(await repeat.evaluate(input => input.matches(':focus')));
+    await repeat.fill('wrong');
+    await button('Create administrator and finish').click();
+    await repeat.evaluate(input => input.ownerDocument.fonts.ready.then(() => undefined));
+    await steps.getByText('Passwords do not match.', { exact: true }).waitFor();
+    assert.ok(await repeat.evaluate(input => {
+      const error = document.getElementById(input.getAttribute('aria-describedby'));
+      const footer = input.form.querySelector('.login-actions').getBoundingClientRect();
+      return input.matches(':focus') && input.getAttribute('aria-invalid') === 'true' &&
+        error?.textContent === 'Passwords do not match.' && error.getBoundingClientRect().bottom <= footer.top + 1;
+    }));
+    assert.equal(await first.inputValue(), 'first-secret');
+    assert.deepEqual(posts, []);
+    await repeat.fill('first-secret');
+    assert.equal(await steps.locator('[aria-invalid=true]').count(), 0);
     await button('Create administrator and finish').click();
     await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
     assert.match(await steps.innerText(), /Manage server → Media libraries/);

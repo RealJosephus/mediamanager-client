@@ -113,7 +113,8 @@ for (const [family, begin, version, minimal] of [
     else assert.fail(path);
     return new Response(null, { status: 204 });
   });
-  const session = driver(await begin(ctx));
+  const setup = await begin(ctx);
+  const session = driver(setup);
   if (begin === manager) {
     assert.equal(session.page.choiceButtons, true);
     await session.submit({ initialLibrary: 'empty' });
@@ -142,7 +143,10 @@ for (const [family, begin, version, minimal] of [
   const review = await session.submit();
   assert.match(review.description!, /Movies.*\/films/);
   assert.match(review.description!, /Shows.*\/series/);
-  const mismatch = await session.submit({ username: 'Owner', password: 'a + b', confirm: 'other' });
+  const conflicting = { ...session.inputs(), username: 'Owner', password: 'a + b', confirm: 'other' };
+  await assert.rejects(session.submit(conflicting), /Passwords do not match/);
+  // Independent hosts may call the plugin directly. It still has to recheck the credentials.
+  const mismatch = await setup.submit(conflicting, AbortSignal.timeout(2000));
   assert.doesNotMatch(JSON.stringify(mismatch), /a \+ b/);
   assert.deepEqual(writes, []);
   const done = await session.submit({ username: 'Owner', password: 'a + b', confirm: 'a + b' });

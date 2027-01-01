@@ -49,6 +49,7 @@
   "pageRequired": "此條目需要已授權的設定頁面。",
   "unsupported": "不支持的字段類型 {kind}",
   "required": "請填寫此項。",
+  "passwordMismatch": "兩次輸入的密碼不一致。",
   "text": "請輸入文本。",
   "url": "請輸入有效的網址。",
   "number": "請輸入有限數值。",

@@ -148,15 +148,21 @@ const loginControls: FieldControls = {
   ...controls,
   Input(props) {
     const { field } = props;
-    if (!field || field.autocomplete !== 'username' && field.autocomplete !== 'current-password') return <controls.Input {...props} />;
+    if (!field?.autocomplete || (field.autocomplete === 'username' ? field.kind !== 'text' : field.kind !== 'secret'))
+      return <controls.Input {...props} />;
     const username = field.autocomplete === 'username';
+    const newPassword = field.autocomplete === 'new-password' && !field.confirmSecret;
     return <CredentialField label={props.label} kind={username ? 'username' : 'password'}
       issue={props.issue} required={field.required}
+      enterKeyHint={username || newPassword ? 'next' : 'go'}
       autoComplete={field.autocomplete ?? 'off'} disabled={props.disabled}
       value={props.value} onChange={event => props.change(event.currentTarget.value)}
       onKeyDown={event => {
-        if (!username || !props.value.trim() || event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-        const next = event.currentTarget.form?.querySelector<HTMLInputElement>('input[autocomplete=current-password]:enabled');
+        if (!(username || newPassword) || !props.value.trim() || event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        const fields = event.currentTarget.form?.querySelectorAll<HTMLInputElement>(
+          'input:is([autocomplete=username],[autocomplete=current-password],[autocomplete=new-password]):enabled');
+        if (!fields) return;
+        const next = fields[Array.from(fields).indexOf(event.currentTarget) + 1];
         if (next) { event.preventDefault(); next.focus(); }
       }} />;
   },

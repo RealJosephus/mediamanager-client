@@ -49,6 +49,7 @@
   "pageRequired": "Cette entrée nécessite une page de configuration autorisée.",
   "unsupported": "Type de champ non pris en charge ({kind})",
   "required": "Une valeur est requise.",
+  "passwordMismatch": "Les mots de passe ne correspondent pas.",
   "text": "Saisissez du texte.",
   "url": "Saisissez une URL valide.",
   "number": "Saisissez un nombre fini.",

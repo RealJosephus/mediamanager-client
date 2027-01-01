@@ -71,6 +71,7 @@ export function validRuleText(text: string, format: UiSchemaField['ruleFormat'])
 const validationMessages = {
   required: 'A value is required.',
   text: 'Enter text.',
+  passwordMismatch: 'Passwords do not match.',
   url: 'Enter a valid URL.',
   number: 'Enter a finite number.',
   boolean: 'Choose on or off.',
@@ -131,6 +132,7 @@ export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValu
   switch (field.kind) {
     case 'text': case 'secret':
       if (typeof value !== 'string') return 'text';
+      if (field.autocomplete === 'new-password' && field.required && !value.trim()) return 'required';
       if (field.format === 'url') {
         try { new URL(value); } catch { return 'url'; }
       }
@@ -241,9 +243,12 @@ export function restoreSchemaValues(schema: UiSchemaDocument | undefined, saved:
 }
 
 export function schemaInputIssue(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
-  for (const field of visibleInputs(schema, values)) {
+  const active = visibleInputs(schema, values);
+  for (const field of active) {
     const issue = fieldValueIssue(field, Object.prototype.hasOwnProperty.call(values, field.id) ? values[field.id] : undefined);
     if (issue) return { field, issue };
+    if (field.confirmSecret && (!active.some(other => other.id === field.confirmSecret)
+        || values[field.id] !== values[field.confirmSecret])) return { field, issue: 'passwordMismatch' as const };
   }
 }
 

@@ -389,7 +389,7 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
           </span>
           <Icon name="chevron-right" size={17} />
         </button>)}
-      </div> : flow.inputs && <PluginFields schema={flow.inputs} locale={locale} scope={'connection-' + page.revision}
+      </div> : flow.inputs && <PluginFields login schema={flow.inputs} locale={locale} scope={'connection-' + page.revision}
         values={values} busy={busy} change={flow.change} validation={{ issue }} />}
       {page.details && <details key={page.revision} className="connection-details">
         <summary><bdi>{page.details.label}</bdi><Icon name="down" size={16} /></summary>

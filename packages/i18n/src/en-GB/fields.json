@@ -49,6 +49,7 @@
   "pageRequired": "This entry requires an authorised configuration page.",
   "unsupported": "Unsupported field kind: {kind}",
   "required": "A value is required.",
+  "passwordMismatch": "Passwords do not match.",
   "text": "Enter text.",
   "url": "Enter a valid URL.",
   "number": "Enter a finite number.",

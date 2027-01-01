@@ -49,6 +49,7 @@
   "pageRequired": "この項目には許可された設定ページが必要です。",
   "unsupported": "未対応のフィールド形式 {kind}",
   "required": "値は必須です。",
+  "passwordMismatch": "パスワードが一致しません。",
   "text": "テキストを入力してください。",
   "url": "有効な URL を入力してください。",
   "number": "有限の数値を入力してください。",

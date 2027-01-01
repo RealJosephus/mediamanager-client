@@ -49,6 +49,7 @@
   "pageRequired": "此条目需要已授权的配置页面。",
   "unsupported": "不支持的字段类型 {kind}",
   "required": "请填写此项。",
+  "passwordMismatch": "两次输入的密码不一致。",
   "text": "请输入文本。",
   "url": "请输入有效的网址。",
   "number": "请输入有限数值。",

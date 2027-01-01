@@ -515,8 +515,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       }
       const visibleWhen = chooseLogin ? { fieldId: 'ownerLogin', equals: 'new' } : undefined;
       if (!onlyAdmin) fields.push({ ...person('owner', tr('Administrator'), current), visibleWhen });
-      fields.push({ id: 'password', label: tr('New password'), kind: 'secret', required: true, visibleWhen },
-        { id: 'repeat', label: tr('Repeat new password'), kind: 'secret', required: true, visibleWhen });
+      fields.push({ id: 'password', label: tr('New password'), kind: 'secret', autocomplete: 'new-password', required: true, visibleWhen },
+        { id: 'repeat', label: tr('Repeat new password'), kind: 'secret', autocomplete: 'new-password', confirmSecret: 'password', required: true, visibleWhen });
     }
     users.forEach((user, i) => {
       const match = accounts.find(a => a.id === user.id && a.name === user.name);

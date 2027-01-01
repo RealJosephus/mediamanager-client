@@ -49,6 +49,7 @@
   "pageRequired": "이 항목에는 권한이 부여된 설정 페이지가 필요합니다.",
   "unsupported": "지원되지 않는 필드 유형 {kind}",
   "required": "값을 입력하세요.",
+  "passwordMismatch": "비밀번호가 일치하지 않습니다.",
   "text": "텍스트를 입력하세요.",
   "url": "유효한 URL을 입력하세요.",
   "number": "유한한 숫자를 입력하세요.",

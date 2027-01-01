@@ -2194,7 +2194,9 @@ export interface UiSchemaField {
   multiline?: boolean;
   /** rule-io exchanges JSON documents by default, or one regular expression per line. */
   ruleFormat?: 'json' | 'regex';
-  autocomplete?: 'username' | 'current-password';
+  autocomplete?: 'username' | 'current-password' | 'new-password';
+  /** Confirm a preceding new password in the same section without sending mismatched values. */
+  confirmSecret?: string;
   min?: number;
   max?: number;
   step?: number;
@@ -2404,6 +2406,7 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
       else sectionIds.add(section.id);
       if (typeof section.title !== 'string' || !section.title.trim()) errors.push(`Section ${String(section.id)} requires a title.`);
       if (!Array.isArray(section.fields)) { errors.push(`Section ${String(section.id)} requires a fields array.`); continue; }
+      const newPasswords = new Set<string>();
       for (const rawField of section.fields) {
         if (!isPlainRecord(rawField)) { errors.push('Field must be an object.'); continue; }
         const field = rawField;
@@ -2481,7 +2484,15 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
           const issue = fieldValueError({ ...typed, required: false }, typed.defaultValue);
           if (issue) errors.push(`Invalid default for ${typed.id}: ${issue}`);
         }
-        if (field.autocomplete !== undefined && field.autocomplete !== 'username' && field.autocomplete !== 'current-password') {
+        if (field.confirmSecret !== undefined && (field.autocomplete !== 'new-password' || !field.required ||
+            typeof field.confirmSecret !== 'string' || !newPasswords.has(field.confirmSecret))) {
+          errors.push(`Invalid password confirmation on ${String(field.id)}.`);
+        }
+        if (field.autocomplete === 'new-password') {
+          if (field.kind !== 'secret' || field.multiline || field.defaultValue !== undefined)
+            errors.push(`Invalid new password field: ${String(field.id)}.`);
+          else if (field.required && !field.confirmSecret && typeof field.id === 'string') newPasswords.add(field.id);
+        } else if (field.autocomplete !== undefined && field.autocomplete !== 'username' && field.autocomplete !== 'current-password') {
           errors.push(`Unsupported field autocomplete: ${String(field.autocomplete)}`);
         }
         if (field.confirmVisibleStatus !== undefined && (field.kind !== 'danger-action' ||
