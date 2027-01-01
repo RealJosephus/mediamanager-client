@@ -89,8 +89,9 @@ export function importChoice(locale) {
  * @param {(body:object, signal:AbortSignal) => Promise<any>} send @param {boolean} [firstRun]
  * @param {(signal:AbortSignal) => Promise<import('../../plugin-sdk/src/index.ts').SourceAdminState>} [inventory]
  * @param {(expected:string, signal:AbortSignal) => Promise<'ready'|'previous'|'other'|'ambiguous'>} [probe]
+ * @param {() => Promise<Page>} [returnToSetup]
  * @returns {Flow} */
-export function migrationFlow(context, send, firstRun = false, inventory, probe) {
+export function migrationFlow(context, send, firstRun = false, inventory, probe, returnToSetup) {
   const direction = context.guideTopic;
   if (!direction || !context.address) throw Error('address');
   const translate = localize({ ...labels, ...access, ...messages }, context.locale);
@@ -133,6 +134,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   /** @type {Flow['submit']} */
   let submit = async () => { throw Error('configuration-changed'); };
   let reviewed = '', running = '', completed = '', checks = 0;
+  /** @type {Values} */
+  let deployment = {};
+  /** @type {((problem?: string) => Page) | undefined} */
+  let reopenFolders;
   /** @type {Review | undefined} */
   let delivery;
   /** @type {{ expected: string, page: Page, attempts:number, verified:string[] } | undefined} */
@@ -148,6 +153,24 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     return { title: tr(title), ...copy, progress: { labels: labelsForSteps, current: current > 0 ? current - 1 : current },
       ...next && { submitLabel: tr(next) },
       ...fields?.length && { schema: { version: 1, sections: [{ id: 'migrate', title: tr(title), fields }] } } };
+  }
+  // The host filters out the entire form when the user goes back, so
+  // credentials and approval switches stay out of the navigation request.
+  /** @param {Page} step @param {string} label @param {() => Page | Promise<Page>} back @returns {Page} */
+  function navigable(step, label, back) {
+    if (!step.submitLabel) return step;
+    const proceed = submit;
+    submit = async ({ navigation, ...values }, signal) => navigation === 'back' ? back() : proceed(values, signal);
+    /** @type {Field[]} */
+    const controls = [{ id: 'navigation', kind: 'select', label: tr('Action'), required: true, defaultValue: 'continue',
+      options: [{ value: 'continue', label: step.submitLabel }, { value: 'back', label: tr(label) }] }];
+    for (const field of step.schema?.sections[0]?.fields ?? []) {
+      const { visibleWhen, ...rest } = field;
+      controls.push({ ...rest, visibleWhen: { fieldId: 'navigation', equals: 'continue' },
+        ...visibleWhen && { conditions: [...field.conditions ?? [], { effect: 'visible', operator: 'equal',
+          fieldId: visibleWhen.fieldId, value: visibleWhen.equals }] } });
+    }
+    return { ...step, formButtons: true, schema: { version: 1, sections: [{ id: 'migrate', title: step.title, fields: controls }] } };
   }
   /** @param {string} id @param {string} label @param {string[]} values @returns {Field} */
   function select(id, label, values) {
@@ -455,32 +478,34 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem]
    * @param {string[]} [draft] @returns {Page} */
-  function mapFolders(route, id, plan, problem = '', draft = []) {
+  function mapFolders(route, id, plan, problem = '', draft) {
     reviewed = id;
     const folders = plan.storage?.folders ?? [];
-    if (!route.inbound || !folders.length || !problem && !route.reviewPaths && plan.storage?.ready &&
+    if (!route.inbound || !folders.length || !draft && !problem && !route.reviewPaths && plan.storage?.ready &&
         folders.every(f => f.root === f.identityRoot && !f.rcloneMount && f.status === 'readable')) return review(route, id, plan);
     if (folders.length > 120 || folders.some(f => clean(f.root) !== f.root || f.identityRoot.length > 220))
       return show(2, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
-    return show(2, 'Media folders', [warning(problem),
+    const step = show(2, 'Media folders', [warning(problem),
       tr('Enter the folders visible to the destination service. Media stays in place. The saved connections will be read-only.'),
       tr('Do not start a scan until all missing mounts are restored.')],
     folders.map((f, index) => ({ id: 'folder' + index, kind: 'text', label: clean(f.identityRoot),
       description: [tr(f.status), f.rcloneMount && 'rclone · ' + clean(f.rcloneMount)].filter(Boolean).join(' · '),
-      defaultValue: draft[index] ?? f.root, required: true })), 'Review', async (values, signal) => {
+      defaultValue: draft?.[index] ?? f.root, required: true })), 'Review', async (values, signal) => {
       const paths = folders.map((_, i) => String(values['folder' + i] ?? ''));
       const data = await send({ action: 'folders', id, paths }, signal);
-      if (data.problem === 'changed') return show(2, 'Review on the server', [reason(data.problem)]);
+      if (data.problem === 'changed') return reopenFolders?.(reason(data.problem)) ?? show(2, 'Review on the server', [reason(data.problem)]);
       if (data.problem) return mapFolders(route, id, plan, reason(data.problem), paths);
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
       if (!data.plan.storage?.ready && folders.some((f, i) => paths[i] !== f.root))
         return mapFolders(route, data.id, data.plan, tr('Resolve all issues and mount original paths before scanning.'));
       return review(route, data.id, data.plan);
     });
+    return reopenFolders ? navigable(step, 'Folders', reopenFolders) : step;
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan
    * @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function review(route, id, plan, problem = '', prior = {}) {
+    reviewed = id;
     const { embyAccounts, managerAccounts: users, storage } = plan;
     if (firstRun && (plan.originalLogins !== true || embyAccounts.length || users.length)) throw Error('response');
     if (plan.restoredServerId && (direction !== 'from-emby' || embyAccounts.length || users.length)) throw Error('response');
@@ -626,7 +651,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     ] : details;
     if (reused && returning && storage && !storage.ready)
       return show(3, 'Review on the server', [reason('mounts'), ...folders]);
-    const decision = show(3, 'Review migration', summary, fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
+    const step = show(3, 'Review migration', summary, fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
       if (remote && (plan.wholeInstance ? values.transferInstance : values.transfer) !== true)
         return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
       if (!values.confirm || reused && !values.exclusive || empty && !values.allowEmpty)
@@ -652,10 +677,15 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
             direction === 'from-emby' && accounts.length > 0 && {
               owner: onlyAdmin?.id ?? values.owner, password: values.password, repeat: values.repeat },
           ...!firstRun && { users: Object.fromEntries(pairs) } }, signal);
-        if (['owner', 'password', 'accounts'].includes(started.problem)) {
+        if (started.problem && !started.state && !started.id) {
           running = '';
+          delivery = undefined;
           reviewed = id;
-          return review(route, id, plan, reason(started.problem), { ...values, ownerLogin: 'new' });
+          if (['owner', 'password', 'accounts'].includes(started.problem))
+            return review(route, id, plan, reason(started.problem), { ...values, ownerLogin: 'new' });
+          if (reopenFolders && ['changed', 'exists', 'space', 'mounts', 'artwork', 'recovery', 'emby-recovery', 'original-catalog',
+            'handoff-artwork', 'receiver', 'receiver-space', 'receiver-generation'].includes(started.problem))
+            return reopenFolders(reason(started.problem));
         }
         if (started.problem) return outcome(started);
         if (started.id !== id || started.direction !== direction) throw Error('response');
@@ -665,6 +695,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         return outcome(await status(signal));
       }
     });
+    const decision = route.inbound && storage?.folders.length
+      ? navigable(step, 'Media folders', () => mapFolders(route, id, plan, '', []))
+      : reopenFolders ? navigable(step, 'Folders', reopenFolders) : step;
     if (!firstRun || !decision.schema) return decision;
     const text = connectionCopy(...details).description;
     if (text.length > 8192) return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
@@ -740,7 +773,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       : 'Create the matching users in Emby, then stop it. MediaManager reads this folder and writes the result to a new one.'),
       settings.templatePath ? tr('Emby program data folder') + '\n' + clean(settings.templatePath) : ''] : [];
     const fixedArtwork = route.inbound && settings.metadataPath ? tr('Metadata') + '\n' + clean(settings.metadataPath) : '';
-    return show(2, 'Folders', [warning(problem), { kind: 'path', text: clean(settings.workspace) }, fixedArtwork,
+    const step = show(2, 'Folders', [warning(problem), { kind: 'path', text: clean(settings.workspace) }, fixedArtwork,
       ...tips, ...preparation], fields, 'Review', async (values, signal) => {
       if (external && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
       const { installation, separateMetadata, metadataFolder, delivery: choice, receiver: selected, name, ...input } = values;
@@ -760,8 +793,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
       if (data.plan.receiver !== (full ? instance : databaseOnly ? receiver : undefined) ||
         !!data.plan.wholeInstance !== full || full && data.plan.wholeInstance !== true) throw Error('response');
+      reopenFolders = message => paths(route, settings, tips, message, { ...values, stopped: false });
       return mapFolders(route, data.id, data.plan);
     });
+    return navigable(step, 'Back to deployment', () => deploymentPage(deployment));
   }
   /** @type {Field[]} */
   const fields = [select('location', 'Access', fresh ? ['local', 'ssh'] : ['local', 'ssh', 'transfer', 'account'])];
@@ -779,6 +814,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   }
   /** @type {Flow['submit']} */
   const deploy = async (values, signal) => {
+    deployment = values;
     const route = migrationRoute(direction, { source: String(values.source ?? 'host'), target: String(values.target ?? 'host'),
       storage: String(values.storage ?? 'disk'), location: String(values.location) });
     const heading = [route.sourceName, route.targetName].filter(Boolean).join(' → ');
@@ -801,10 +837,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         if (paths && paths.length <= 4800) lines.push(paths);
         lines.push(tr('To export here, choose On the selected server. The host operator will need access to the output folder to start the destination server.'));
       }
-      return show(0, 'Migration inventory', lines, undefined, 'Back to deployment', async () => {
-        submit = deploy;
-        return page;
-      });
+      return show(0, 'Migration inventory', lines, undefined, 'Back to deployment', async () => deploymentPage({}));
     }
     const info = await status(signal);
     const tips = [heading,
@@ -824,7 +857,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       : typeof location?.archive === 'string' && location.archive
         ? tr('Put the backup ZIP at this path on the server, then check again.') + '\n' + clean(location.archive)
         : tr('Reinstalling or changing machines? Place a trusted MediaManager ZIP with the database in the server data directory as restore.zip. Keep your media separately.');
-    return { ...show(1, 'Restore from a backup', [problem || '', instructions, clean(context.address)], [], 'Check backup',
+    const step = { ...show(1, 'Restore from a backup', [problem || '', instructions, clean(context.address)], [], 'Check backup',
       async (_, signal) => {
         const info = await status(signal);
         if (info.state !== 'idle') return outcome(info);
@@ -837,6 +870,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         'MEDIAMANAGER_RECOVERY_STORAGE · ' + tr('Storage connections'),
         'MEDIAMANAGER_RECOVERY_KEY · ' + tr('Original storage key'),
       ].join('\n') } };
+    return returnToSetup ? navigable(step, 'Set up server', returnToSetup) : step;
   }
   /** @param {any} result @param {boolean} [edit] @param {string} [message] @param {Values} [prior]
    * @param {boolean} [acceptedEmpty] @returns {Page} */
@@ -909,8 +943,15 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       details: { label: tr('Server details'),
       text: 'ID · ' + clean(data.serverId) + '\n' + capacity(String(data.bytes)) } };
   }
-  const page = recovering ? backup() : show(0, 'Deployment', [{ kind: 'identity', text: clean(context.address) },
-    tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue', deploy);
+  /** @param {Values} values @returns {Page} */
+  function deploymentPage(values) {
+    const options = fields.map(field => field.options?.some(option => option.value === values[field.id])
+      ? { ...field, defaultValue: values[field.id] } : field);
+    const step = show(0, 'Deployment', [{ kind: 'identity', text: clean(context.address) },
+      tr('Choose where each service runs. No connection is made yet.')], options, 'Continue', deploy);
+    return returnToSetup ? navigable(step, 'Set up server', returnToSetup) : step;
+  }
+  const page = recovering ? backup() : deploymentPage({});
   /** @param {Page} page @returns {Page} */
   function reconnect(page) {
     submit = (_, signal) => poll(signal);

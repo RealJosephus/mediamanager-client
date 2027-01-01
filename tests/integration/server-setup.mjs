@@ -149,9 +149,68 @@ test('correcting one media path keeps other paths until a new plan is returned',
   });
   await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
   const page = await flow.submit({ name: 'new', stopped: true }, signal);
-  const paths = { folder0: '/mnt/first', folder1: 'second' };
+  const paths = { navigation: 'continue', folder0: '/mnt/first', folder1: 'second' };
   const retry = await flow.submit(pluginInputValues(page.schema, paths), signal);
   assert.deepEqual(defaultValuesForSchema(retry.schema), paths);
+});
+
+test('migration back actions discard consent, recheck changed inputs and cancel the latest mapping', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['from-jellyfin', 'from-emby']) {
+    const calls = [], serverId = randomUUID();
+    let active;
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      calls.push(body);
+      assert.ok(!Object.hasOwn(body, 'navigation'));
+      if (body.action === 'status') return { state: 'idle', workspace: '/local', canHandoff: true, canMapMetadata: true };
+      if (body.action !== 'review') assert.equal(body.id, active);
+      if (body.action === 'cancel') return { state: 'idle' };
+      if (body.action === 'execute') return { problem: 'changed' };
+      const root = body.paths?.[0] ?? '/old/films';
+      active = randomUUID();
+      return { id: active, plan: { direction, output: '/local/New', source: '/local/Original', serverId,
+        originalLogins: true, managerAccounts: [], embyAccounts: [], metadataMode: 'reuse', availableBytes: '1024',
+        storage: { ready: true, folders: [{ root, identityRoot: '/old/films', status: 'readable' }] } } };
+    }, true);
+    let step = flow.page;
+    const visit = async values => {
+      assert.ok(validateUiSchema(step.schema).valid);
+      const input = pluginInputValues(step.schema, { ...defaultValuesForSchema(step.schema), ...values });
+      if (values.navigation === 'back') {
+        assert.equal(step.formButtons, true);
+        assert.deepEqual(input, { navigation: 'back' });
+      }
+      step = await flow.submit(input, signal);
+    };
+    const deployment = { location: 'local', source: 'docker', target: 'host', storage: 'mount' };
+    const back = { navigation: 'back', confirm: true, exclusive: true };
+    await visit(deployment);
+    await visit(back);
+    assert.deepEqual(defaultValuesForSchema(step.schema), deployment);
+    await visit(deployment);
+    await visit({ source: 'Original', name: 'New', stopped: true, separateMetadata: true, metadataFolder: 'artwork' });
+    await visit({ folder0: '/mnt/films' });
+    assert.equal(step.title, 'Review migration');
+    await visit(back);
+    assert.equal(defaultValuesForSchema(step.schema).folder0, '/mnt/films');
+    await visit({ folder0: '/mnt/updated' });
+    assert.equal(defaultValuesForSchema(step.schema).exclusive, false);
+    await visit({ confirm: true, exclusive: true });
+    assert.equal(step.title, 'Folders');
+    assert.match(step.description, /source or plan changed/);
+    const draft = defaultValuesForSchema(step.schema);
+    assert.equal(draft.stopped, false);
+    assert.equal(draft.source, 'Original');
+    assert.equal(draft.name, 'New');
+    assert.equal(draft.metadataFolder, 'artwork');
+    await visit({ stopped: true });
+    await visit({ folder0: '/mnt/films' });
+    assert.equal(defaultValuesForSchema(step.schema).confirm, false);
+    await flow.dispose();
+    assert.deepEqual(calls.map(call => call.action), ['status', 'status', 'review', 'folders', 'folders',
+      'execute', 'review', 'folders', 'cancel']);
+    assert.equal(calls.at(-1).id, active);
+  }
 });
 
 test('only an intentionally empty import asks for mount confirmation, even with another mount missing', async () => {
@@ -365,7 +424,7 @@ test('Emby account choices use confirmed roles and identities, never the first a
   assert.equal(single.sent[0].owner, owner.id);
   const previous = randomUUID();
   const restored = await form('from-emby', [], [], undefined, true, previous);
-  assert.deepEqual(restored.values, { confirm: false });
+  assert.deepEqual(restored.values, { navigation: 'continue', confirm: false });
   assert.ok(restored.page.description.includes(previous));
   assert.match(restored.page.description, /previous MediaManager password/);
   await restored.flow.submit({ confirm: true, owner: 'stale', password: 'stale', repeat: 'stale' }, signal);
@@ -375,7 +434,7 @@ test('Emby account choices use confirmed roles and identities, never the first a
   const eligible = { ...owner, canKeepPassword: true };
   const first = await form('from-emby', [], [], undefined, true);
   assert.match(first.page.description, /original Emby account/);
-  assert.deepEqual(first.values, { confirm: false });
+  assert.deepEqual(first.values, { navigation: 'continue', confirm: false });
   await first.flow.submit({ confirm: true, ownerLogin: 'current', password: 'discard', repeat: 'discard' }, signal);
   assert.deepEqual(Object.keys(first.sent[0]).sort(), ['action', 'confirm', 'exclusive', 'id', 'maintenance']);
   await assert.rejects(form('from-emby', [eligible], [], undefined, true), /response/);
@@ -1794,6 +1853,12 @@ test('production setup from the client survives a stopped database export and a 
       } else {
         await checkEmptySetup(browser, base);
         await page.goto(base);
+        await button('Import from Jellyfin').click();
+        await steps.getByRole('heading', { name: 'Deployment' }).waitFor();
+        await page.keyboard.press('Escape');
+        await button('Import from Emby').click();
+        await steps.getByRole('heading', { name: 'Deployment' }).waitFor();
+        await steps.locator('.library-page-head .navigate').click();
         await button('Import from Jellyfin').click();
         await steps.getByRole('heading', { name: 'Deployment' }).waitFor();
         assert.deepEqual(unexpected, []);

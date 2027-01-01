@@ -997,8 +997,9 @@ export async function beginConnectionFlow(context) {
   let token = '';
   const request = createRequest(root, headers, context.fetch ?? fetch, () => token);
   const publicRequest = createRequest(root, headers, context.fetch ?? fetch);
-  /** @param {string} direction @param {string} [startupServerId] @param {string} [adminServerId] */
-  function start(direction, startupServerId, adminServerId) {
+  /** @param {string} direction @param {string} [startupServerId] @param {string} [adminServerId]
+   * @param {() => Promise<import('../../plugin-sdk/src/index.ts').SourceConnectionPage>} [returnToSetup] */
+  function start(direction, startupServerId, adminServerId, returnToSetup) {
     /** @type {string | undefined} */
     let ticket;
     if (!startupServerId && !/^[\w.-]+$/.test(token)) throw Error('unauthorized');
@@ -1031,7 +1032,7 @@ export async function beginConnectionFlow(context) {
       const previous = startupServerId ? info.Id === startupServerId && info.StartupWizardCompleted === false
         : info.Id === adminServerId && info.StartupWizardCompleted === true;
       return previous ? 'previous' : 'other';
-    });
+    }, returnToSetup);
   }
   if (context.guideTopic) {
     const saved = await context.storage.get('admin-key') || await context.storage.get('session');
@@ -1046,12 +1047,18 @@ export async function beginConnectionFlow(context) {
   /** @type {ReturnType<typeof migrationFlow> | undefined} */
   let migration;
   const storage = setupStorage(request, context.locale, value => { token = value; });
+  /** @type {import('../../plugin-sdk/src/index.ts').SourceConnectionFlow} */
   const setup = await connectionFlow(request, context, 'mediamanager', {
     storage,
     ...importChoice(context.locale),
     async start(direction, serverId, signal) {
       if (signal.aborted) throw Error('aborted');
-      migration = start(direction, serverId);
+      migration = start(direction, serverId, undefined, async () => {
+        const previous = migration;
+        migration = undefined;
+        await previous?.dispose?.();
+        return setup.page;
+      });
       return migration.page;
     },
   });
