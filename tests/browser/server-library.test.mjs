@@ -563,6 +563,68 @@ test('the offline server guide covers creation and both migration directions wit
   assert.deepEqual(requests, []);
 });
 
+test('a small screen can browse long lists of missing mounts and recheck the same import', { timeout: 60000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const roots = Array.from({ length: 60 }, (_, i) => '/library/' + i + '/' + 'release-'.repeat(20));
+  const ticket = 'e'.repeat(36), requests = [];
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (req.url === '/System/Info/Public' || req.url === '/System/Info/Public?setup=true')
+      return json({ ProductName: 'MediaManager', Version: '13.0.0', ServerName: 'Cinema', Id: 'f'.repeat(32), StartupWizardCompleted: false });
+    if (req.url !== '/Startup/Import' || req.method !== 'POST') return res.writeHead(404).end();
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    requests.push(body);
+    if (body.action === 'status') return json({ ticket, state: 'done', id: 'import', direction: 'from-jellyfin',
+      resumable: true, receipt: { ready: false, output: '/instance', schema: 'fresh', mediaReview: roots,
+        mediaIssues: roots.map((_, index) => ({ index, status: 'missing' })) } });
+    return json({ problem: 'mounts', mediaIssues: [{ index: 59, status: 'changed', root: '/unapproved' }] });
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser, { viewport: { width: 320, height: 480 } });
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(player);
+  await button('Media library').click();
+  const address = page.getByLabel('Server URL');
+  await address.fill(api);
+  await address.press('Tab');
+  await button('Set up server').click();
+  await button('Import from Jellyfin').click();
+  await button('Continue').click();
+  const steps = page.locator('dialog.connection-steps');
+  const first = steps.getByText(roots[0], { exact: false });
+  const last = steps.getByText(roots.at(-1), { exact: false });
+  await first.waitFor();
+  await button('Next page').click();
+  await last.waitFor();
+  assert.equal(await first.count(), 0);
+  await page.keyboard.press('Escape');
+  await first.waitFor();
+  assert.equal(await last.count(), 0);
+  await button('Next page').click();
+  await last.waitFor();
+  assert.equal(requests.length, 1);
+  await button('Recheck media folders').click();
+  const warning = steps.getByRole('alert').filter({ hasText: 'Folder changed. Reconnect the original mount.' });
+  await warning.waitFor();
+  assert.ok((await warning.innerText()).includes(roots.at(-1)));
+  assert.equal(await first.count(), 0);
+  assert.equal(await button('Next page').count(), 0);
+  assert.equal(await button('Switch and sign in').count(), 0);
+  assert.doesNotMatch(await steps.innerText(), /unapproved|e{36}/);
+  assert.ok(await steps.locator('.connection-body').evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  assert.deepEqual(requests, [
+    { action: 'status', direction: 'from-jellyfin', startupServerId: 'f'.repeat(32) },
+    { action: 'recheck', id: 'import', confirm: true, direction: 'from-jellyfin', startupServerId: 'f'.repeat(32), ticket },
+  ]);
+});
+
 for (const engine of [chromium, webkit, firefox]) {
   test(engine.name() + ' switches from sign-in to first setup and verifies the server before returning', { timeout: 60000 }, async t => {
     const player = await listen(t, await createPlayerServer());

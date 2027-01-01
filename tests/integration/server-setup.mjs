@@ -617,6 +617,84 @@ test('mount repair pinpoints only affected folders and never displays an unappro
   assert.doesNotMatch(inaccessible.description, /Folder changed|\/archive|\/series/);
 });
 
+test('a committed import keeps every approved mount and the recheck action across long localized receipts', async () => {
+  const signal = new AbortController().signal;
+  const locales = ['en-GB', 'zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'ko-KR', 'de-DE', 'fr-FR', 'es-ES', 'ar-EG', 'he-IL'];
+  for (const locale of locales) for (const direction of ['from-jellyfin', 'from-emby']) {
+    const id = randomUUID(), serverId = randomUUID(), sent = [];
+    const paths = Array.from({ length: 112 }, (_, index) => '/volumes/' + index + '/' + 'collection-'.repeat(16));
+    const issues = paths.map((_, index) => ({ index, status: index % 2 ? 'missing' : 'changed', root: '/unapproved' }));
+    const receipt = { output: '/instance', schema: 'fresh', verified: true, serverId, ready: false,
+      loginReviews: 0, conflicts: 0, issues: 0, issueCounts: {
+        conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 0, retained: 0, inferred: 0,
+      } };
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale }, async body => {
+      sent.push(body.action);
+      if (body.action === 'status') return { id, direction, state: 'done', resumable: true,
+        receipt: { ...receipt, mediaReview: paths, mediaIssues: issues } };
+      assert.deepEqual(body, { action: 'recheck', id, confirm: true });
+      if (sent.length === 2) return { problem: 'mounts', mediaIssues: [issues.at(-1)] };
+      return { id, direction, state: 'done', receipt: { ...receipt, ready: true, storage: '/approved.storage.json' },
+        activation: { serverId, serverName: 'Imported', httpPort: 8096, previous: '/previous' } };
+    }, true);
+    const first = await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
+    const turn = (page, action) => flow.submit(pluginInputValues(page.schema, { action }), signal);
+    const second = await turn(first, 'next');
+    assert.equal(second.backChoice, 'previous');
+    assert.deepEqual(await turn(second, 'previous'), first);
+    const seen = [];
+    let page = first;
+    for (let n = 0; ; n++) {
+      assert.ok(n < paths.length);
+      assert.ok(page.choiceButtons && validateUiSchema(page.schema).valid);
+      assert.ok(page.description.length <= 8192 && page.blocks.length <= 128);
+      assert.match(page.description, /setup-resume\.json/);
+      assert.doesNotMatch(page.description, /unapproved|\bundefined\b/);
+      const options = page.schema.sections[0].fields[0].options;
+      assert.equal(options[page.choiceHints.findIndex(hint => hint.primary)].value, 'recheck');
+      if (locale !== 'en-GB') assert.ok(options.every(option => !/^(?:Next page|Previous page|Recheck media folders)$/.test(option.label)));
+      for (const block of page.blocks.filter(block => block.text.startsWith('• '))) {
+        const [path, diagnosis] = block.text.slice(2).split('\n');
+        assert.ok(diagnosis);
+        assert.equal(block.kind, seen.length % 2 ? 'path' : 'warning');
+        seen.push(path);
+      }
+      if (!options.some(option => option.value === 'next')) break;
+      page = await turn(page, 'next');
+    }
+    assert.deepEqual(seen, paths);
+    assert.deepEqual(sent, ['status']);
+    const remaining = await turn(page, 'recheck');
+    assert.equal(remaining.schema, undefined);
+    assert.ok(remaining.description.includes(paths.at(-1)) && !remaining.description.includes(paths[0]));
+    const ready = await flow.submit({}, signal);
+    assert.equal(defaultValuesForSchema(ready.schema).decision, 'stay');
+    assert.deepEqual(sent, ['status', 'recheck', 'recheck']);
+  }
+});
+
+test('a lost recheck response cannot substitute or reorder the original approved roots', async () => {
+  const id = randomUUID(), direction = 'from-jellyfin', signal = new AbortController().signal;
+  for (const replacement of [['/films', '/other'], ['/series', '/films'], ['/films'], ['/films', '/series']]) {
+    const sent = [];
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      sent.push(body.action);
+      if (body.action === 'recheck') throw Error('request');
+      return { id, direction, state: 'done', resumable: true, receipt: { output: '/instance', schema: 'new', ready: false,
+        mediaReview: sent.length === 1 ? ['/films', '/series'] : replacement,
+        mediaIssues: [{ index: sent.length === 1 ? 0 : 1, status: 'changed' }] } };
+    });
+    await flow.submit({ location: 'local' }, signal);
+    if (replacement[1] === '/series') {
+      const next = await flow.submit({}, signal);
+      assert.match(next.description, /\/series\nFolder changed/);
+      assert.doesNotMatch(next.description, /\/films/);
+      assert.equal(next.submitLabel, 'Recheck media folders');
+    } else await assert.rejects(flow.submit({}, signal), /response/);
+    assert.deepEqual(sent, ['status', 'recheck', 'status']);
+  }
+});
+
 test('a late mount can be rechecked without a new import or an automatic switch', async () => {
   const signal = new AbortController().signal;
   for (const direction of ['from-jellyfin', 'from-emby']) {

@@ -359,6 +359,49 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
     if (problem === 'source') return tr('Choose one source under the workspace or set it on the server.');
     return tr('Check the server permissions, space and original files before retrying.');
   }
+  // The import has already committed. A long list of missing mounts must
+  // not turn a recoverable receipt into a terminal manual-inventory page.
+  // Keep the entire approved path with its diagnostic on the same page.
+  /** @param {string[]} notices @param {Block[]} rows @param {Flow['submit']} check @returns {Page} */
+  function mountRepair(notices, rows, check) {
+    const [prompt, ...notes] = notices.filter(Boolean);
+    const budget = descriptionLimit - connectionCopy(prompt, ...notes).description.length;
+    /** @type {Block[][]} */
+    const pages = [[]];
+    let remaining = budget;
+    for (const row of rows) {
+      const size = connectionCopy(row).description.length + 2;
+      if (size > budget) throw Error('response');
+      // Leave one block for the selected endpoint and one for the prompt.
+      if (remaining < size || pages[pages.length - 1].length + notes.length >= 126) {
+        pages.push([]);
+        remaining = budget;
+      }
+      pages[pages.length - 1].push(row);
+      remaining -= size;
+    }
+    const label = 'Recheck media folders';
+    if (pages.length === 1) return show(4, 'Media folders', [prompt, ...pages[0], ...notes], [], label, check);
+    /** @param {number} index @returns {Page} */
+    function display(index) {
+      const options = [
+        ...index > 0 ? [{ value: 'previous', label: tr('Previous page') }] : [],
+        ...index + 1 < pages.length ? [{ value: 'next', label: tr('Next page') }] : [],
+        { value: 'recheck', label: tr(label) },
+      ];
+      /** @type {Field} */
+      const field = { id: 'action', kind: 'select', required: true, label: tr('Action'), options };
+      const page = show(4, 'Media folders', [prompt, ...pages[index], ...notes], [field], label, async (values, signal) => {
+        if (values.action === 'previous' && index > 0) return display(index - 1);
+        if (values.action === 'next' && index + 1 < pages.length) return display(index + 1);
+        if (values.action !== 'recheck') throw Error('invalid-setting');
+        return check({}, signal);
+      });
+      return { ...page, choiceButtons: true, ...index > 0 && { backChoice: 'previous' },
+        choiceHints: options.map(option => option.value === 'recheck' ? { icon: 'check', primary: true } : { icon: 'folder' }) };
+    }
+    return display(0);
+  }
   /** @param {any} data @param {string} [problem] @param {boolean} [awaitingConsent] @returns {Page} */
   function outcome(data, problem = '', awaitingConsent = false) {
     if (firstRun && ['resume', 'resume-denied'].includes(data.problem)) {
@@ -453,21 +496,22 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         issues.some(row => !Number.isSafeInteger(row?.index) || row.index < 0 || row.index >= folders.length ||
           !['missing', 'empty', 'denied', 'other-platform', 'linked', 'network-review', 'unavailable', 'changed'].includes(row.status)) ||
         new Set(issues.map(row => row.index)).size !== issues.length)) throw Error('response');
-      const details = Array.isArray(issues) && issues.length ? issues.map(({ index, status }) =>
-        '• ' + clean(folders[index]) + '\n' + tr(status === 'changed' ? 'Folder changed. Reconnect the original mount.' : status))
-        : folders.map(root => '• ' + clean(root));
+      /** @type {Block[]} */
+      const details = Array.isArray(issues) && issues.length ? issues.map(({ index, status }) => ({
+        kind: status === 'changed' ? 'warning' : 'path',
+        text: '• ' + clean(folders[index]) + '\n' + tr(status === 'changed' ? 'Folder changed. Reconnect the original mount.' : status),
+      })) : folders.map(root => ({ kind: 'path', text: '• ' + clean(root) }));
+      details.push({ kind: 'path', label: tr('New folder'), text: clean(result.output) });
+      if (result.report) details.push({ kind: 'path', label: tr('Exchange report'), text: clean(result.report) });
       // The last approved paths still apply when an older server returns
       // only a problem code on the next attempt.
       const replaced = Array.isArray(issues) && issues.some(row => row.status === 'changed');
-      return show(4, 'Media folders', [
+      return mountRepair([
         (!replaced && problem) || (Array.isArray(issues) && !issues.length
           ? tr('The folders are available. Check them again to finish connecting them.')
           : tr('The database is imported. Restore the mounts at these paths and check the folders again.')),
-        details.join('\n'), actions,
-        resumeHint,
-        tr('New folder') + '\n' + clean(result.output),
-        result.report ? tr('Exchange report') + '\n' + clean(result.report) : '',
-      ], [], 'Recheck media folders', async (_, signal) => {
+        actions, resumeHint,
+      ], details, async (_, signal) => {
         let checked;
         try { checked = await send({ action: 'recheck', id: running, confirm: true }, signal); }
         catch (error) {
@@ -477,7 +521,12 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
           checked = await status(signal);
           if (checked.state !== 'done') return outcome(checked);
           if (checked.receipt?.ready === false && checked.receipt.output === result.output &&
-            checked.receipt.schema === result.schema) return outcome(checked);
+            checked.receipt.schema === result.schema) {
+            const paths = checked.receipt.mediaReview;
+            if (!Array.isArray(paths) || paths.length !== folders.length ||
+                paths.some((path, index) => path !== folders[index])) throw Error('response');
+            return outcome(checked);
+          }
         }
         if (checked.problem === 'mounts') {
           const next = checked.mediaIssues === undefined ? data : { ...data, receipt: { ...result, mediaIssues: checked.mediaIssues } };
