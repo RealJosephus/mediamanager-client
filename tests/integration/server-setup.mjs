@@ -1262,9 +1262,9 @@ async function blankSetup(t, mode) {
   await creator.locator('.schema-status-card').filter({ hasText: 'data/data/backups/' + archiveName }).waitFor();
   await creator.getByText('On the same volume.', { exact: false }).waitFor();
   await setupScreen(creator, 'offsite-copy', 'Save the backup off this server');
+  await creator.setViewportSize({ width: 360, height: 640 });
   await press('Settings section Create a backup');
   await creator.getByRole('option', { name: 'Copy a backup', exact: true }).click();
-  await creator.setViewportSize({ width: 360, height: 640 });
   const kept = join(offsite, archiveName);
   const original = await readFile(join(instance, 'data/data/backups', archiveName));
   const sha256 = createHash('sha256').update(original).digest('hex');
