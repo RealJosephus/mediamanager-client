@@ -52,10 +52,31 @@ import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from '.
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 import { headsetProfile, makeHeadsetMovies, observeHeadset, verifyOriginalRanges } from './headset-movies.mjs';
 
+// Node buffers the parent test's diagnostics until its cleanup finishes. Print
+// the active step directly if a sign-out or a drain stalls. Never print a
+// connection string, a request URL or a database query.
+async function release(name, operation, runtime, database) {
+  const started = Date.now();
+  const slow = setInterval(() => {
+    const active = {};
+    for (const kind of process.getActiveResourcesInfo()) active[kind] = (active[kind] ?? 0) + 1;
+    const listeners = runtime?.networkHost.listeners.map(({ server }) => server.listening);
+    console.info(JSON.stringify({ releasing: name, elapsedMs: Date.now() - started, active, listeners,
+      databaseClosed: database?.closed }));
+  }, 10000);
+  slow.unref();
+  try { await operation(); }
+  finally { clearInterval(slow); }
+}
+
 async function listen(t, server) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  t.after(() => release('HTTP fixture', async () => {
+    server.closeAllConnections();
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    assert.equal(server.listening, false);
+  }));
   return `http://127.0.0.1:${server.address().port}`;
 }
 
@@ -91,8 +112,22 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const root = await mkdtemp(join(tmpdir(), 'mm-library-integration-'));
   let runtime, database;
   t.after(async () => {
-    try { await runtime?.close(); } finally {
-      try { await dropPostgresTestDatabase(database); } finally { await rm(root, { recursive: true, force: true }); }
+    try {
+      if (runtime) {
+        const listeners = runtime.networkHost.listeners;
+        await release('library service', () => runtime.close(), runtime, database);
+        assert.equal(database.closed, true, 'The library closed its PostgreSQL pool');
+        assert.ok(listeners.length > 0);
+        for (const { server } of listeners) {
+          assert.equal(server.listening, false);
+          const connections = await new Promise((resolve, reject) =>
+            server.getConnections((error, count) => error ? reject(error) : resolve(count)));
+          assert.equal(connections, 0, 'A playback or download connection outlived the service');
+        }
+      }
+    } finally {
+      try { await release('library schemas', () => dropPostgresTestDatabase(database), runtime, database); }
+      finally { await release('library files', () => rm(root, { recursive: true, force: true })); }
     }
   });
   const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
@@ -2638,9 +2673,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal((await matches(second)).length, 1);
       assert.equal((await matches(first)).length, 1);
     });
-    await reopenedAdmin.signOut();
-    assert.equal((await fetch(address + '/Backup', {
-      headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
-    })).status, 200);
-  } finally { await catalog.signOut(); }
+    await release('administrator session', () => reopenedAdmin.signOut(), runtime, database);
+    await release('backup authorization check', async () => {
+      const response = await fetch(address + '/Backup', {
+        headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+      });
+      assert.equal(response.status, 200);
+      assert.ok(Array.isArray(await response.json()));
+    }, runtime, database);
+  } finally { await release('viewer session', () => catalog.signOut(), runtime, database); }
 });
