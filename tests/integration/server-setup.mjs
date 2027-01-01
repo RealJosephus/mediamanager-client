@@ -319,6 +319,40 @@ test('both import wizards retain a separate metadata volume on retry and omit it
   }
 });
 
+test('migration accepts ungrouped folders but never assigns an invalid volume to the destination', async () => {
+  const direction = 'from-jellyfin', signal = new AbortController().signal;
+  for (const volume of [undefined, 0, '0', null, -1, 0.5, 1]) {
+    const calls = [], id = randomUUID();
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      calls.push(body.action);
+      if (body.action === 'status') return { state: 'idle', workspace: '/local', canHandoff: true };
+      if (body.action === 'cancel') return { state: 'idle' };
+      assert.equal(body.action, 'review');
+      return { id, plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
+        embyAccounts: [], managerAccounts: [], originalLogins: true, metadataMode: 'reuse',
+        databaseMode: 'reserved-source', availableBytes: '4096', estimatedCopyBytes: '0', copySpaceWarning: false,
+        preservation: {
+          ...volume === undefined ? {} : { volumes: [{ availableBytes: '4096', files: [] }] },
+          folders: [
+            { role: 'source', path: '/old', location: 'host' },
+            { role: 'destination', path: '/new', location: 'mounted', volume },
+          ],
+        } } };
+    }, true);
+    const folders = await flow.submit({ location: 'local', source: 'host', target: 'docker', storage: 'disk' }, signal);
+    const result = flow.submit({ ...defaultValuesForSchema(folders.schema), stopped: true, source: 'old', name: 'new' }, signal);
+    if (volume === undefined || volume === 0) {
+      const { details } = await result;
+      assert.match(details.text, /Program data · Host filesystem\n\/old/);
+      assert.match(details.text, /New folder · Mounted storage\n\/new/);
+      if (volume === undefined) assert.doesNotMatch(details.text, /Storage volume/);
+      else assert.match(details.text, /Storage volume 1\nFree space · 4\.0 KiB\nEstimated database and metadata copies · 0 B\nNew folder/);
+    } else await assert.rejects(result, { message: 'response' });
+    await flow.dispose();
+    assert.deepEqual(calls, ['status', 'review', 'cancel']);
+  }
+});
+
 test('both local imports reuse one artwork volume and require explicit consent even when no full copy is needed', async () => {
   const signal = new AbortController().signal;
   for (const direction of ['from-emby', 'from-jellyfin']) {

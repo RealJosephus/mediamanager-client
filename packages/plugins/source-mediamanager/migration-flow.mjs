@@ -156,9 +156,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
       if (!label || !location || typeof folder.path !== 'string' || !folder.path.trim()) throw Error('response');
       roles.delete(folder.role);
       const entry = label + ' · ' + tr(location);
-      if (folder.volume !== undefined && (!Number.isSafeInteger(folder.volume) || !groups[folder.volume])) throw Error('response');
-      const rows = folder.volume === undefined ? inventory : groups[folder.volume];
-      if (folder.role === 'destination' && folder.volume !== undefined && copies !== undefined)
+      const { volume } = folder;
+      if (volume !== undefined && !Number.isSafeInteger(volume)) throw Error('response');
+      const rows = volume === undefined ? inventory : groups[volume];
+      if (!rows) throw Error('response');
+      if (folder.role === 'destination' && volume !== undefined && copies !== undefined)
         rows.push(tr('Estimated database and metadata copies') + ' · ' + size(copies));
       rows.push(entry + '\n' + clean(folder.path));
       if (['memory', 'program', 'container', 'unknown'].includes(folder.location)) risks.push(entry);
