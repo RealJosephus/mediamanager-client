@@ -168,24 +168,76 @@ async function createFilm(movies, bitmapWork) {
   return files;
 }
 
-function bitmapStreams(item) {
-  const tracks = item.MediaSources[0].MediaStreams ?? item.MediaStreams;
-  const external = tracks.filter(track => track.IsExternal && track.Type === 'Subtitle');
-  const dvd = external.filter(track => /^(?:dvd_?sub(?:title)?|vobsub)$/iu.test(track.Codec));
-  assert.ok(dvd.length, 'Missing external VobSub. Subtitle codecs: ' + external.map(row => row.Codec).join(', '));
-  return dvd.map(({ Index, Language, Codec }) => ({ Index, Language, Codec }));
+const dvdCodec = /^(?:dvd_?sub(?:title)?|vobsub)$/iu;
+function bitmapStreams(tracks) {
+  return tracks.filter(track => track.IsExternal && track.Type === 'Subtitle' && dvdCodec.test(track.Codec))
+    .map(({ Index, Language, Codec }) => ({ Index, Language, Codec }));
 }
 
-async function verifyBitmapStreams(request, item, expected, packets) {
-  const tracks = bitmapStreams(item);
-  assert.deepEqual(tracks, expected);
+function embyBitmapCatalog(item) {
+  const source = bitmapStreams(item.MediaSources[0].MediaStreams ?? item.MediaStreams);
+  const listing = item.MediaStreams && bitmapStreams(item.MediaStreams);
+  assert.ok(source.length > 0, 'Emby did not publish the external VobSub pair');
+  return { source, listing };
+}
+
+function storedBitmapTracks(root, moviePath) {
+  const db = new DatabaseSync(join(root, 'data/library.db'), { readOnly: true });
+  try {
+    const records = db.prepare(`SELECT s.StreamIndex, s.Language, s.Codec
+      FROM MediaStreams2 s JOIN MediaItems m ON m.Id = s.ItemId
+      WHERE m.Path = ? AND s.StreamType = 3 AND s.IsExternal = 1 ORDER BY s.StreamIndex`).all(moviePath);
+    return records.filter(row => dvdCodec.test(row.Codec));
+  } finally { db.close(); }
+}
+
+async function verifyBitmapStreams(request, item, tracks, packets) {
+  assert.deepEqual(bitmapStreams(item.MediaSources[0].MediaStreams), tracks);
+  assert.deepEqual(bitmapStreams(item.MediaStreams), tracks);
+  assert.equal(new Set(tracks.map(track => track.Index)).size, tracks.length);
   const source = item.MediaSources[0].Id;
   assert.ok(source);
   for (const [position, track] of tracks.entries()) {
+    assert.ok(Number.isInteger(track.Index) && track.Index >= 0);
     const response = await request('Videos/' + item.Id + '/' + source + '/Subtitles/' + track.Index + '/0/Stream.dvdsub');
     assert.equal(response.status, 200);
     const bytes = Buffer.from(await response.arrayBuffer());
     assert.deepEqual(probeVobSub('pipe:0', bytes), [packets[position]]);
+  }
+}
+
+// Emby can publish a single catalog entry for the whole IDX. Compare that
+// entry across handoffs before asking the new server to probe the files.
+// Only the probe is expected to enumerate every language in the index.
+async function verifyProbedSubtitles(base, login, id, packets, signal) {
+  const headers = { Authorization: 'MediaBrowser Token="' + login.AccessToken + '"' };
+  const request = async (route, method = 'GET') => {
+    const response = await fetch(base + '/' + route, { headers, method, signal });
+    assert.ok(response.ok, 'Subtitle probe request returned ' + response.status);
+    return response;
+  };
+  const query = new URLSearchParams({ UserId: login.User.Id, Ids: id, Recursive: 'true', Fields: 'Etag,MediaSources,MediaStreams' });
+  const read = async () => {
+    const { Items } = await (await request('Items?' + query)).json();
+    assert.equal(Items.length, 1);
+    assert.equal(Items[0].Id, id);
+    assert.ok(Items[0].Etag);
+    return Items[0];
+  };
+  const before = await read();
+  const response = await request('Items/' + id + '/Refresh?metadataRefreshMode=FullRefresh&imageRefreshMode=None&replaceAllMetadata=false', 'POST');
+  assert.equal(response.status, 204);
+  for (let attempt = 0; attempt < 75; attempt++) {
+    const item = await read();
+    const tracks = bitmapStreams(item.MediaSources[0].MediaStreams);
+    if (item.Etag !== before.Etag && tracks.length === packets.length) {
+      assert.deepEqual(tracks.map(track => track.Language?.slice(0, 2)), ['en', 'fr']);
+      await verifyBitmapStreams(request, item, tracks, packets);
+      return;
+    }
+    if (attempt === 74) assert.fail('Expected a new item revision with both probed VobSub languages, got ' +
+      JSON.stringify({ changed: item.Etag !== before.Etag, tracks }));
+    await sleep(400, undefined, { signal });
   }
 }
 async function movieItem(request, user) {
@@ -305,7 +357,20 @@ async function seedLibrary(request, user, movies) {
     LibraryOptions: { PathInfos: [{ Path: movies }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
       TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] },
   });
+  const scan = async () => (await (await request('ScheduledTasks')).json()).find(task => task.Key === 'RefreshLibrary');
+  const previous = (await scan())?.LastExecutionResult?.EndTimeUtc;
   await request('Library/Refresh', {});
+  // The movie is queryable before the scan has finished indexing sidecars.
+  for (let attempt = 0; attempt < 75; attempt++) {
+    const task = await scan();
+    const result = task?.LastExecutionResult;
+    if (task?.State === 'Idle' && result?.EndTimeUtc && result.EndTimeUtc !== previous) {
+      assert.equal(result.Status, 'Completed');
+      break;
+    }
+    if (attempt === 74) assert.fail('Emby library scan did not finish: ' + task?.State);
+    await sleep(400);
+  }
   const item = await movieItem(request, user);
   await filmMetadata(request, user, item, false);
   await request('Items/' + item.Id + '/Images/Primary', makePoster());
@@ -457,9 +522,9 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     checkServerSettings(await (await request('System/Configuration')).json());
     if (populated) sourceMovie = await seedLibrary(request, account, mediaPath);
     if (packets) {
-      sourceMovie.bitmap = bitmapStreams(await movieItem(request, account));
-      t.diagnostic('Original Emby VobSub tracks ' + JSON.stringify(sourceMovie.bitmap));
-      assert.equal(sourceMovie.bitmap.length, packets.length);
+      sourceMovie.bitmap = embyBitmapCatalog(await movieItem(request, account));
+      t.diagnostic('Original Emby VobSub ' + JSON.stringify({ version: info.Version, ...sourceMovie.bitmap, languages: packets.length }));
+      assert.ok(sourceMovie.bitmap.source.length <= packets.length);
     }
     const reader = await (await request('Users/New', { Name: 'Reader' })).json();
     readerId = reader.Id;
@@ -486,6 +551,11 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     return { generation, files };
   }
   const initial = await stoppedSnapshot(original);
+  if (packets) {
+    const stored = storedBitmapTracks(original, moviePath);
+    assert.deepEqual(stored.map(row => row.StreamIndex), sourceMovie.bitmap.source.map(row => row.Index));
+    sourceMovie.stored = stored;
+  }
   const mediaHashes = () => Promise.all(resources.map(file => fileHash(file)));
   const mediaBefore = await mediaHashes();
   let latest;
@@ -727,7 +797,10 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         else managerFilmId = item.Id;
         assert.equal(item.Path, moviePath);
         await filmMetadata(request, result.User, item, again);
-        if (packets) await verifyBitmapStreams(request, item, sourceMovie.bitmap, packets);
+        if (packets) {
+          assert.deepEqual(probeVobSub(bitmapIndex), packets);
+          await verifyBitmapStreams(request, item, sourceMovie.bitmap.source, packets);
+        }
         if (container) {
           const definition = JSON.parse(await readFile(target.storageConfigurationPath, 'utf8'));
           assert.equal(definition.prefixes[0].identityRoot, mediaPath);
@@ -1093,7 +1166,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
       assert.equal(item.Path, moviePath);
       await filmMetadata(request, user, item, true);
       if (packets) {
-        assert.deepEqual(bitmapStreams(item), sourceMovie.bitmap);
+        assert.deepEqual(embyBitmapCatalog(item), sourceMovie.bitmap);
         assert.deepEqual(probeVobSub(bitmapIndex), packets);
       }
       assert.ok((await posterPixels(request, item)).equals(updatedPoster), 'The returned poster changed');
@@ -1112,6 +1185,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     if (populated) await checkReaderLibrary(request, reader, sourceMovie.id);
   }, deployment, artwork);
   latest = await stoppedSnapshot(returned);
+  if (packets) assert.deepEqual(storedBitmapTracks(returned, moviePath), sourceMovie.stored);
   if (populated) {
     if (container) container.catalogs.push(returned);
     await perform('from-emby', 'again');
@@ -1128,7 +1202,8 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         headers: { 'Content-Type': 'application/json', Authorization: reviewClient },
         body: JSON.stringify({ Username: name, Pw: managerPassword }) });
       assert.equal(signedIn.status, 200);
-      await history(reopened.base, await signedIn.json(), 'restored');
+      const owner = await signedIn.json();
+      await history(reopened.base, owner, 'restored');
       const browser = await chromium.launch();
       try {
         await checkRetiredPassword(reopened.base);
@@ -1143,7 +1218,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
             const item = await movieItem(request, account);
             assert.equal(item.Id, reopenedMovie.Id);
             await filmMetadata(request, account, item, true);
-            if (packets) await verifyBitmapStreams(request, item, sourceMovie.bitmap, packets);
+            if (packets) await verifyBitmapStreams(request, item, sourceMovie.bitmap.source, packets);
             assert.equal(item.Path, moviePath);
             assert.equal(item.UserData.IsFavorite, true);
             assert.equal(item.UserData.PlaybackPositionTicks, played);
@@ -1152,6 +1227,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
           },
         });
       } finally { await browser.close(); }
+      if (packets) await verifyProbedSubtitles(reopened.base, owner, managerFilmId, packets, t.signal);
     } finally { await reopened.close(); }
     await checkSources();
     return;
