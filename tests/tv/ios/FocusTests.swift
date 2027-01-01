@@ -350,6 +350,41 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testScheduledTaskConfirmationAndReadback() {
+        continueAfterFailure = false
+        let remote = XCUIRemote.shared
+        openLibrary()
+        selectButton("Sources")
+        selectButton("Manage server")
+        selectButton("Scheduled tasks")
+        selectButton("Verify artwork")
+        for (action, prompt, result) in [
+            ("Run task now", "Run Verify artwork?", "Task start requested."),
+            ("Stop task", "Stop Verify artwork?", "Task cancellation requested.")
+        ] {
+            selectButton(action)
+            XCTAssertTrue(focused("Cancel").waitForExistence(timeout: 10), app.debugDescription)
+            let question = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", prompt))
+            XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+            remote.press(.select)
+            XCTAssertTrue(focused(action).waitForExistence(timeout: 5), app.debugDescription)
+            remote.press(.select)
+            XCTAssertTrue(focused("Cancel").waitForExistence(timeout: 10), app.debugDescription)
+            remote.press(.down)
+            XCTAssertTrue(focused(action).waitForExistence(timeout: 5), app.debugDescription)
+            remote.press(.select)
+            XCTAssertTrue(app.staticTexts[result].waitForExistence(timeout: 10), app.debugDescription)
+            if action == "Run task now" {
+                let progress = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "37%"))
+                XCTAssertTrue(progress.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+            }
+        }
+        selectButton("Run task now", activate: false)
+        XCTAssertFalse(app.buttons["Stop task"].exists, app.debugDescription)
+        app.terminate()
+    }
+
+    @MainActor
     func testServerFilesCancelAndReapplyAfterNetworkConflict() {
         continueAfterFailure = false
         let remote = XCUIRemote.shared

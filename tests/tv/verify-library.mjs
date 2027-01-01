@@ -10,6 +10,21 @@ const metadataPath = 'Items/' + '2'.repeat(32);
 assert.ok(requests.some(r => r.method === 'GET' && r.path.endsWith('/' + metadataPath + '/LocalTrailers')));
 const copies = requests.filter(r => r.path === 'Backup/Export');
 assert.ok(copies.length && copies.every(r => r.method === 'GET'), 'Reviewing and cancelling a copy must never submit it');
+const taskId = '7'.repeat(32);
+const task = 'ScheduledTasks/' + taskId;
+const commands = requests.filter(r => r.path.startsWith('ScheduledTasks/') && r.method !== 'GET');
+assert.deepEqual(commands.map(r => [r.path, r.method, r.match]), [
+  ['ScheduledTasks/Running/' + taskId, 'POST', '"' + '1'.repeat(64) + '"'],
+  ['ScheduledTasks/Running/' + taskId, 'DELETE', '"' + '2'.repeat(64) + '"'],
+]);
+for (const [index, command] of commands.entries()) {
+  const previous = index ? requests.indexOf(commands[index - 1]) : -1;
+  const before = requests.slice(previous + 1, requests.indexOf(command));
+  assert.ok(before.filter(r => r.path === task && r.execution === index + 1).length >= 2,
+    'Read the selected execution on display and recheck it before committing');
+}
+assert.ok(requests.slice(requests.indexOf(commands[1]) + 1).some(r => r.path === task && r.execution === 3),
+  'The task must be reloaded after cancellation');
 const network = requests.filter(r => r.path === 'System/Configuration/network');
 const selections = network.filter(r => r.method === 'POST');
 assert.deepEqual(selections.map(r => [r.revision, r.port]), [[1, 8096], [2, 8097]]);

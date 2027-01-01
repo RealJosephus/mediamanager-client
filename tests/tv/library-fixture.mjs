@@ -102,6 +102,8 @@ let lockMetadata = false;
 const certificatePath = '/keys/TV & cinema.pfx';
 const network = { CertificatePath: '', CertificatePassword: 'server-private', InternalHttpPort: 8096 };
 let networkRevision = 1;
+const artworkTask = { Id: '7'.repeat(32), Name: 'Verify artwork', Key: 'fixture.artwork', Triggers: [] };
+let execution = 1;
 let position = 32 * 10_000_000;
 const screen = { Id: 'lounge', DeviceName: 'Lounge screen', DeviceId: 'lounge-player', Client: 'Projector',
   ServerId: 'native-tv-library', UserId: userId, SupportsRemoteControl: true, IsActive: true, PlayableMediaTypes: ['Video'],
@@ -254,6 +256,25 @@ const server = createServer(async (req, res) => {
       'Accept-Ranges': 'bytes', ETag: '"original"' }).end(video);
   }
   if (path === 'System/Configuration') return json(200, { ServerName: 'Television' });
+  if (path === 'ScheduledTasks' || path.startsWith('ScheduledTasks/')) {
+    const revision = '"' + String(execution).repeat(64) + '"';
+    const state = execution === 2 ? { State: 'Running', CurrentProgressPercentage: 37 }
+      : { State: 'Idle', ...execution === 3 && { LastExecutionResult: { Status: 'Cancelled' } } };
+    if (path === 'ScheduledTasks' && req.method === 'GET') {
+      record({ execution });
+      return json(200, [{ ...artworkTask, ...state }]);
+    }
+    if (path === 'ScheduledTasks/' + artworkTask.Id && req.method === 'GET' && query.get('includeExecutionRevision') === 'true') {
+      record({ execution });
+      return json(200, { ...artworkTask, ...state, ExecutionRevision: revision });
+    }
+    if (path !== 'ScheduledTasks/Running/' + artworkTask.Id || execution > 2 ||
+        req.method !== (execution === 1 ? 'POST' : 'DELETE')) return json(405, {});
+    if (req.headers['if-match'] !== revision) return json(412, {});
+    record({ execution, match: req.headers['if-match'] });
+    execution++;
+    return res.writeHead(204).end();
+  }
   if (path === 'Backup') {
     res.setHeader('ETag', '"tv-backups"');
     res.setHeader('X-MediaManager-Backup-Storage', '1');

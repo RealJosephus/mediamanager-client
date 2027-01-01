@@ -1495,6 +1495,33 @@ def test_backup_review():
     wait_focus("Copy and verify")
 
 
+def test_scheduled_task():
+    open_saved_library()
+    select_button("Sources")
+    select_button("Manage server", scroll=True)
+    select_button("Scheduled tasks", scroll=True)
+    select_button("Verify artwork", scroll=True)
+    for action, prompt, result in [
+        ("Run task now", r"Run Verify artwork\?", r"Task start requested\."),
+        ("Stop task", r"Stop Verify artwork\?", r"Task cancellation requested\."),
+    ]:
+        select_button(action, scroll=True)
+        wait_focus("Cancel")
+        wait_text(prompt)
+        remote("DPAD_CENTER")
+        wait_focus(action)
+        remote("DPAD_CENTER")
+        wait_focus("Cancel")
+        remote("DPAD_DOWN")
+        wait_focus(action)
+        remote("DPAD_CENTER")
+        wait_text(result)
+        if action == "Run task now":
+            wait_text(r"(?s).*37%.*")
+    wait_button("Run task now")
+    wait_button("Stop task", present=False)
+
+
 def test_server_files():
     open_saved_library()
     select_button("Sources")
@@ -1962,7 +1989,7 @@ try:
     # Authenticate once through the remote. Each remaining case cold-launches the release app.
     suite = unittest.TestSuite()
     for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver,
-                  test_playback_plugin_preferences, test_server_files, test_backup_review,
+                  test_playback_plugin_preferences, test_server_files, test_backup_review, test_scheduled_task,
                   test_directory_source, test_home_sections):
         suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
