@@ -351,7 +351,9 @@ export function ConnectionModal({ flow, title, navigation, onCancel, children }:
     const refreshing = watching.current && !!page?.pollIntervalMs;
     watching.current = !!page?.pollIntervalMs;
     if (!node || !page || refreshing) return;
-    node.closest('dialog')?.querySelector('.connection-body')?.scrollTo(0, 0);
+    const dialog = node.closest('dialog');
+    dialog?.scrollTo(0, 0);
+    dialog?.querySelector('.connection-body')?.scrollTo(0, 0);
     node.focus({ preventScroll: true });
   }, [page]);
   return <Modal title={page?.title ?? title} className={'mm-connect-wizard' + (flow.active ? ' connection-steps' : '')}

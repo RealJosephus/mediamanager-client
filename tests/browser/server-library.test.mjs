@@ -740,6 +740,25 @@ for (const engine of [chromium, webkit, firefox]) {
     await first.press('Enter');
     assert.deepEqual(await focusedCredential(), [false, false, true]);
     assert.deepEqual(posts, []);
+    // A narrow Android screen can have only 100 CSS pixels left when
+    // Gboard appears. Check the actual hit target, including the header.
+    await keyboardInset(page, 380);
+    await page.waitForFunction(() => {
+      const input = document.activeElement;
+      if (!(input instanceof HTMLInputElement)) return false;
+      const { x, width, top, bottom } = input.getBoundingClientRect();
+      return top >= 0 && bottom <= 100 && [top + 2, bottom - 2].every(y =>
+        document.elementFromPoint(x + width / 2, y) === input);
+    });
+    assert.deepEqual(await focusedCredential(), [false, false, true]);
+    await keyboardInset(page, 0);
+    await page.waitForFunction(() => {
+      const title = document.querySelector('.connection-steps .library-page-head h2');
+      if (!title) return false;
+      const { x, y, width, height } = title.getBoundingClientRect();
+      return title.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    });
+    assert.equal(await first.inputValue(), 'first-secret');
     await repeat.fill('wrong');
     await button('Create administrator and finish').click();
     await repeat.evaluate(input => input.ownerDocument.fonts.ready.then(() => undefined));

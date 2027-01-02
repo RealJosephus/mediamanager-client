@@ -51,6 +51,7 @@ export function ConnectionGuide({ guide, locale, topicId, select, close, source,
     if (!node) return;
     const target = topicId && previous.current === topicId ? launch.current : !topicId && previous.current
       ? Array.from(node.querySelectorAll('button')).find(item => item.dataset.topic === previous.current) : undefined;
+    node.closest('dialog[data-scroll-heading]')?.scrollTo(0, 0);
     node.closest('.connection-body')?.scrollTo(0, 0);
     if (target) { target.focus(); target.scrollIntoView({ block: 'nearest' }); }
     else node.querySelector('h3')?.focus({ preventScroll: true });

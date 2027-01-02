@@ -78,7 +78,8 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
 
 /** Keep a connection error with its input when the keyboard leaves only part of the form visible. */
 export function revealFormControl(field: Element) {
-  const body = field.closest<HTMLElement>('.connection-step-content, .connection-body');
+  const body = field.closest<HTMLElement>('dialog[data-scroll-heading]') ??
+    field.closest<HTMLElement>('.connection-step-content, .connection-body');
   const hint = field.getAttribute('aria-describedby');
   const error = body && hint && field.ownerDocument.getElementById(hint);
   if (!body || !error || !body.contains(error) || !field.matches('[aria-invalid=true]')) {
@@ -99,6 +100,12 @@ export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number,
   const release = fitViewport(dialog, sheetBelow);
   const stop = observePanelSize(() => {
     if (header) dialog.style.setProperty('--modal-heading-height', header.offsetHeight + 'px');
+    // A tall keyboard can leave less room below the address than a single
+    // labelled field. Keep one scroll container, including the heading then.
+    if (header && dialog.classList.contains('mm-connect-wizard')) {
+      dialog.toggleAttribute('data-scroll-heading', dialog.hasAttribute('data-short') &&
+        dialog.clientHeight - header.offsetHeight < 88);
+    }
     const focused = dialog.ownerDocument.activeElement;
     if (focused?.closest('dialog') !== dialog || header?.contains(focused)) return;
     // Forms with custom headers can shrink around the keyboard after focus has already moved.

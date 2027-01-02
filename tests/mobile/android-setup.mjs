@@ -46,13 +46,13 @@ async function editWithKeyboard(page, touch, field, label, value, observations) 
   await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: before.x, y: before.y }] });
   await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await page.waitForFunction(height => visualViewport.height < height - 90, before.height, { timeout: 10000 });
-  await page.waitForFunction(() => {
-    const input = document.activeElement;
-    if (!(input instanceof HTMLInputElement)) return false;
+  await page.waitForFunction(input => {
+    if (document.activeElement !== input) return false;
     const rect = input.getBoundingClientRect();
     return rect.top >= visualViewport.offsetTop - 1 &&
-      rect.bottom <= visualViewport.offsetTop + visualViewport.height + 1;
-  });
+      rect.bottom <= visualViewport.offsetTop + visualViewport.height + 1 &&
+      [rect.top + 2, rect.bottom - 2].every(y => document.elementFromPoint(rect.x + rect.width / 2, y) === input);
+  }, await field.elementHandle());
   const state = await field.evaluate(input => {
     const bounds = input.getBoundingClientRect();
     return { focused: document.activeElement === input, fullHeight: innerHeight, height: visualViewport.height,
@@ -138,8 +138,10 @@ test('Android Chrome sets up a real server and signs in after recovery and a col
   await button('Set up a new server').click();
   await button('Continue').click();
   await button('Set up libraries later').click();
-  await field('Username').fill('Owner');
-  await field('New password').fill(password);
+  // Filling a previous field can already open the keyboard on Chrome.
+  // Exercise each tap and Back from the unobstructed viewport.
+  await editWithKeyboard(page, touch, field('Username'), 'setup-username', 'Owner', observations);
+  await editWithKeyboard(page, touch, field('New password'), 'setup-password', password, observations);
   await editWithKeyboard(page, touch, field('Repeat new password'), 'setup-keyboard', password, observations);
   await button('Create administrator and finish').click();
   await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
@@ -151,7 +153,7 @@ test('Android Chrome sets up a real server and signs in after recovery and a col
   await unlock.click();
   await steps.getByRole('heading', { name: 'Account recovery' }).waitFor();
   await checkEndpoint();
-  await field('Username').fill('Owner');
+  await editWithKeyboard(page, touch, field('Username'), 'recovery-username', 'Owner', observations);
   await button('Continue').click();
   const code = field('Recovery code');
   await code.waitFor();

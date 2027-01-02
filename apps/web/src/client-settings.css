@@ -444,6 +444,11 @@ dialog.modal.mm-connect-wizard > .library-page-head {
 dialog.modal.mm-connect-wizard[data-short] { --wizard-edge: 8px; --connect-bottom: 12px; }
 dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block: 0; }
 .mm-connect-wizard[data-short] .connection-body { scroll-padding-block: 6px; }
+dialog.modal.mm-connect-wizard[data-scroll-heading] {
+  overflow-y: auto; scroll-padding-block: 6px;
+}
+dialog.modal.mm-connect-wizard[data-scroll-heading] > .library-page-head { position: static; }
+.mm-connect-wizard[data-scroll-heading] > .connection-body { flex: none; overflow: visible; }
 .login-secret button {
   display: grid; place-items: center; width: 44px; height: 44px; color: var(--mm-ink-secondary);
   border-radius: var(--mm-radius-sm);
