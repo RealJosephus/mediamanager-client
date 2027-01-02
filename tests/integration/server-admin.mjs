@@ -420,8 +420,13 @@ export async function verifyBranding(owner, read, restore, kind = 'mediamanager'
       assert.equal(pictures(cleared), undefined);
       return;
     }
-    const hidden = kind === 'jellyfin' && /^10\.(?:9|10)\./.test(version);
-    if (hidden) {
+    const preserved = kind === 'jellyfin' && Number(version.split('.')[0]) >= 13;
+    const hidden = preserved || kind === 'jellyfin' && /^10\.(?:9|10)\./.test(version);
+    if (preserved) {
+      assert.equal(Object.hasOwn(await read(), 'SplashscreenLocation'), false);
+      assert.equal(cleared.values.brandingWarning, undefined);
+      assert.ok(pictures(cleared).some(field => field.id === 'uploadSplashscreen'));
+    } else if (hidden) {
       assert.equal(Object.hasOwn(await read(), 'SplashscreenLocation'), false);
       assert.ok(cleared.values.brandingWarning);
       if (!cleared.values.SplashscreenEnabled) {
@@ -448,6 +453,10 @@ export async function verifyBranding(owner, read, restore, kind = 'mediamanager'
       const data = await owner.readAdminImage(active.baselineSnapshot, field.id);
       assert.ok(validImageAttachment(data));
       await assertArtwork(await fetch(data), colors[index]);
+      if (preserved) {
+        active = await owner.saveAdminState({ CustomCss: index ? '' : text.CustomCss }, active.baselineSnapshot);
+        assert.equal(await owner.readAdminImage(active.baselineSnapshot, field.id), data);
+      }
       lastImage = data;
     }
     await owner.performAdminAction('deleteSplashscreen', {}, active.baselineSnapshot);

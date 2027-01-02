@@ -68,7 +68,10 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         }
         if (path === 'Users/' + user) return Response.json({ Id: user, Configuration: config, Policy: initial.policy },
           { headers: { ETag: '"account-12"' } });
-        if (path === 'Users/' + user + '/GroupingOptions') return Response.json(initial.groups ?? defaults.slice(0, 2));
+        if (path === 'Users/' + user + '/GroupingOptions' || path === 'UserViews/GroupingOptions') {
+          if (path === 'UserViews/GroupingOptions') assert.equal(query.get('UserId'), user);
+          return Response.json(initial.groups ?? defaults.slice(0, 2));
+        }
         if (path === 'Localization/Cultures') return Response.json(initial.languages ?? [
           { DisplayName: 'English', ThreeLetterISOLanguageName: 'eng', TwoLetterISOLanguageName: 'en' },
         ]);
@@ -1222,6 +1225,18 @@ test('rewind captions require the Emby preference or the release that introduced
       assert.deepEqual(calls.filter(call => call.method === 'POST').map(call => call.path), ['Users/AuthenticateByName']);
     }
   }
+});
+
+test('Jellyfin 13 loads and rechecks grouping candidates through the user views controller', async () => {
+  const { session, calls, config } = await fixture(jellyfin, {
+    version: '13.0.0', groups: [{ Id: a, Name: 'Movies' }], policy: { IsAdministrator: true },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  assert.deepEqual((await session.homeEditor!(revision)).groupingOptions, [{ id: a, name: 'Movies', grouped: false }]);
+  await session.updatePresentation!(revision, { groupedViews: [a] });
+  assert.deepEqual(config.GroupedFolders, [a]);
+  assert.deepEqual(calls.filter(call => call.path.endsWith('/GroupingOptions')).map(call => call.path),
+    ['UserViews/GroupingOptions', 'UserViews/GroupingOptions']);
 });
 
 test('home settings can split merged views using the original libraries without losing inaccessible selections', async () => {

@@ -29,12 +29,14 @@ import { videoDelivery } from '../media-browser-transcoding.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
+import { collectionGenres } from './genre-pages.mjs';
 import { readLibraryJson } from '../library-read.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview, catalogScope, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
 
 const androidClient = { name: 'Jellyfin for Android', version: '2.7.3', device: 'Android' };
-const splashscreen = { exposesLocation: (/** @type {unknown} */ version) => atLeast(version, '10.11') };
+/** @type {{ locationMode(version: unknown): 'preserved' | 'visible' | 'reset' }} */
+const splashscreen = { locationMode: version => atLeast(version, '13') ? 'preserved' : atLeast(version, '10.11') ? 'visible' : 'reset' };
 /** @param {unknown} version @returns {'full' | 'since'} */
 const activityMode = version => atLeast(version, '12.0') ? 'full' : 'since';
 const pageSize = 40;
@@ -468,7 +470,26 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     });
   }
 
+  /** @type {boolean | undefined} */
+  let modern;
+  /** @param {AbortSignal} [signal] */
+  async function modernApi(signal) {
+    if (modern === undefined) modern = atLeast((await readLibraryJson(request, 'System/Info/Public', signal)).Version, '13');
+    return modern;
+  }
+  const genresByCollection = collectionGenres(request, userId, id => guid.test(id), pageSize);
+  /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+  async function genrePage(search, offset, signal) {
+    if (modern) return genresByCollection(search, offset, signal);
+    try { return await musicGenres(request, userId, id => guid.test(id), search, offset, pageSize, signal); }
+    catch (error) {
+      // The library can open before the first home model supplies a version.
+      if (modern !== undefined || /** @type {{status?:number}} */ (error)?.status !== 404 || !await modernApi(signal)) throw error;
+      return genresByCollection(search, offset, signal);
+    }
+  }
   const videos = videoLibrary({ request, collectionWrites, playlistRules, deviceStorage: proxyStorage, userId: String(login.User.Id), root, providerIds: extractProviderIds,
+    onModel: (_model, _settings, _policy, _locale, version) => { modern = atLeast(version, '13'); },
       variant: false, native: false, token: () => token, loginPolicy: policy,
     isId: id => guid.test(id), isSourceId: validSourceId, preferItemSource: true, chapters: extractChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });
@@ -528,7 +549,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     /** @param {string} search @param {number} offset @param {AbortSignal} [signal] */
     async browseMusicGenres(search, offset, signal) {
       if (!token) throw new Error('unauthorized');
-      const { rows, next } = await musicGenres(request, userId, id => guid.test(id), search, offset, pageSize, signal);
+      const { rows, next } = await genrePage(search, offset, signal);
       return { next, entries: rows.map(row => ({ ...musicCard(row), canMix: row.Type === 'MusicGenre' })) };
     },
     /** @param {string} genreId @param {string} search @param {number} offset @param {AbortSignal} [signal] */

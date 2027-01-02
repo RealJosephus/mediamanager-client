@@ -397,7 +397,7 @@ function taskStatus(id, record, values, tr) {
 
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
- *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean | { exposesLocation(version: unknown): boolean },
+ *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean | { locationMode(version: unknown): 'preserved' | 'visible' | 'reset' },
  *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups' | 'separateSubtitleGrants'> & Parameters<typeof policyChoices>[4],
  *   access?: Pick<import('./media-browser-policy-access.mjs').AccessOptions, 'subfolders' | 'reportedIds'>,
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
@@ -473,7 +473,7 @@ export function adminOperations(request, root, options = {}) {
   /** @type {WeakMap<object, Awaited<ReturnType<NonNullable<typeof stations>['editor']>>>} */
   const channelEditors = new WeakMap();
   const branding = options.splashscreen ? splashscreenAdmin(tr, request, options.reviewConfiguration,
-    typeof options.splashscreen === 'object' ? options.splashscreen.exposesLocation : undefined) : undefined;
+    typeof options.splashscreen === 'object' ? options.splashscreen.locationMode : undefined) : undefined;
   const defaults = providerDefaults(request, tr, options.reviewConfiguration);
   // Keep the original wire records on this connection. Bound retention to one
   // revision per fixed settings page and one per kind of record editor.
@@ -894,15 +894,15 @@ export function adminOperations(request, root, options = {}) {
       }
     }
     if (page === 'Branding' && branding && typeof record.SplashscreenEnabled === 'boolean') {
-      const displayed = await branding.inspect(record);
-      if (displayed !== undefined && sections[0]) {
+      const { displayed, resets } = await branding.inspect(record);
+      if (resets && sections[0]) {
         const warning = { id: 'brandingWarning', kind: /** @type {const} */ ('status-card'), label: tr('Custom splash screen') };
         sections[0] = { ...sections[0], fields: [warning, ...sections[0].fields] };
         values[warning.id] = tr('Saving branding settings on this server resets the custom image. Save your settings and enable the splash screen before uploading.');
       }
       sections.push(branding.controls(record, displayed));
       return { schema: { version: 1, sections }, values, editableFields,
-        baselineSnapshot: { page, record, displayed, brandingTag: review?.revisionTag } };
+        baselineSnapshot: { page, record, displayed, resets, brandingTag: review?.revisionTag } };
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }),
       baselineSnapshot: { page, record, ...(destinations && { destinations }), ...(history && { history }),
@@ -1038,7 +1038,8 @@ export function adminOperations(request, root, options = {}) {
       return commitForm(page, baseline, () => savePlugin(expected), () => confirmSettings(expected, edited));
     }
     const user = page.startsWith('user:');
-    if (page === 'Branding' && baseline.displayed !== latest.baselineSnapshot.displayed) throw new Error('configuration-changed');
+    if (page === 'Branding' && (baseline.displayed !== latest.baselineSnapshot.displayed ||
+      baseline.resets !== latest.baselineSnapshot.resets)) throw new Error('configuration-changed');
     if (user && (original.Name !== record.Name || (original.Id == null) !== (record.Id == null))) throw new Error('configuration-changed');
     const policy = user && section.id === 'policy.';
     const part = policy ? 'Policy' : 'Configuration';

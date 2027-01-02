@@ -89,6 +89,33 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) test(kind + ' protects 
   assert.equal(location, null);
 });
 
+test('a preserved hidden splashscreen stays reviewable when public display is off', async () => {
+  let present = false, writes = 0;
+  const editor = adminOperations(async (path, init) => {
+    if (path === 'System/Info/Public') return Response.json({ Version: '13.0.0' });
+    if (path === 'System/Configuration/branding') return Response.json({ SplashscreenEnabled: false });
+    if (path === 'Branding/Splashscreen?Format=Png') {
+      if (!present) throw Object.assign(Error('request'), { status: 404 });
+      return new Response(Buffer.from(png, 'base64'));
+    }
+    assert.equal(path, 'Branding/Splashscreen');
+    assert.equal(init?.method, 'POST');
+    present = true;
+    writes++;
+    return new Response(null, { status: 204 });
+  }, 'https://library.invalid/', { splashscreen: { locationMode: () => 'preserved' } });
+  const first = await editor.loadAdminState('Branding');
+  assert.equal(first.values.brandingWarning, undefined);
+  await editor.performAdminAction('uploadSplashscreen', { uploadSplashscreen: preview }, first.baselineSnapshot);
+  const active = await editor.loadAdminState('Branding');
+  assert.equal(active.values.SplashscreenEnabled, false);
+  assert.ok(!JSON.stringify(active).includes(png));
+  assert.equal(await editor.readAdminImage(active.baselineSnapshot, 'previewSplashscreen'), preview);
+  present = false;
+  await assert.rejects(editor.performAdminAction('deleteSplashscreen', {}, active.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 1);
+});
+
 test('a hidden splashscreen path uses the displayed image as a private revision', async () => {
   let enabled = false, image = '', writes = 0, denied = false;
   const editor = adminOperations(async (path, init) => {
@@ -113,7 +140,7 @@ test('a hidden splashscreen path uses the displayed image as a private revision'
     image = String(init.body);
     writes++;
     return new Response(null, { status: 204 });
-  }, 'https://library.invalid/', { splashscreen: { exposesLocation: version => version !== '10.10.7' } });
+  }, 'https://library.invalid/', { splashscreen: { locationMode: version => version === '10.10.7' ? 'reset' : 'visible' } });
   const open = () => editor.loadAdminState('Branding');
   const disabled = await open();
   assert.ok(disabled.values.brandingWarning);

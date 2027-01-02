@@ -21,24 +21,26 @@ function location(document) {
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {import('./media-browser-admin.mjs').ReviewConfiguration} [review]
- * @param {(version: unknown) => boolean} [exposesLocation]
+ * @param {(version: unknown) => 'preserved' | 'visible' | 'reset'} [locationMode]
  */
-export function splashscreenAdmin(tr, request, review, exposesLocation) {
+export function splashscreenAdmin(tr, request, review, locationMode) {
   const submitted = new WeakSet();
-  // Jellyfin before 10.11 never serializes the path and only serves an enabled
-  // screen. Review the actual pixels privately, including a generated fallback.
+  // Both generations with a hidden path need a private pixel comparison.
+  // Newer servers preserve the image on settings changes and let an
+  // administrator review it even when the public screen is disabled.
   // Null denotes disabled and the empty string a confirmed missing image.
   /** @param {unknown} document */
   async function inspect(document) {
     const record = /** @type {Snapshot} */ (document);
     location(record);
-    if (!exposesLocation || Object.hasOwn(record, 'SplashscreenLocation')) return;
-    const info = await (await request('System/Info/Public')).json();
-    if (exposesLocation(info?.Version)) return;
-    if (!record.SplashscreenEnabled) return null;
-    try { return await readArtwork(request, resource, undefined, 'Png'); }
+    const mode = !locationMode || Object.hasOwn(record, 'SplashscreenLocation') ? 'visible'
+      : locationMode((await (await request('System/Info/Public')).json())?.Version);
+    const resets = mode === 'reset';
+    if (mode === 'visible') return { displayed: undefined, resets };
+    if (resets && !record.SplashscreenEnabled) return { displayed: null, resets };
+    try { return { displayed: await readArtwork(request, resource, undefined, 'Png'), resets }; }
     catch (error) {
-      if (/** @type {{ status?: number }} */ (error)?.status === 404) return '';
+      if (/** @type {{ status?: number }} */ (error)?.status === 404) return { displayed: '', resets };
       throw error;
     }
   }
@@ -63,7 +65,7 @@ export function splashscreenAdmin(tr, request, review, exposesLocation) {
   async function current() {
     const checked = await review?.(settings);
     const document = checked ? checked.document : await (await request(settings)).json();
-    return { path: location(document), displayed: await inspect(document), tag: checked?.revisionTag, write: checked?.write ?? request };
+    return { path: location(document), ...await inspect(document), tag: checked?.revisionTag, write: checked?.write ?? request };
   }
 
   /** @param {Snapshot} baseline */
@@ -72,7 +74,7 @@ export function splashscreenAdmin(tr, request, review, exposesLocation) {
     const before = location(baseline.record);
     const latest = await current();
     if (latest.path !== before || baseline.brandingTag !== latest.tag || baseline.displayed !== latest.displayed
-      || submitted.has(baseline)) throw new Error('configuration-changed');
+      || baseline.resets !== latest.resets || submitted.has(baseline)) throw new Error('configuration-changed');
     return latest;
   }
 

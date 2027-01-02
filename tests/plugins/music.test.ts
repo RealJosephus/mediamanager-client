@@ -10,6 +10,48 @@ const sources: { name: string; connect: SourcePlugin['connect'] }[] = [
   { name: 'MediaManager', connect: connectMediaManager }, { name: 'Jellyfin', connect: connectJellyfin }, { name: 'Emby', connect: connectEmby },
 ];
 
+test('Jellyfin 13 merges paged music genres under authorized collections and resumes without replaying pages', async () => {
+  const user = '1'.repeat(32), first = '2'.repeat(32), second = '3'.repeat(32);
+  const reads: [string, number][] = [];
+  let versionReads = 0, legacy = 0;
+  const session: SourceSession = await connectJellyfin({ address: 'https://music.example', username: 'Listener', password: '' }, {
+    locale: 'en-US', deviceId: 'player', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'merged'),
+    async fetch(input) {
+      const { pathname, searchParams } = new URL(String(input));
+      if (pathname === '/Users/AuthenticateByName') return Response.json({ AccessToken: 'secret',
+        User: { Id: user, Name: 'Listener' }, ServerId: 'server' });
+      if (pathname === '/System/Info/Public') { versionReads++; return Response.json({ Version: '13.0.0' }); }
+      assert.equal(searchParams.get('UserId'), user);
+      if (pathname === '/MusicGenres') { legacy++; return new Response(null, { status: 404 }); }
+      if (pathname === '/UserViews') return Response.json({ Items: [
+        { Id: first, CollectionType: 'music' }, { Id: '4'.repeat(32), CollectionType: 'movies' },
+        { Id: second, CollectionType: 'music' },
+      ] });
+      assert.equal(pathname, '/Genres');
+      const parent = searchParams.get('ParentId')!, offset = Number(searchParams.get('StartIndex'));
+      assert.ok([first, second].includes(parent));
+      assert.equal(searchParams.get('SearchTerm'), 'song');
+      assert.equal(searchParams.get('IncludeItemTypes'), 'Audio');
+      reads.push([parent, offset]);
+      const all = Array.from({ length: 60 }, (_, i) => i).filter(i => i % 3 !== (parent === first ? 2 : 1));
+      const Items = all.slice(offset, offset + 13).map(i => ({ Id: (i + 1).toString(16).padStart(32, '0'),
+        Name: 'Song ' + String(i).padStart(2, '0'), Type: 'MusicGenre' }));
+      return Response.json({ Items, StartIndex: offset, TotalRecordCount: all.length });
+    },
+  });
+  const a = await session.browseMusicGenres!('song', 0);
+  assert.equal(a.next, 40);
+  reads.length = 0;
+  const b = await session.browseMusicGenres!('song', 40);
+  assert.equal(b.next, null);
+  assert.deepEqual(reads.slice(0, 2), [[first, 27], [second, 27]]);
+  const all = [...a.entries, ...b.entries];
+  assert.deepEqual(all.map(item => item.title), Array.from({ length: 60 }, (_, i) => 'Song ' + String(i).padStart(2, '0')));
+  assert.ok(all.every(item => item.canMix));
+  assert.equal(legacy, 1);
+  assert.equal(versionReads, 1);
+});
+
 test('the administrator API key session exposes no personal music operations', async () => {
   const session: SourceSession = await connectMediaManager({ address: 'https://music.example', loginMethod: 'api-key', apiKey: 'fixture-key' }, {
     locale: 'en-US', deviceId: 'music-device', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'admin'),

@@ -1,7 +1,7 @@
 // @ts-check
 import { readLibraryJson } from './library-read.mjs';
 
-/** @typedef {{ Id: string, Name: string, Type: string, MediaType?: string, ImageTags?: { Primary?: string },
+/** @typedef {{ Id: string, Name: string, SortName?: string, Type: string, MediaType?: string, ImageTags?: { Primary?: string },
  * AlbumArtist?: string, AlbumId?: string, Album?: string, Artists?: string[], ProductionYear?: number,
  * ParentIndexNumber?: number, IndexNumber?: number, RunTimeTicks?: number, Chapters?: unknown, SupportsResume?: boolean, NormalizationGain?: number,
  * AlbumNormalizationGain?: number, UserData?: { PlaybackPositionTicks?: number } }} MusicItem */
@@ -30,14 +30,18 @@ export function musicTrack(item, albumId) {
 
 /** @param {Parameters<typeof readLibraryJson>[0]} request @param {string} userId
  * @param {(id: string) => boolean} validId @param {string} search @param {number} offset @param {number} limit
- * @param {AbortSignal} [signal] */
-export async function musicGenres(request, userId, validId, search, offset, limit, signal) {
+ * @param {AbortSignal} [signal] @param {string} [parent] */
+export async function musicGenres(request, userId, validId, search, offset, limit, signal, parent) {
   if (!Number.isSafeInteger(offset) || offset < 0 || typeof search !== 'string') throw new Error('response');
   const query = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(limit),
     IncludeItemTypes: 'Audio', Recursive: 'true', SortBy: 'SortName', SortOrder: 'Ascending',
     EnableTotalRecordCount: 'true', EnableUserData: 'false', EnableImages: 'true' });
   if (search.trim()) query.set('SearchTerm', search.trim());
-  const result = await readLibraryJson(request, 'MusicGenres?' + query, signal);
+  if (parent) {
+    query.set('ParentId', parent);
+    query.set('Fields', 'SortName');
+  }
+  const result = await readLibraryJson(request, (parent ? 'Genres?' : 'MusicGenres?') + query, signal);
   if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0 ||
     result.Items.length > limit || result.StartIndex != null && result.StartIndex !== offset) throw new Error('response');
   const rows = /** @type {MusicItem[]} */ (result.Items);
@@ -45,7 +49,8 @@ export async function musicGenres(request, userId, validId, search, offset, limi
   if (!Number.isSafeInteger(next) || (!rows.length && offset < result.TotalRecordCount)) throw new Error('response');
   const seen = new Set();
   for (const row of rows) {
-    if (!['MusicGenre', 'Genre'].includes(row?.Type) || typeof row.Id !== 'string' || row.Id.includes(',') ||
+    if (!['MusicGenre', 'Genre'].includes(row?.Type) || parent && row.Type !== 'MusicGenre' ||
+      typeof row.Id !== 'string' || row.Id.includes(',') || row.SortName != null && typeof row.SortName !== 'string' ||
       !validId(row.Id) || seen.has(row.Id) || typeof row.Name !== 'string' || !row.Name.trim()) throw new Error('response');
     seen.add(row.Id);
   }

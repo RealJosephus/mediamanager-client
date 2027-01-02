@@ -603,7 +603,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
       const initial = await account.presentation({ television: false });
       const { groupingOptions } = await account.homeEditor(initial.revision);
       const path = 'Users/' + account.userId;
-      const groups = await (await admin(path + '/GroupingOptions')).json();
+      const groups = await (await admin(Number(version.split('.')[0]) >= 13
+        ? 'UserViews/GroupingOptions?UserId=' + account.userId : path + '/GroupingOptions')).json();
       assert.deepEqual(groupingOptions, groups.map(row => ({ id: row.Id, name: row.Name, grouped: false })));
       const selected = ['Movies', 'Series'].map(name => groupingOptions.find(row => row.name === name).id);
       const changed = await account.updatePresentation(initial.revision, { groupedViews: selected });

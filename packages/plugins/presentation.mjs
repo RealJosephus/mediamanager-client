@@ -91,10 +91,13 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const page = await get((variant ? accountPath + '/Views' : 'UserViews') + '?' + params, signal);
     return list(record(page).Items);
   }
-  /** @param {AbortSignal} [signal] */
-  async function getGroups(signal) {
+  /** @param {unknown} version @param {AbortSignal} [signal] */
+  async function getGroups(version, signal) {
     const seen = new Set();
-    return list(await get(accountPath + '/GroupingOptions', signal)).map(row => {
+    const path = !native && atLeast(version, '13')
+      ? 'UserViews/GroupingOptions?' + new URLSearchParams({ UserId: userId })
+      : accountPath + '/GroupingOptions';
+    return list(await get(path, signal)).map(row => {
       const Id = checkedId(row.Id);
       if (seen.has(key(Id)) || typeof row.Name !== 'string' || !row.Name.trim()) throw new Error('response');
       seen.add(key(Id));
@@ -345,7 +348,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const homeEditor = async revision => {
     const state = check(revision);
     const [sources, raw, groups, cultures] = await Promise.all([getViews(true), state.server ? get(homePath + '?isEditMode=true').then(list) : [],
-      variant ? undefined : getGroups(), get('Localization/Cultures')]);
+      variant ? undefined : getGroups(state.version), get('Localization/Cultures')]);
     const views = mapViews(sources, state.config, state.prefs, true, state.policy.IsAdministrator === true);
     const fixed = fixedBlocks(state.prefs, variant);
     const unsafe = raw.some(row => !validId(row.Id)) || new Set(raw.map(row => row.Id)).size !== raw.length;
@@ -484,7 +487,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (!groups || editor?.revision !== revision) throw new Error('configuration-changed');
       if (!Array.isArray(chosen) || new Set(chosen).size !== chosen.length) throw new Error('request');
       if (chosen.some(id => !groups.some(group => group.Id === id))) throw new Error('forbidden');
-      if (JSON.stringify(await getGroups(signal)) !== JSON.stringify(groups)) throw new Error('configuration-changed');
+      if (JSON.stringify(await getGroups(state.version, signal)) !== JSON.stringify(groups)) throw new Error('configuration-changed');
       check(revision, signal);
       const previous = state.config.GroupedFolders ?? [];
       if (!Array.isArray(previous) || !previous.every(validId)) throw new Error('response');

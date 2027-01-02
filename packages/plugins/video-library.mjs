@@ -129,6 +129,7 @@ export function videoLibrary(options) {
   /** @type {import('../plugin-sdk/src/index.ts').SourceSeriesDetail['missingEpisodeScope']} */
   let missingEpisodeScope = native ? 'series-and-season' : undefined;
   const presentation = presentationMethods({ ...options, onModel(next, settings, access, locale, version) {
+    options.onModel?.(next, settings, access, locale, version);
     missingEpisodeScope = native || (variant ? atLeast(version, '4.8.0.60') : settings.DisplayMissingEpisodes === true)
       ? 'series-and-season' : variant && atLeast(version, '4.8.0.59') ? 'series' : undefined;
     model = next; config = settings; policy = access; editorLocale = locale; seasons.clear();
