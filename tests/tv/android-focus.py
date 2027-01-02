@@ -1608,6 +1608,10 @@ def test_migration_navigation():
     wait_button("Review on this server")
     remote("BACK")
     wait_focus("Import from Jellyfin")
+    select_button("Import from Emby")
+    wait_button("Review on this server")
+    remote("BACK")
+    wait_focus("Import from Emby")
     remote("BACK")
     wait_focus("Create or migrate a server")
 

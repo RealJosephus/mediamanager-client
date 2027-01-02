@@ -1,6 +1,8 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import type { localizeConnectionGuide } from '@mediamanager/plugin-sdk';
+import type { RefObject } from 'react';
 import { View } from 'react-native';
+import type { FocusButton } from './LocalizedModal';
 import { leaveConnectionStep, type ConnectionForm } from '@mediamanager/app-state/connection-form';
 import { createLibraryDeviceId, type openLibrary } from './library';
 import { Text } from './LocalizedText';
@@ -35,8 +37,9 @@ export function ConnectionDescription({ flow, light }: { flow: ConnectionForm; l
   </>;
 }
 
-export function ConnectionGuide({ flow, light, guide, reading, readGuide, hub, pluginId, locale, slot, revision }: {
+export function ConnectionGuide({ flow, light, guide, reading, readGuide, hub, pluginId, locale, slot, revision, returnTopic }: {
   flow?: ConnectionForm;
+  returnTopic?: RefObject<FocusButton | null>;
   slot?: { address?: string; deviceId: string; slotId: string }; revision?: string;
   hub?: Awaited<ReturnType<typeof openLibrary>> | null; pluginId?: string; locale: string;
   light?: boolean; guide: ReturnType<typeof localizeConnectionGuide>; reading: GuidePosition;
@@ -89,6 +92,7 @@ export function ConnectionGuide({ flow, light, guide, reading, readGuide, hub, p
         <Action light={light} label={t('admin:back', { name: guide.title })} press={() => readGuide(guideBack(reading))} />
       </View>
     </> : guide.topics.map((row, index) => <Action light={light} key={row.id} label={row.title}
+      ref={row.id === reading.previous ? returnTopic : undefined}
       preferred={reading.previous ? row.id === reading.previous : index === 0} press={() => readGuide({ topic: row.id, step: 0 })} />)}
     <Action light={light} label={t('common:done')} preferred={!!topic && reading.step === topic.steps.length - 1} press={() => readGuide()} />
   </FormScroll>;

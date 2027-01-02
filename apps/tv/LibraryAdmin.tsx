@@ -76,6 +76,14 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
   const exit = useAdminExit(admin, close, () => selectSection(undefined));
   const [reading, readGuide] = useState<GuidePosition>();
   const guideButton = useRef<FocusButton>(null);
+  const previousTopic = useRef<FocusButton>(null);
+  // Header Back replaces only the body. On tvOS Menu presents a new
+  // controller, so also restore the topic after its focus system is ready.
+  useEffect(() => {
+    if (!reading?.previous) return;
+    const frame = requestAnimationFrame(() => previousTopic.current?.requestTVFocus?.());
+    return () => cancelAnimationFrame(frame);
+  }, [reading?.previous]);
   const instructions = useMemo(() => guide && localizeConnectionGuide(guide, locale), [guide, locale]);
   const leaveGuide = () => {
     if (assistance.active) leaveConnectionStep(assistance);
@@ -172,7 +180,8 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
           <Action light={light} disabled={admin.busy} label={t('admin:discard')} press={admin.discard} />
         </View>
       </View>}
-    {instructions && <LayeredModal visible={!!reading} onRequestClose={leaveGuide} returnFocus={guideButton}>
+    {instructions && <LayeredModal visible={!!reading} onRequestClose={leaveGuide} returnFocus={guideButton}
+      onShow={() => previousTopic.current?.requestTVFocus?.()}>
       {reading && <View className="flex-1 gap-4 bg-admin-canvas" style={insets}>
         <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <NavigationAction light={light} label={guideReturn} press={leaveGuide} />
@@ -180,7 +189,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
             {guideTitle}
           </Text>
         </TVFocusGuideView>
-        <ConnectionGuide flow={assistance} light={light} guide={instructions} reading={reading} readGuide={readGuide}
+        <ConnectionGuide flow={assistance} light={light} guide={instructions} reading={reading} readGuide={readGuide} returnTopic={previousTopic}
           hub={hub} pluginId={slot.pluginId} slot={slot} revision={admin.view?.revision} locale={locale} />
       </View>}
     </LayeredModal>}
