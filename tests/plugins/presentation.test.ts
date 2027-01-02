@@ -1227,6 +1227,25 @@ test('rewind captions require the Emby preference or the release that introduced
   }
 });
 
+test('Jellyfin 13 keeps device settings editable without submitting a restricted account change', async () => {
+  const { session, calls } = await fixture(jellyfin, {
+    version: '13.0.0', policy: { IsAdministrator: false }, config: { AudioLanguagePreference: 'eng' },
+  });
+  const { revision, settings } = await session.presentation!({ television: false });
+  const form = await session.homeEditor!(revision);
+  assert.ok(form.readOnlySettings?.includes('audioLanguage'));
+  assert.ok(!form.readOnlySettings?.includes('useEpisodeImages'));
+  assert.equal(form.libraryOrganizationReadOnly, true);
+  await assert.rejects(session.updatePresentation!(revision, { groupedViews: [a] }), /forbidden/);
+  await assert.rejects(session.updatePresentation!(revision, { settings: {
+    audioLanguage: '', useEpisodeImages: !settings.useEpisodeImages,
+  } }), /forbidden/);
+  assert.deepEqual(calls.filter(call => call.method === 'POST').map(call => call.path), ['Users/AuthenticateByName']);
+  const next = await session.updatePresentation!(revision, { settings: { useEpisodeImages: !settings.useEpisodeImages } });
+  assert.equal(next.settings.useEpisodeImages, !settings.useEpisodeImages);
+  assert.equal(next.settings.audioLanguage, 'eng');
+});
+
 test('Jellyfin 13 loads and rechecks grouping candidates through the user views controller', async () => {
   const { session, calls, config } = await fixture(jellyfin, {
     version: '13.0.0', groups: [{ Id: a, Name: 'Movies' }], policy: { IsAdministrator: true },

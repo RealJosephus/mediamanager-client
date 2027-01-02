@@ -39,6 +39,7 @@ test('Jellyfin 13 merges paged music genres under authorized collections and res
       return Response.json({ Items, StartIndex: offset, TotalRecordCount: all.length });
     },
   });
+  assert.equal(session.accountKind, 'user');
   const a = await session.browseMusicGenres!('song', 0);
   assert.equal(a.next, 40);
   reads.length = 0;

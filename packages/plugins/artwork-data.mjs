@@ -71,8 +71,8 @@ async function bytes(response, limit) {
  * @param {'Png'|'Jpg'} [originalFormat] */
 export async function readArtwork(request, resource, tag, originalFormat) {
   // The splash screen API accepts only format and tag, with no scaling.
-  const query = originalFormat ? '?Format=' + originalFormat : '?Format=Png&MaxWidth=640&MaxHeight=640&EnableImageEnhancers=false';
-  const result = await request(resource + query
+  const query = originalFormat ? 'Format=' + originalFormat : 'Format=Png&MaxWidth=640&MaxHeight=640&EnableImageEnhancers=false';
+  const result = await request(resource + (resource.includes('?') ? '&' : '?') + query
     + (tag ? '&Tag=' + encodeURIComponent(tag) : ''));
   const image = imageAttachment(encode(await bytes(result, originalFormat ? maxImageBytes : 4 * 1024 * 1024)));
   if (!image) throw new Error('response');

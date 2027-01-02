@@ -11,6 +11,23 @@ const original = { Id: id, Name: 'Alex', ServerId: server, Policy: { IsAdministr
 const secret = { currentPassword: 'before', newPassword: 'after', repeatPassword: 'after' };
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
+test('a session-only viewer can inspect their identity without receiving profile write capabilities', async () => {
+  let disabled = false;
+  const profile = accountProfile(async (target, init) => {
+    assert.equal(target, path);
+    assert.equal(init?.method, undefined);
+    return Response.json({ ...original, Policy: { IsAdministrator: false, IsDisabled: disabled, EnableUserPreferenceAccess: false } });
+  }, id, server, { viewingDevice: 'tv', sharingOnly: async () => true })!;
+  const state = await profile.loadAccountState!();
+  assert.ok(validateUiSchema(state.schema).valid);
+  assert.equal(state.values.viewer, 'Alex');
+  assert.deepEqual(state.pages?.map(row => row.value), ['watch-together']);
+  await assert.rejects(profile.performAccountAction!('changePassword', secret, state.baselineSnapshot), /forbidden/);
+  await assert.rejects(profile.readAccountImage!(state.baselineSnapshot, 'previewProfileImage'), /forbidden/);
+  disabled = true;
+  await assert.rejects(profile.loadAccountState!('watch-together'), /forbidden/);
+});
+
 test('administrators clear only the reviewed account and history type, with fresh identity and conditional writes', async () => {
   const owner = '2'.repeat(32);
   let user = original, tracks = true, search = false, conflict = false;

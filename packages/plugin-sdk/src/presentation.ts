@@ -206,6 +206,10 @@ export interface SourceHomeEditor {
   views: readonly SourceLibraryView[];
   /** Original libraries remain selectable even when several share a single visible view. */
   groupingOptions?: readonly { id: string; name: string; grouped: boolean }[];
+  /** Grouping, ordering, visibility and home exclusions. Landing tabs are independent. */
+  libraryOrganizationReadOnly?: boolean;
+  /** Display the current values without offering unavailable account writes. */
+  readOnlySettings?: readonly (keyof SourceDisplaySettings)[];
   /** Available playback preferences by field. An empty selection means any language. */
   trackLanguages?: Partial<Record<'audioLanguage' | 'subtitleLanguage', readonly UiSchemaOption[]>>;
   /** Omit to use the standard single-service subtitle modes. */

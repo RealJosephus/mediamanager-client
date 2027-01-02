@@ -9,7 +9,8 @@ import { personalViewing } from './media-browser-viewers.mjs';
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 /** @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {string} id @param {string} serverId
- * @param {{ postDeletes?: boolean, viewingDevice?: string, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
+ * @param {{ postDeletes?: boolean, queryUser?: boolean, viewingDevice?: string, sharingOnly?(): Promise<boolean>,
+ *   reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
  *   history?(): Promise<import('./media-browser-accounts.mjs').HistoryOptions> }} [options]
  * @returns {Pick<import('../plugin-sdk/src/index.ts').SourceSession, 'loadAccountState' | 'performAccountAction' | 'readAccountImage'> | undefined} */
 export function accountProfile(request, id, serverId, options = {}) {
@@ -28,11 +29,12 @@ export function accountProfile(request, id, serverId, options = {}) {
     const policy = user?.Policy;
     if (typeof user?.Id !== 'string' || user.Id.replace(/-/g, '').toLowerCase() !== id.replace(/-/g, '').toLowerCase()
       || user.ServerId !== serverId || typeof user.Name !== 'string' || !user.Name.trim()
-      || !policy || policy.IsDisabled === true || !(policy.IsAdministrator === true || policy.EnableUserPreferenceAccess === true)) {
+      || !policy || policy.IsDisabled === true) {
       throw new Error('forbidden');
     }
     return { Id: id, ServerId: serverId, Name: user.Name, PrimaryImageTag: user.PrimaryImageTag, HasPassword: user.HasPassword,
-      configured: user.HasConfiguredPassword, administrator: policy.IsAdministrator === true };
+      configured: user.HasConfiguredPassword, administrator: policy.IsAdministrator === true,
+      writable: policy.IsAdministrator === true || policy.EnableUserPreferenceAccess === true };
   }
 
   /** @param {Snapshot} baseline */
@@ -51,10 +53,15 @@ export function accountProfile(request, id, serverId, options = {}) {
       current = undefined;
       if (!page || listing) directory = undefined;
       const record = identity(await (await request('Users/' + id, { cache: 'no-store' })).json());
+      // Some servers authorize joining a session independently of editing
+      // the profile. Require an explicit adapter capability for that case.
+      if (!record.writable && (!options.viewingDevice || !await options.sharingOnly?.())) throw Error('forbidden');
+      if (attempt !== generation) throw Error('configuration-changed');
       const tr = localize(labels, locale ?? 'en-US');
       /** @param {User} user */
       function verifyUser(user) {
         const fresh = identity(user);
+        if (record.writable && !fresh.writable) throw Error('forbidden');
         if (record.Name !== fresh.Name || record.administrator !== fresh.administrator || record.configured !== fresh.configured ||
           record.HasPassword !== fresh.HasPassword) throw new Error('configuration-changed');
       }
@@ -76,6 +83,13 @@ export function accountProfile(request, id, serverId, options = {}) {
           .filter(field => field.kind === 'danger-action').map(field => [field.id, new Set()])));
         current = { revision, accounts, sharing, translate: tr, snapshot: state.baselineSnapshot, actions };
         return { ...state, editableFields: [], baselineSnapshot: { revision } };
+      }
+      if (!record.writable) {
+        current = { revision, accounts, translate: tr, snapshot: {}, actions: new Map() };
+        return { schema: { version: 1, sections: [{ id: 'account', title: tr('Account name'), fields: [
+          { id: 'viewer', kind: 'status-card', label: tr('Username') },
+        ] }] }, values: { viewer: record.Name }, editableFields: [], baselineSnapshot: { revision },
+          pages: [{ value: 'watch-together', label: tr('Watch together') }] };
       }
       /** @type {Record<string, unknown>} */
       const values = {};
@@ -102,7 +116,7 @@ export function accountProfile(request, id, serverId, options = {}) {
     },
     async readAccountImage(baseline, field) {
       const { accounts, snapshot, sharing } = grant(baseline);
-      if (sharing) throw Error('forbidden');
+      if (sharing || !snapshot.record) throw Error('forbidden');
       const image = await accounts.readImage(snapshot, field);
       grant(baseline);
       return image;

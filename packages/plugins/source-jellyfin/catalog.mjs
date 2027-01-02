@@ -283,7 +283,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     return request(path, options);
   };
   const admin = policy?.IsAdministrator === true
-    ? adminOperations(authorized, root, { currentUser: userId, deviceId, viewerOptions: { server: serverId }, metadataFormat: 'item', splashscreen, activityMode,
+    ? adminOperations(authorized, root, { currentUser: userId, queryUser: true, deviceId, viewerOptions: { server: serverId }, metadataFormat: 'item', splashscreen, activityMode,
       approvals: accountApprovals(authorized, serverId, version => atLeast(version, '10.9')) })
     : policy?.EnableSubtitleManagement === true || policy?.EnableLyricManagement === true || deletionGrant(policy)
       ? itemOperations(authorized, root, userId) : undefined;
@@ -335,7 +335,10 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     return libraryBooks({ request, serialized, root, storage, userId, serverId, pageSize, token: () => token,
       providerIds: extractProviderIds, editEntry: videos.editEntry, direction: item => item.ReadingDirection ?? item.readingDirection,
       key: 'ApiKey', identifier: syncId, formats: ['epub', 'pdf', 'cbz', 'cbr', 'cb7', 'cbt'],
-      progress: { limitPages: false, lastPlayed: false },
+      progress: { limitPages: false, lastPlayed: false,
+        // The 13 development server restricts UpdateItemUserData to
+        // administrators. Preserve the remote starting point for readers.
+        canWrite: async signal => policy?.IsAdministrator === true || !await modernApi(signal) },
     });
   }
 
@@ -494,7 +497,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     isId: id => guid.test(id), isSourceId: validSourceId, preferItemSource: true, chapters: extractChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });
   return {
-    personal: accountProfile(authorized, userId, serverId, { viewingDevice: deviceId }),
+    personal: accountProfile(authorized, userId, serverId, { viewingDevice: deviceId, queryUser: true, sharingOnly: modernApi }),
     admin,
     matroskaProxyBase: proxy?.proxyBase,
     renewMatroskaWindows: proxy?.renew,
@@ -883,7 +886,7 @@ function openAdminKey(address, token, context, serverId) {
   const root = serverRoot(address);
   return connectAdminKey('Jellyfin', address, token, context.storage,
     credential => createRequest(root, sourceAuthorization(context), context.fetch ?? fetch, credential),
-    (request, id) => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, viewerOptions: { server: id }, splashscreen, activityMode,
+    (request, id) => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, queryUser: true, viewerOptions: { server: id }, splashscreen, activityMode,
       approvals: accountApprovals(request, id, version => atLeast(version, '10.9')) }), serverId);
 }
 

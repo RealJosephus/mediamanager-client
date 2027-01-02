@@ -24,12 +24,12 @@ function secret(id, label, required) { return { id, label, kind: 'secret', requi
 /**
  * @param {ReturnType<typeof import('./localize.mjs').localize>} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ currentUser?: string, postDeletes?: boolean, initialPassword?: boolean,
+ * @param {{ currentUser?: string, queryUser?: boolean, postDeletes?: boolean, initialPassword?: boolean,
  *   verifyUser?: (user: User) => void, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
  *   approvals?: ReturnType<typeof import('./quick-connect.mjs').accountApprovals>,
  *   history?(): Promise<HistoryOptions>, accountEditor?: import('./media-browser-admin.mjs').AccountEditor }} options
  */
-export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor, reviewConfiguration, verifyUser, history, approvals }) {
+export function accountAdmin(tr, request, { currentUser, queryUser, postDeletes = false, initialPassword = true, accountEditor, reviewConfiguration, verifyUser, history, approvals }) {
   /** @param {string} id */
   function self(id) { return currentUser !== undefined && key(currentUser) === key(id); }
 
@@ -133,7 +133,8 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     const original = /** @type {User} */ (baseline.record);
     const id = typeof baseline.page === 'string' && baseline.page.startsWith('user:') ? baseline.page.slice(5) : '';
     if (!adminGuid.test(id) || !original?.Name || typeof original.Id !== 'string' || key(original.Id) !== key(id)) throw new Error('forbidden');
-    return { id, path: 'Users/' + id + '/Images/Primary', name: original.Name, tag: imageTag(original.PrimaryImageTag) };
+    const path = queryUser ? 'UserImage?UserId=' + id : 'Users/' + id + '/Images/Primary';
+    return { id, path, name: original.Name, tag: imageTag(original.PrimaryImageTag) };
   }
 
   /** @param {Snapshot} baseline @param {string} field */
@@ -235,7 +236,7 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
         // The rename route replaces preferences and validates both provider IDs on the user policy.
         // Supply the current DTO fields without applying pending edits from the permissions form.
         ensure();
-        await request(path, { method: 'POST', body: JSON.stringify({
+        await request(queryUser ? 'Users?UserId=' + id : path, { method: 'POST', body: JSON.stringify({
           Id: user.Id, Name, Configuration: user.Configuration, Policy: user.Policy ?? null,
         }) });
       }
@@ -251,7 +252,7 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
       NewPw: inputs.newPassword, ...(self(id) && { CurrentPw: inputs.currentPassword ?? '' }),
     };
     ensure();
-    await request(path + '/Password', { method: 'POST', body: JSON.stringify(body) });
+    await request(queryUser ? 'Users/Password?UserId=' + id : path + '/Password', { method: 'POST', body: JSON.stringify(body) });
     return { outcome: 'completed', message: reset ? tr('Password removed.') : tr('Password changed.') };
   }
 

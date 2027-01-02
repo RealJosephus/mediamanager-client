@@ -84,6 +84,8 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
   const { fixed, blocks, block, views, groups, changeGroup, values, display, nextUpDays, canSubmit, configure, reorder, submit, canMoveSection, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
   const { saving, save } = controller;
+  const locked = (key: NonNullable<SourceHomeEditor['readOnlySettings']>[number]) =>
+    saving || !!editor.readOnlySettings?.includes(key);
   const menus = useLanguageMenus(panel === 'display' ? editor.trackLanguages : undefined, t('contracts:choice_AnyLanguage'));
   if (block) return <BlockEditor editor={editor} block={block} change={editBlock} candidates={controller.candidates}
     cancel={cancelBlock} busy={saving} submit={() => void save({ action: 'save', block })} />;
@@ -92,18 +94,18 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
       {panel === 'libraries' ? <>{views.map((view, index) => <View key={view.id} className="gap-3 bg-stage p-4 rounded-lg">
         <Text className="text-ink text-xl">{view.name}</Text>
         <View className="flex-row flex-wrap gap-3">
-          <Reorder index={index} count={views.length} move={to => reorder(index, to)} />
+          {!editor.libraryOrganizationReadOnly && <Reorder index={index} count={views.length} move={to => reorder(index, to)} />}
           {view.canSetLanding && view.tabs.length > 1 && <TVChoices disabled={saving} label={t('catalog:landing')}
             selected={[view.defaultLandingTab]} choices={view.tabs.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
             choose={value => changeView({ ...view, defaultLandingTab: value as SourceLibraryView['defaultLandingTab'] })} />}
-          {view.canHide && <Action label={t('catalog:hidden')} toggle checked={!!view.hidden} press={() => changeView({ ...view, hidden: !view.hidden })} />}
-          <Action label={t('catalog:excludeFromHome')} toggle checked={view.excludeFromHome}
+          {view.canHide && <Action disabled={saving || editor.libraryOrganizationReadOnly} label={t('catalog:hidden')} toggle checked={!!view.hidden} press={() => changeView({ ...view, hidden: !view.hidden })} />}
+          <Action disabled={saving || editor.libraryOrganizationReadOnly} label={t('catalog:excludeFromHome')} toggle checked={view.excludeFromHome}
             press={() => changeView({ ...view, excludeFromHome: !view.excludeFromHome })} />
         </View>
       </View>)}
       {groups.length > 0 && <View className="gap-3 bg-stage p-4 rounded-lg">
         <Text className="text-ink text-xl">{t('catalog:grouped')}</Text>
-        {groups.map(group => <Action key={group.id} label={group.name} toggle checked={group.grouped} disabled={saving}
+        {groups.map(group => <Action key={group.id} label={group.name} toggle checked={group.grouped} disabled={saving || editor.libraryOrganizationReadOnly}
           press={() => changeGroup(group.id, !group.grouped)} />)}
       </View>}</> : panel === 'display' ? <>
         <Text className="text-ink text-xl">{t('home:deviceAutosave')}</Text>
@@ -116,49 +118,49 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
             choose={value => home.orders[category].update(value === 'release' ? value : 'date-added')} />)}
         <Text className="text-ink text-xl">{t('home:profile')}</Text>
         {displayToggles.map(name => typeof values[name] === 'boolean' && <Action key={name} label={t(`catalog:${name}` as const)}
-          toggle checked={!!values[name]} press={() => display({ [name]: !values[name] })} />)}
+          toggle disabled={locked(name)} checked={!!values[name]} press={() => display({ [name]: !values[name] })} />)}
         {(['audioLanguage', 'subtitleLanguage'] as const).map(name => {
           const menu = menus[name], value = values[name], label = t(`catalog:${name}` as const);
           if (value === undefined) return null;
           const ranking = languageRanking(values, name);
           if (menu && ranking) return <View key={name} className="gap-2">
-            <TVChoices multiple label={label} selected={ranking.selected} disabled={saving} choices={menu.options}
+            <TVChoices multiple label={label} selected={ranking.selected} disabled={locked(name)} choices={menu.options}
               search={{ keywords: menu.keywords }} choose={next => display(ranking.choose(next))} />
             {!ranking.selected.length && <Text className="text-secondary text-lg">{t('contracts:choice_AnyLanguage')}</Text>}
             {ranking.selected.map((code, index) => <View key={code} className="flex-row flex-wrap items-center gap-3">
               <Text className="text-ink text-lg">{index + 1}. {menu.labels.get(code) ?? code}</Text>
-              {ranking.selected.length > 1 && <Reorder index={index} count={ranking.selected.length}
+              {!locked(name) && ranking.selected.length > 1 && <Reorder index={index} count={ranking.selected.length}
                 move={to => display(ranking.move(index, to))} />}
             </View>)}
           </View>;
-          return menu ? <TVChoices key={name} label={label} selected={[value]} disabled={saving} choices={menu.choices}
+          return menu ? <TVChoices key={name} label={label} selected={[value]} disabled={locked(name)} choices={menu.choices}
             search={{ keywords: menu.keywords }} choose={code => display({ [name]: code })} />
             : <View key={name}><Text className="text-ink text-lg">{label}</Text>
               <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl border-2 border-transparent focus:border-white"
-                accessibilityLabel={label} value={value} editable={!saving} onChangeText={code => display({ [name]: code })} /></View>;
+                accessibilityLabel={label} value={value} editable={!locked(name)} onChangeText={code => display({ [name]: code })} /></View>;
         })}
-        {durationFields.map(name => values[name] !== undefined && <TVChoices key={name} label={t(`catalog:${name}` as const)} disabled={saving}
+        {durationFields.map(name => values[name] !== undefined && <TVChoices key={name} label={t(`catalog:${name}` as const)} disabled={locked(name)}
           selected={[String(values[name])]} choices={durationOptions(name, values[name]!).map(n => ({ value: String(n), label: String(n) }))}
           choose={value => display({ [name]: Number(value) })} />)}
         {(Object.keys(displayMenus) as (keyof typeof displayMenus)[]).map(name => values[name] !== undefined &&
-          <TVChoices key={name} label={t(`catalog:${name}` as const)} disabled={saving} selected={[String(values[name])]}
+          <TVChoices key={name} label={t(`catalog:${name}` as const)} disabled={locked(name)} selected={[String(values[name])]}
             choices={(name === 'subtitleMode' && editor.subtitleModes || displayMenus[name]).map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
               value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))}
             choose={value => display({ [name]: value })} />)}
         {(nextUpDays || values.enableRewatching !== undefined) && <Text className="text-ink text-xl">{t('catalog:deviceNextUp')}</Text>}
         {values.enableRewatching !== undefined && <Action label={t('catalog:enableRewatching')} toggle checked={values.enableRewatching}
-          disabled={saving} press={() => display({ enableRewatching: !values.enableRewatching })} />}
+          disabled={locked('enableRewatching')} press={() => display({ enableRewatching: !values.enableRewatching })} />}
         {nextUpDays && <View>
           <Text className="text-ink text-lg">{t('catalog:maxDaysForNextUp')}</Text>
           <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl border-2 border-transparent focus:border-white"
             accessibilityLabel={t('catalog:maxDaysForNextUp')} value={nextUpDays.value} keyboardType="number-pad"
-            editable={!saving} onChangeText={nextUpDays.change} />
+            editable={!locked('maxDaysForNextUp')} onChangeText={nextUpDays.change} />
           {nextUpDays.invalid && <Text accessibilityRole="alert" className="text-ink text-lg">{t('catalog:nextUpDaysRange')}</Text>}
         </View>}
         {values.segmentStorage && segmentFields.some(name => values[name]) &&
           <Text className="text-ink text-xl">{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</Text>}
         {segmentFields.map(name => values[name] && <TVChoices key={name} label={t(`catalog:${name}` as const)}
-          disabled={saving} selected={[String(values[name])]} choices={segmentActions.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+          disabled={locked(name)} selected={[String(values[name])]} choices={segmentActions.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
           choose={value => display({ [name]: value })} />)}
       </> : editor.readOnly ? <Text className="text-secondary text-lg">{t('catalog:readonly')}</Text> : <>
         {blocks.map((row, i) => <View key={row.id} className="flex-row flex-wrap items-center gap-3 bg-stage rounded-lg p-4">

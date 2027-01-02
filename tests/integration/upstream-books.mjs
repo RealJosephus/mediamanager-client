@@ -23,6 +23,7 @@ const samples = [
 export async function verifyUpstreamBooks(t, { kind, version, root, serverId, plugin, admin, eventually,
   username, password, guest, directory, serverDirectory = '/books' }) {
   const jellyfin = kind === 'jellyfin';
+  const adminOnly = jellyfin && Number(version.split('.')[0]) >= 13;
   const fixtures = jellyfin ? samples : samples.filter(([, name]) => !/\.(cb7|cbt)$/.test(name));
   const generated = await mkdtemp(join(tmpdir(), 'upstream-books-'));
   t.after(() => rm(generated, { recursive: true, force: true }));
@@ -78,6 +79,7 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
   await admin('Users/New', 'POST', { Name: name });
   const { session: reader, context, writes } = await connect(name, 'books');
   const { session: observer } = await connect(guest, 'observer');
+  const writer = adminOnly ? await connect(username, 'book-writer', password) : undefined;
   assert.notEqual(reader.userId, observer.userId);
 
   const query = new URLSearchParams({ UserId: reader.userId, Recursive: 'true', IncludeItemTypes: 'Book', Fields: 'Path' });
@@ -123,13 +125,27 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
     const before = writes.length;
     await reader.reportBookProgress(id, { ...progress, finished: true });
     await reader.reportBookProgress(id, progress);
-    assert.deepEqual(writes.slice(before), known ? Array(2).fill(['POST', 'UserItems/' + id + '/UserData']) : []);
+    assert.deepEqual(writes.slice(before), known && !adminOnly ? Array(2).fill(['POST', 'UserItems/' + id + '/UserData']) : []);
     const after = await readState(reader.userId, id);
     if (known) {
-      assert.equal(after.PlaybackPositionTicks, format === 'epub' ? 3_750_000 : 10_000);
-      assert.equal(after.Played, true);
-      assert.equal(after.IsFavorite, true);
-      assert.equal(after.PlayCount, baseline.PlayCount);
+      let saved = after, original = baseline;
+      if (writer) {
+        assert.deepEqual(after, baseline);
+        const owner = writer.session;
+        await owner.bookManifest(id);
+        await owner.setFavorite(id, true);
+        original = await readState(owner.userId, id);
+        const count = writer.writes.length;
+        await owner.reportBookProgress(id, { ...progress, finished: true });
+        await owner.reportBookProgress(id, progress);
+        assert.deepEqual(writer.writes.slice(count), Array(2).fill(['POST', 'UserItems/' + id + '/UserData']));
+        saved = await readState(owner.userId, id);
+        assert.deepEqual(await readState(reader.userId, id), baseline);
+      }
+      assert.equal(saved.PlaybackPositionTicks, format === 'epub' ? 3_750_000 : 10_000);
+      assert.equal(saved.Played, true);
+      assert.equal(saved.IsFavorite, true);
+      assert.equal(saved.PlayCount, original.PlayCount);
     } else assert.deepEqual(after, baseline);
     const restored = await plugin.restoreSource(context);
     const reopened = await restored.bookManifest(id);

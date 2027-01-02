@@ -986,6 +986,7 @@ async function verifyPersonalViewing(manager, accountPage, viewer, shared, kind)
 
 export async function verifyAccountOperations(session, address, connect, kind, version, beginDeviceSignIn, shared) {
   const initialPassword = kind !== 'emby';
+  const adminOnly = kind === 'jellyfin' && Number(version.split('.')[0]) >= 13;
   const name = 'Test reader ' + randomUUID().slice(0, 8);
   const renamed = name + ' renamed';
   const password = randomUUID();
@@ -1159,9 +1160,19 @@ export async function verifyAccountOperations(session, address, connect, kind, v
       if (!rewind) await assert.rejects(listener.updatePresentation(model.revision,
         { settings: { showSubtitlesOnSkipBack: true } }), /unsupported/);
     }
-    const changed = await listener.updatePresentation(model.revision, { settings: { audioLanguage: japanese, subtitleLanguage: english,
+    const change = () => listener.updatePresentation(model.revision, { settings: { audioLanguage: japanese, subtitleLanguage: english,
       ...ranked && { audioLanguageFallbacks: [english], subtitleLanguageFallbacks: [japanese],
         ...rewind && { showSubtitlesOnSkipBack: true }, subtitleMode: 'HearingImpaired' } } });
+    if (adminOnly) {
+      assert.ok(editor.readOnlySettings.includes('audioLanguage') && editor.readOnlySettings.includes('subtitleLanguage'));
+      assert.equal(editor.libraryOrganizationReadOnly, true);
+      await assert.rejects(change(), /forbidden/);
+      const untouched = await view(added.value);
+      assert.equal(untouched.values[audio], english);
+      assert.equal(untouched.values[subtitle], japanese);
+      await session.saveAdminState({ [audio]: japanese, [subtitle]: english }, untouched.baselineSnapshot);
+    }
+    const changed = adminOnly ? await listener.presentation({ television: false }) : await change();
     assert.equal(changed.settings.audioLanguage, japanese);
     assert.equal(changed.settings.subtitleLanguage, english);
   } finally { await listener.signOut(); }
@@ -1324,90 +1335,99 @@ export async function verifyAccountOperations(session, address, connect, kind, v
     }
     const own = await profile();
     await assert.rejects(personal.performAccountAction('renameUser', { accountName: name }, own.baselineSnapshot), /forbidden/);
-    await change(own, 'uploadProfileImage', { uploadProfileImage: 'data:image/png;base64,' + red.toString('base64') });
-    const picture = await profile();
-    const preview = await personal.readAccountImage(picture.baselineSnapshot, 'previewProfileImage');
-    await assertArtwork(await fetch(preview), 'red');
-    await change(picture, 'deleteProfileImage', {});
-    const history = (await profile()).schema.sections.find(section => section.id === 'history');
-    const actions = kind === 'jellyfin' ? [] : ['clearAudioSelections', 'clearSubtitleSelections'];
-    const [major, minor, patch, build] = (version ?? '').split('.').map(Number);
-    const recent = kind === 'mediamanager' || kind === 'emby' && (major > 4 || major === 4 && (minor > 10 || minor === 10 && (patch > 0 || build >= 5)));
-    if (recent) actions.push('clearRecentSearches');
-    assert.deepEqual(history?.fields.map(field => field.id) ?? [], actions);
-    const managedHistory = (await view(added.value)).schema.sections.find(section => section.id === 'history');
-    assert.deepEqual(managedHistory?.fields.map(field => field.id) ?? [], actions);
-    for (const field of managedHistory?.fields ?? []) assert.ok(field.confirmMessage.includes(renamed));
-    async function clearAsAdministrator(action) {
-      const managed = await view(added.value);
-      await perform(managed, action, {});
-      await assert.rejects(session.performAdminAction(action, {}, managed.baselineSnapshot), /configuration-changed|forbidden/);
-    }
-    for (const action of actions) {
-      if (action !== 'clearRecentSearches') {
+    if (adminOnly) {
+      assert.equal(own.values.viewer, renamed);
+      assert.ok(own.schema.sections.every(group => group.fields.every(field => field.kind === 'status-card')));
+      await assert.rejects(change(own, 'uploadProfileImage', { uploadProfileImage: 'data:image/png;base64,' + red.toString('base64') }), /forbidden/);
+      await assert.rejects(change(own, 'changePassword', { currentPassword: replacement, newPassword: next, repeatPassword: next }), /forbidden/);
+      await checkLogin(renamed, replacement);
+      await perform(await view(added.value), 'changePassword', { newPassword: next, repeatPassword: next });
+    } else {
+      await change(own, 'uploadProfileImage', { uploadProfileImage: 'data:image/png;base64,' + red.toString('base64') });
+      const picture = await profile();
+      const preview = await personal.readAccountImage(picture.baselineSnapshot, 'previewProfileImage');
+      await assertArtwork(await fetch(preview), 'red');
+      await change(picture, 'deleteProfileImage', {});
+      const history = (await profile()).schema.sections.find(section => section.id === 'history');
+      const actions = kind === 'jellyfin' ? [] : ['clearAudioSelections', 'clearSubtitleSelections'];
+      const [major, minor, patch, build] = (version ?? '').split('.').map(Number);
+      const recent = kind === 'mediamanager' || kind === 'emby' && (major > 4 || major === 4 && (minor > 10 || minor === 10 && (patch > 0 || build >= 5)));
+      if (recent) actions.push('clearRecentSearches');
+      assert.deepEqual(history?.fields.map(field => field.id) ?? [], actions);
+      const managedHistory = (await view(added.value)).schema.sections.find(section => section.id === 'history');
+      assert.deepEqual(managedHistory?.fields.map(field => field.id) ?? [], actions);
+      for (const field of managedHistory?.fields ?? []) assert.ok(field.confirmMessage.includes(renamed));
+      async function clearAsAdministrator(action) {
+        const managed = await view(added.value);
+        await perform(managed, action, {});
+        await assert.rejects(session.performAdminAction(action, {}, managed.baselineSnapshot), /configuration-changed|forbidden/);
+      }
+      for (const action of actions) {
+        if (action !== 'clearRecentSearches') {
+          await change(await profile(), action, {});
+          await clearAsAdministrator(action);
+          continue;
+        }
+        if (kind === 'mediamanager') {
+          // MediaManager advertises Emby 4.9.5. Its compatibility API can carry
+          // imported history, but that client version has no recent search UI.
+          const storage = createScopedStorage(createMemoryBackend(), 'source-emby', 'search-history');
+          const browser = await connectEmby({ address, username: renamed, password: replacement }, {
+            locale: 'en-US', appVersion: '1', deviceId: randomUUID(), storage,
+          });
+          try {
+            assert.equal(browser.userId, id);
+            const { revision, search } = await browser.presentation({ television: false });
+            assert.equal(search.empty, 'none');
+            await assert.rejects(browser.clearSearchHistory(revision, 'unavailable'), /forbidden/);
+            const [movie] = (await browser.browseMovies('', 0)).entries;
+            const { login } = JSON.parse(await storage.get('session'));
+            const headers = { Authorization: 'Emby Client="Emby Web", Token="' + login.AccessToken + '"', 'Content-Type': 'application/json' };
+            const base = address + '/emby/Users/' + encodeURIComponent(id);
+            async function readHistory() {
+              const response = await fetch(base + '/Items?Recursive=true&IncludeItemTypes=Movie&WasSearched=true&SortBy=DateLastSearched',
+                { headers, redirect: 'error' });
+              assert.equal(response.status, 200);
+              return (await response.json()).Items.map(item => item.Id);
+            }
+            for (const clear of [async () => change(await profile(), action, {}), () => clearAsAdministrator(action)]) {
+              const response = await fetch(base + '/SearchedItems', { headers, redirect: 'error', method: 'POST',
+                body: JSON.stringify({ Ids: [movie.id] }) });
+              assert.equal(response.status, 204);
+              assert.deepEqual(await readHistory(), [movie.id]);
+              await clear();
+              assert.deepEqual(await readHistory(), []);
+            }
+          } finally { await browser.signOut(); }
+          continue;
+        }
+        const { revision, search } = await personal.presentation({ television: false });
+        assert.equal(search.empty, 'recent');
+        const [movie] = (await personal.browseMovies('', 0)).entries;
+        const query = text => personal.searchCatalog(revision, { text, offset: 0, limit: 20 });
+        const mark = async () => {
+          assert.ok((await query(movie.title)).entries.some(row => row.id === movie.id));
+          await personal.recordSearch(revision, [movie.id]);
+          const history = await query('');
+          assert.ok(history.entries.some(row => row.id === movie.id));
+          assert.ok(history.historyRevision);
+          return history.historyRevision;
+        };
+        const grant = await mark();
+        await personal.clearSearchHistory(revision, grant);
+        await assert.rejects(personal.clearSearchHistory(revision, grant), /configuration-changed/);
+        assert.deepEqual((await query('')).entries, []);
+        await mark();
         await change(await profile(), action, {});
+        assert.deepEqual((await query('')).entries, []);
+        await mark();
         await clearAsAdministrator(action);
-        continue;
+        assert.deepEqual((await query('')).entries, []);
       }
-      if (kind === 'mediamanager') {
-        // MediaManager advertises Emby 4.9.5. Its compatibility API can carry
-        // imported history, but that client version has no recent search UI.
-        const storage = createScopedStorage(createMemoryBackend(), 'source-emby', 'search-history');
-        const browser = await connectEmby({ address, username: renamed, password: replacement }, {
-          locale: 'en-US', appVersion: '1', deviceId: randomUUID(), storage,
-        });
-        try {
-          assert.equal(browser.userId, id);
-          const { revision, search } = await browser.presentation({ television: false });
-          assert.equal(search.empty, 'none');
-          await assert.rejects(browser.clearSearchHistory(revision, 'unavailable'), /forbidden/);
-          const [movie] = (await browser.browseMovies('', 0)).entries;
-          const { login } = JSON.parse(await storage.get('session'));
-          const headers = { Authorization: 'Emby Client="Emby Web", Token="' + login.AccessToken + '"', 'Content-Type': 'application/json' };
-          const base = address + '/emby/Users/' + encodeURIComponent(id);
-          async function readHistory() {
-            const response = await fetch(base + '/Items?Recursive=true&IncludeItemTypes=Movie&WasSearched=true&SortBy=DateLastSearched',
-              { headers, redirect: 'error' });
-            assert.equal(response.status, 200);
-            return (await response.json()).Items.map(item => item.Id);
-          }
-          for (const clear of [async () => change(await profile(), action, {}), () => clearAsAdministrator(action)]) {
-            const response = await fetch(base + '/SearchedItems', { headers, redirect: 'error', method: 'POST',
-              body: JSON.stringify({ Ids: [movie.id] }) });
-            assert.equal(response.status, 204);
-            assert.deepEqual(await readHistory(), [movie.id]);
-            await clear();
-            assert.deepEqual(await readHistory(), []);
-          }
-        } finally { await browser.signOut(); }
-        continue;
-      }
-      const { revision, search } = await personal.presentation({ television: false });
-      assert.equal(search.empty, 'recent');
-      const [movie] = (await personal.browseMovies('', 0)).entries;
-      const query = text => personal.searchCatalog(revision, { text, offset: 0, limit: 20 });
-      const mark = async () => {
-        assert.ok((await query(movie.title)).entries.some(row => row.id === movie.id));
-        await personal.recordSearch(revision, [movie.id]);
-        const history = await query('');
-        assert.ok(history.entries.some(row => row.id === movie.id));
-        assert.ok(history.historyRevision);
-        return history.historyRevision;
-      };
-      const grant = await mark();
-      await personal.clearSearchHistory(revision, grant);
-      await assert.rejects(personal.clearSearchHistory(revision, grant), /configuration-changed/);
-      assert.deepEqual((await query('')).entries, []);
-      await mark();
-      await change(await profile(), action, {});
-      assert.deepEqual((await query('')).entries, []);
-      await mark();
-      await clearAsAdministrator(action);
-      assert.deepEqual((await query('')).entries, []);
+      const cleared = await profile();
+      assert.deepEqual(pictureFields(cleared).map(field => field.id), ['uploadProfileImage']);
+      await change(cleared, 'changePassword', { currentPassword: replacement, newPassword: next, repeatPassword: next });
     }
-    const cleared = await profile();
-    assert.deepEqual(pictureFields(cleared).map(field => field.id), ['uploadProfileImage']);
-    await change(cleared, 'changePassword', { currentPassword: replacement, newPassword: next, repeatPassword: next });
   } finally { await personal.signOut(); }
   await assert.rejects(signIn(renamed, replacement), /unauthorized/);
   await checkLogin(renamed, next);

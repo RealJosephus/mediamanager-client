@@ -224,7 +224,8 @@ const server = createServer(async (req, res) => {
           EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [],
           EnabledDevices: ['private-registration'], EnableContentDeletionFromFolders: [movie] } });
     }
-    if (route === picturePath) {
+    if (route === picturePath || route === 'UserImage') {
+      if (route === 'UserImage') assert.equal(url.searchParams.get('UserId'), user);
       if (req.method === 'GET') {
         assert.ok(portraitPresent);
         assert.equal(url.searchParams.get('Tag'), 'picture-1');
@@ -511,7 +512,8 @@ try {
     const image = 'data:image/png;base64,' + portrait;
     const uploaded = await connected.performAdminAction('uploadProfileImage', { uploadProfileImage: image }, profile.baselineSnapshot);
     assert.equal(uploaded.outcome, 'completed');
-    const pictureWrite = () => calls.findLast(call => call.path.endsWith('/' + picturePath) && call.method !== 'GET');
+    const pictureWrite = () => calls.findLast(call =>
+      call.path.endsWith('/' + (pluginId === 'source-jellyfin' ? 'UserImage' : picturePath)) && call.method !== 'GET');
     assert.equal(pictureWrite().headers['if-match'], pluginId === 'source-mediamanager' ? '"empty-profile"' : undefined);
     const refreshed = await connected.loadAdminState('user:' + user);
     assert.doesNotMatch(JSON.stringify(refreshed), /admin-test-key|picture-1|data:image/);

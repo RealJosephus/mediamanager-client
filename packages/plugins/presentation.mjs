@@ -3,7 +3,7 @@ import { metadataFilters } from './metadata-filters.mjs';
 import { checkedId, included, key, libraryView, mediaCard, record, validId } from './presentation-cards.mjs';
 import { fetchSection, fixedBlocks, homeChoices, homePlan } from './home-layout.mjs';
 import { actionChanges, readActions, saveActions } from './segment-preferences.mjs';
-import { changes, completeSlots, nextUpChanges, readNextUp, readSettings, saveNextUp } from './presentation-settings.mjs';
+import { accountSettings, changes, completeSlots, nextUpChanges, readNextUp, readSettings, saveNextUp } from './presentation-settings.mjs';
 import { languageOrder, orderedSubtitleModes, trackLanguages } from './media-browser-locales.mjs';
 import { searchable, searchItems } from './search-query.mjs';
 import { collectionCandidate, managesCollections, playlistMethods } from './playlists.mjs';
@@ -209,7 +209,8 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (model.collectionEditing && !card.missing && collectionCandidate(row, variant)) card.canAddToCollection = true;
       return card;
     }
-    return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options,
+    const restricted = !variant && !native && atLeast(version, '13') && !admin;
+    return { model, policy, restricted, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options,
       version,
       modernFilters, extendedVideo, supportsNextUpOptions, accessibleCaptions, playlistEntryIds, playlistMove, playlistSettingsMode, playlistAdditionReview, plan, map };
   }
@@ -359,6 +360,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const languages = trackLanguages(cultures, variant);
     editor = { revision, sources, views, groups, blocks: raw, readOnly, languages: languages.labels, offered: new Map() };
     return { revision, views, blocks, readOnly, resetsWhenEmpty: state.server, choices: state.server && sectionEditor ? sectionEditor.choices : homeChoices(variant),
+      ...(state.restricted && { libraryOrganizationReadOnly: true, readOnlySettings: [...accountSettings] }),
       ...(state.server && sectionEditor ? { criteria: sectionEditor.criteria, lookups: sectionEditor.lookups,
         libraryParents: sectionEditor.libraryParents } : {}),
       ...(state.accessibleCaptions && { subtitleModes: orderedSubtitleModes }),
@@ -461,6 +463,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const { account, display } = changes({ config: state.config, variant, settings: state.settings, patch: { ...patch, settings },
       sources: editor?.sources ?? state.sources, views: editor?.views ?? state.views });
     Object.assign(account, modes);
+    if (state.restricted && (Object.keys(account).length || patch.groupedViews !== undefined)) throw Error('forbidden');
     const fields = ['AudioLanguagePreference', 'SubtitleLanguagePreference'];
     const languages = fields.flatMap(field => {
       if (!account[field]) return [];

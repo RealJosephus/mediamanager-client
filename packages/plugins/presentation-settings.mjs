@@ -108,6 +108,7 @@ const accountKeys = { autoplayNext: 'EnableNextEpisodeAutoPlay', hidePlayedInLat
   audioLanguage: 'AudioLanguagePreference', subtitleLanguage: 'SubtitleLanguagePreference', subtitleMode: 'SubtitleMode',
   playDefaultAudio: 'PlayDefaultAudioTrack', rememberAudio: 'RememberAudioSelections', rememberSubtitles: 'RememberSubtitleSelections',
   showSubtitlesOnSkipBack: 'ShowSubtitlesOnSkipBack', resumeRewindSeconds: 'ResumeRewindSeconds' };
+export const accountSettings = /** @type {(keyof typeof accountKeys)[]} */ (Object.keys(accountKeys));
 const displayKeys = { logoAsTitle: 'enableLogoAsTitle', useEpisodeImages: 'useEpisodeImagesInNextUpAndResume', hideSpoilers: 'hideEpisodeSpoilerInfo',
   enableFocusPreviews: 'enableHomescreenFocusPreviews', skipBackSeconds: 'skipBackLength', skipForwardSeconds: 'skipForwardLength',
   seriesDisplay: 'seriesDisplay', guideChannelStyle: 'guideChannelStyle', guideOrder: 'livetv-channelorder', showGuideChannelNumber: 'showChannelNumberInGuide' };

@@ -46,7 +46,8 @@ function findFormat(item, formats) {
  *   token(): string, key: 'ApiKey' | 'api_key', pageSize: number, identifier(value: string): string,
  *   providerIds(value: Record<string, unknown> | undefined): Entry['providerIds'],
  *   editEntry(item: Row): import('../plugin-sdk/src/index.ts').SourceItemEditor, direction(item: Row): unknown,
- *   formats: readonly Manifest['format'][], progress?: { limitPages: boolean, lastPlayed: boolean },
+ *   formats: readonly Manifest['format'][], progress?: { limitPages: boolean, lastPlayed: boolean,
+ *     canWrite?(signal?: AbortSignal): Promise<boolean> },
  * }} options
  * @returns {Required<Pick<import('../plugin-sdk/src/index.ts').SourceSession, 'browseBooks' | 'bookManifest' | 'reportBookProgress'>>}
  */
@@ -117,7 +118,8 @@ export function libraryBooks(options) {
         let position = format === 'epub' ? Math.min(1, remote / 10000000) : Math.floor(remote / 10000);
         const localKey = prefix + encodeURIComponent(id) + ':' + format;
         let finished = item.UserData?.Played === true;
-        if (!runtime && storage) {
+        const writable = runtime > 0 && (!options.progress?.canWrite || await options.progress.canWrite(signal));
+        if (!writable && storage) {
           const [saved, completion] = await Promise.all([storage.get(localKey), storage.get(localKey + ':finished')]);
           const value = Number(saved);
           if (saved === String(value) && validPosition(format, value)) position = value;
@@ -126,7 +128,7 @@ export function libraryBooks(options) {
         const url = new URL('Items/' + encodeURIComponent(book.id) + '/File', root);
         url.searchParams.set(options.key, authorize(signal));
         const direction = String(options.direction(item) ?? '').toLowerCase();
-        opened.set(id, { format, runtime, localKey });
+        opened.set(id, { format, runtime: writable ? runtime : 0, localKey });
         return { id: book.id, title: book.title, posterUrl: book.posterUrl, format, url: url.href,
           readingDirection: direction === 'rtl' || direction === 'ltr' ? direction : undefined,
           durationKnown: runtime > 0, position, finished };

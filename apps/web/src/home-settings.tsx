@@ -180,18 +180,18 @@ function EditorPanel({ editor, panel, controller, account, children }: {
           {view.canSetLanding && view.tabs.length > 1 && <ChoiceMenu label={t('catalog:landing')} value={view.defaultLandingTab}
             choices={view.tabs.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
             onChange={defaultLandingTab => changeView({ ...view, defaultLandingTab })} />}
-          {view.canHide && <SettingSwitch label={t('catalog:hidden')} checked={!!view.hidden} onChange={hidden => changeView({ ...view, hidden })} />}
-          <SettingSwitch label={t('catalog:excludeFromHome')} checked={view.excludeFromHome} onChange={excludeFromHome => changeView({ ...view, excludeFromHome })} />
+          {view.canHide && <SettingSwitch disabled={editor.libraryOrganizationReadOnly} label={t('catalog:hidden')} checked={!!view.hidden} onChange={hidden => changeView({ ...view, hidden })} />}
+          <SettingSwitch disabled={editor.libraryOrganizationReadOnly} label={t('catalog:excludeFromHome')} checked={view.excludeFromHome} onChange={excludeFromHome => changeView({ ...view, excludeFromHome })} />
         </details>
-        {views.length > 1 && <Reorder index={index} name={view.name} count={views.length} move={to => moveRow(index, to)} />}
+        {!editor.libraryOrganizationReadOnly && views.length > 1 && <Reorder index={index} name={view.name} count={views.length} move={to => moveRow(index, to)} />}
       </div>)}
-      {groups.length > 0 && <fieldset className="home-editor">
+      {groups.length > 0 && <fieldset className="home-editor" disabled={editor.libraryOrganizationReadOnly}>
         <legend>{t('catalog:grouped')}</legend>
         {groups.map(group => <SettingSwitch key={group.id} label={group.name} checked={group.grouped}
           onChange={value => changeGroup(group.id, value)} />)}
       </fieldset>}
     </> : panel === 'display' ?
-      <DisplaySettings values={values} languages={editor.trackLanguages} subtitleModes={editor.subtitleModes} change={display} nextUpDays={nextUpDays} />
+      <DisplaySettings values={values} readOnly={editor.readOnlySettings} languages={editor.trackLanguages} subtitleModes={editor.subtitleModes} change={display} nextUpDays={nextUpDays} />
     : <>
       {editor.readOnly && <p role="status">{t('catalog:readonly')}</p>}
       <fieldset disabled={editor.readOnly || !!block}>
@@ -316,7 +316,8 @@ function BlockSettings({ editor, block, change, cancel, submit, candidates }: { 
   </div>;
 }
 
-export function DisplaySettings({ values, change, languages, subtitleModes, nextUpDays }: { values: SourceDisplaySettings; languages?: SourceHomeEditor['trackLanguages'];
+export function DisplaySettings({ values, change, languages, subtitleModes, nextUpDays, readOnly }: { values: SourceDisplaySettings; languages?: SourceHomeEditor['trackLanguages'];
+  readOnly?: SourceHomeEditor['readOnlySettings'];
   subtitleModes?: SourceHomeEditor['subtitleModes'];
   nextUpDays: ReturnType<typeof useHomeDraft>['nextUpDays'];
   change(value: Partial<SourceDisplaySettings>): void }) {
@@ -327,41 +328,41 @@ export function DisplaySettings({ values, change, languages, subtitleModes, next
     <section className="mm-settings-card">
       <h3>{t('home:profile')}</h3>
       {displayToggles.map(name => typeof values[name] === 'boolean' &&
-        <SettingSwitch key={name} label={t(`catalog:${name}` as const)} checked={!!values[name]} onChange={value => change({ [name]: value })} />)}
+        <SettingSwitch key={name} disabled={readOnly?.includes(name)} label={t(`catalog:${name}` as const)} checked={!!values[name]} onChange={value => change({ [name]: value })} />)}
       {(['audioLanguage', 'subtitleLanguage'] as const).map(name => {
         const menu = menus[name], value = values[name], label = t(`catalog:${name}` as const);
         if (value === undefined) return null;
         const ranking = languageRanking(values, name);
         if (menu && ranking) return <div key={name} role="group" aria-label={label} className="track-language-order">
-          <MultiChoiceMenu<string> label={label} value={ranking.selected} choices={menu.options}
+          <MultiChoiceMenu<string> disabled={readOnly?.includes(name)} label={label} value={ranking.selected} choices={menu.options}
             placeholder={t('contracts:choice_AnyLanguage')} searchKeywords={row => menu.keywords.get(row.value) ?? ''}
             onChange={next => change(ranking.choose(next))} />
           {ranking.selected.length > 0 && <ol>{ranking.selected.map((code, index) => {
             const title = menu.labels.get(code) ?? code;
             return <li key={code}><div className="editor-row"><bdi>{title}</bdi>
-              {ranking.selected.length > 1 && <Reorder name={title} index={index} count={ranking.selected.length}
+              {!readOnly?.includes(name) && ranking.selected.length > 1 && <Reorder name={title} index={index} count={ranking.selected.length}
                 move={to => change(ranking.move(index, to))} />}</div></li>;
           })}</ol>}
         </div>;
-        return menu ? <ChoiceMenu<string> key={name} label={label} value={value} choices={menu.choices}
+        return menu ? <ChoiceMenu<string> key={name} disabled={readOnly?.includes(name)} label={label} value={value} choices={menu.choices}
           searchKeywords={row => menu.keywords.get(row.value) ?? ''} onChange={code => change({ [name]: code })} />
-          : <label key={name}>{label}<input value={value} onChange={event => change({ [name]: event.target.value })} /></label>;
+          : <label key={name}>{label}<input disabled={readOnly?.includes(name)} value={value} onChange={event => change({ [name]: event.target.value })} /></label>;
       })}
       {durationFields.map(name => values[name] !== undefined &&
-        <ChoiceMenu<number> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
+        <ChoiceMenu<number> key={name} disabled={readOnly?.includes(name)} label={t(`catalog:${name}` as const)} value={values[name]}
           choices={durationOptions(name, values[name]!).map(value => ({ value, label: String(value) }))} onChange={value => change({ [name]: value })} />)}
       {(['seriesDisplay', 'guideChannelStyle', 'guideOrder', 'subtitleMode'] as const).map(name => {
-        return values[name] !== undefined && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)}
+        return values[name] !== undefined && <ChoiceMenu<string> key={name} disabled={readOnly?.includes(name)} label={t(`catalog:${name}` as const)}
           value={values[name]} choices={(name === 'subtitleMode' && subtitleModes || displayMenus[name]).map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
             value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />;
       })}
     </section>
     {(nextUpDays || values.enableRewatching !== undefined) && <section className="mm-settings-card">
       <h3>{t('catalog:deviceNextUp')}</h3>
-      {values.enableRewatching !== undefined && <SettingSwitch label={t('catalog:enableRewatching')} checked={values.enableRewatching}
+      {values.enableRewatching !== undefined && <SettingSwitch disabled={readOnly?.includes('enableRewatching')} label={t('catalog:enableRewatching')} checked={values.enableRewatching}
         onChange={enableRewatching => change({ enableRewatching })} />}
       {nextUpDays && <label>{t('catalog:maxDaysForNextUp')}
-        <input type="number" inputMode="numeric" min={0} max={1000} step={1} required value={nextUpDays.value}
+        <input type="number" disabled={readOnly?.includes('maxDaysForNextUp')} inputMode="numeric" min={0} max={1000} step={1} required value={nextUpDays.value}
           aria-invalid={nextUpDays.invalid} aria-describedby={nextUpDays.invalid ? daysError : undefined}
           onChange={event => nextUpDays.change(event.target.value)} />
       </label>}
@@ -369,7 +370,7 @@ export function DisplaySettings({ values, change, languages, subtitleModes, next
     </section>}
     {segmentFields.some(name => values[name]) && <section className="mm-settings-card">
       {values.segmentStorage && <h3>{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</h3>}
-      {segmentFields.map(name => values[name] && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
+      {segmentFields.map(name => values[name] && <ChoiceMenu<string> key={name} disabled={readOnly?.includes(name)} label={t(`catalog:${name}` as const)} value={values[name]}
         choices={segmentActions.map(value => ({ value, label: t(`catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />)}
     </section>}
   </>;
