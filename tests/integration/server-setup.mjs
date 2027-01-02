@@ -997,6 +997,7 @@ test('a large Emby account review searches, repairs duplicates across pages and 
     step = await flow.submit(pluginInputValues(step.schema, { ...values, ...changes }), signal);
   }
   assert.equal(step.title, 'Account settings');
+  assert.match(step.description, /Existing Emby accounts keep their Emby passwords and access rules/);
   assert.equal(defaultValuesForSchema(step.schema).user0, 'search');
   assert.equal(defaultValuesForSchema(step.schema).user1, accounts[1].id);
   await submit();

@@ -471,7 +471,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
   }
   /** @param {string[]} notices @param {Block[]} rows @param {Flow['submit']} check @returns {Page} */
   function mountRepair(notices, rows, check) {
-    const [prompt, ...notes] = notices.filter(Boolean);
+    const [prompt = '', ...notes] = notices.filter(Boolean);
     if (!prompt) throw Error('response');
     const pages = blockPages(rows, [prompt, ...notes]);
     const label = 'Recheck media folders';
@@ -1268,7 +1268,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe,
         },
         choose: (account, back) => review(route, id, plan, '', {}, { account, back }) });
       if (!pagedAccounts) return confirmReview(previous);
-      return reviewEmbyAccounts({ users, accounts, prior, retry: !!problem, note: signIn(), clean, tr, display,
+      return reviewEmbyAccounts({ users, accounts, prior, retry: !!problem, note: signIn(plan.restoredServerId), clean, tr, display,
         back: previous, finish(goBack, selections) {
           mapped = selections;
           return confirmReview(goBack);
