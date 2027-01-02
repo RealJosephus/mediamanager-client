@@ -139,6 +139,7 @@ if (process.env.MM_EMBY_DEPLOYMENT === 'native') {
 const filmTitle = 'Crête & Soleil';
 const originalTitle = 'La crête en hiver';
 const revisedTitle = 'La crête en hiver · édition longue';
+const revisedSort = 'Hiver 03 · Crête';
 const imdbId = 'tt0000510';
 const plot = 'A winter walk above the lake.';
 const startingTicks = 120 * 10_000_000;
@@ -181,14 +182,11 @@ function embyBitmapCatalog(item) {
   return { source, listing };
 }
 
-function storedBitmapTracks(root, moviePath) {
-  const db = new DatabaseSync(join(root, 'data/library.db'), { readOnly: true });
-  try {
-    const records = db.prepare(`SELECT s.StreamIndex, s.Language, s.Codec
-      FROM MediaStreams2 s JOIN MediaItems m ON m.Id = s.ItemId
-      WHERE m.Path = ? AND s.StreamType = 3 AND s.IsExternal = 1 ORDER BY s.StreamIndex`).all(moviePath);
-    return records.filter(row => dvdCodec.test(row.Codec));
-  } finally { db.close(); }
+function storedBitmapTracks(db, moviePath) {
+  const records = db.prepare(`SELECT s.StreamIndex, s.Language, s.Codec
+    FROM MediaStreams2 s JOIN MediaItems m ON m.Id = s.ItemId
+    WHERE m.Path = ? AND s.StreamType = 3 AND s.IsExternal = 1 ORDER BY s.StreamIndex`).all(moviePath);
+  return records.filter(row => dvdCodec.test(row.Codec));
 }
 
 async function verifyBitmapStreams(request, item, tracks, packets) {
@@ -261,6 +259,8 @@ async function filmMetadata(request, user, item, edited, locked = edited) {
   assert.equal(detail.Id, item.Id);
   assert.equal(detail.Name, filmTitle);
   assert.equal(detail.OriginalTitle, edited ? revisedTitle : originalTitle);
+  if (edited) assert.equal(detail.ForcedSortName, revisedSort);
+  else assert.notEqual(detail.ForcedSortName, revisedSort);
   assert.equal(detail.Overview, plot);
   assert.equal(detail.ProductionYear, 2026);
   assert.equal(detail.OfficialRating, 'PG');
@@ -278,6 +278,7 @@ async function editFilm(page, step, request, user, item) {
   const original = panel.getByLabel('Original title', { exact: true });
   assert.equal(await original.inputValue(), originalTitle);
   await original.fill(revisedTitle);
+  await panel.getByLabel('Sort title', { exact: true }).fill(revisedSort);
   await panel.locator('.admin-picker button').click();
   await page.getByRole('option', { name: 'Metadata settings', exact: true }).click();
   assert.equal(await panel.getByRole('switch', { name: 'Lock metadata' }).getAttribute('aria-checked'), 'true');
@@ -296,7 +297,8 @@ async function editFilm(page, step, request, user, item) {
   assert.equal(await panel.getByText('Changes saved.', { exact: true }).count(), 0);
   assert.equal(await pending.getByRole('button', { name: /^Apply/ }).count(), 0);
   await pending.getByRole('button', { name: 'Original title', exact: true }).waitFor();
-  assert.equal(await pending.getByRole('listitem').count(), 1);
+  await pending.getByRole('button', { name: 'Sort title', exact: true }).waitFor();
+  assert.equal(await pending.getByRole('listitem').count(), 2);
   await filmMetadata(request, user, item, false, true);
   await setupScreen(page, step + '-field-locks', 'Review saved field locks');
   await panel.locator('.mm-topbar-end').getByRole('button', { name: 'Back to library' }).click();
@@ -392,7 +394,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   const { PostgresDatabase } = await read('src/database/postgres.js');
   const { dropPostgresTestDatabase } = await read('tests/database/postgres-fixture.ts');
   const { fileHash, inventory } = await read('src/migration/emby/files.js');
-  const { assertStoppedEmby } = await read('src/migration/emby/handoff.js');
+  const { assertStoppedEmby, stoppedEmbyReader } = await read('src/migration/emby/handoff.js');
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'mm-emby-')));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
@@ -542,13 +544,17 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     if (populated) await checkReaderLibrary(request, signedIn, sourceMovie.id);
   }, deployment);
   // Both stopped generations remain independent of the live artwork volume.
-  // SQLite can create an empty WAL and a transient page index on a writable
-  // mount. Check for pending writes before and after each snapshot.
+  // Inspect the native pair without creating WAL or shared memory files.
+  // The byte inventory includes existing side files even on writable mounts.
+  async function readStopped(root, inspect) {
+    const reader = await stoppedEmbyReader(root);
+    const db = new DatabaseSync(reader.library, { readOnly: true });
+    try { return inspect(db); }
+    finally { db.close(); await reader.verify(); }
+  }
   async function stoppedSnapshot(root) {
     const generation = await assertStoppedEmby(root);
-    const exclude = new Set(['library.db', 'users.db'].flatMap(db =>
-      ['-shm', '-wal'].map(suffix => 'data/' + db + suffix)));
-    const files = await inventory(root, { exclude });
+    const files = await inventory(root);
     for (const name of ['data/library.db', 'data/users.db']) assert.ok(files.members[name]);
     if (root === returned) assert.ok(files.members['.mediamanager-exchange/report.json']);
     assert.equal(await assertStoppedEmby(root), generation);
@@ -556,7 +562,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   }
   const initial = await stoppedSnapshot(original);
   if (packets) {
-    const stored = storedBitmapTracks(original, moviePath);
+    const stored = await readStopped(original, db => storedBitmapTracks(db, moviePath));
     assert.deepEqual(stored.map(row => row.StreamIndex), sourceMovie.bitmap.source.map(row => row.Index));
     sourceMovie.stored = stored;
   }
@@ -572,7 +578,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     MEDIAMANAGER_INSTANCE: media };
   // Compare actual keys on the stopped installations. Only classifications
   // and counts may leave the test process, even on a failed conversion.
-  const viewTitles = new Map();
+  const savedTitles = new Map();
   async function checkSortTitles(report) {
     const { toBlob } = await read('src/migration/emby/format.js');
     const postgres = await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES,
@@ -581,9 +587,14 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
     const rows = await postgres.rows('BaseItems', { columns }).finally(() => postgres.close());
     const flagged = new Set(report.issues.filter(issue => ['SortName', 'ForcedSortName'].includes(issue.field))
       .map(issue => String(issue.id).replaceAll('-', '').toLowerCase()));
-    const database = new DatabaseSync(join(returned, 'data/library.db'), { readOnly: true });
-    try {
+    await readStopped(returned, database => {
       const byId = database.prepare('SELECT Name,SortName FROM MediaItems WHERE guid=?');
+      const movie = rows.find(row => row.Type === 'MediaBrowser.Controller.Entities.Movies.Movie' && row.Name === filmTitle);
+      assert.equal(movie?.ForcedSortName, revisedSort);
+      assert.ok(movie.SortName && movie.SortName !== revisedSort);
+      assert.equal(flagged.has(movie.Id.replaceAll('-', '').toLowerCase()), false);
+      assert.equal(byId.get(toBlob(movie.Id)).SortName, revisedSort);
+      savedTitles.set(movie.Id, [movie.Name, movie.SortName, movie.ForcedSortName]);
       const kinds = [];
       for (const row of rows) {
         const view = row.Type === 'MediaBrowser.Controller.Entities.UserView';
@@ -593,23 +604,21 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
         if (row.ForcedSortName || flaggedSort) kinds.push({ live, view, label, locked: !!row.IsLocked,
           movie: row.Type === 'MediaBrowser.Controller.Entities.Movies.Movie', flagged: flaggedSort });
         if (!live || !label || row.IsLocked) continue;
-        viewTitles.set(row.Id, [row.Name, row.SortName, row.ForcedSortName]);
+        const target = byId.get(toBlob(row.Id));
+        assert.ok(target && target.Name === row.Name && target.SortName === row.SortName, 'The returned TV view lost its label or sort key');
+        savedTitles.set(row.Id, [row.Name, row.SortName, row.ForcedSortName]);
       }
       t.diagnostic(JSON.stringify({ sortTitles: kinds, flagged: flagged.size }));
-      for (const [id, [name, sort]] of viewTitles) {
-        const target = byId.get(toBlob(id));
-        assert.ok(target && target.Name === name && target.SortName === sort, 'The returned TV view lost its label or sort key');
-      }
-    } finally { database.close(); }
+    });
   }
   async function checkRestoredTitles() {
     const postgres = await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES,
       schema: environment.MEDIAMANAGER_POSTGRES_SCHEMA, deferRuntimeSchemaInitialization: true });
     try {
-      for (const [Id, title] of viewTitles) {
+      for (const [Id, title] of savedTitles) {
         const [row] = await postgres.rows('BaseItems', { where: { Id }, columns: ['Name', 'SortName', 'ForcedSortName'] });
         assert.ok(row && isDeepStrictEqual([row.Name, row.SortName, row.ForcedSortName], title),
-          'Reimport changed the original TV view sort title');
+          'Reimport changed a title or its normalized sort key');
       }
     } finally { await postgres.close(); }
   }
@@ -1210,7 +1219,7 @@ async function roundTrip(t, populated, runtime, separate = false, release) {
   } finally {
     if (stopColdStart) await stopColdStart(!!latest);
   }
-  if (packets) assert.deepEqual(storedBitmapTracks(returned, moviePath), sourceMovie.stored);
+  if (packets) assert.deepEqual(await readStopped(returned, db => storedBitmapTracks(db, moviePath)), sourceMovie.stored);
   if (populated) {
     if (container) container.catalogs.push(returned);
     await perform('from-emby', 'again');
