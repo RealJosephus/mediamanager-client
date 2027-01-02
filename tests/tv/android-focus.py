@@ -219,6 +219,10 @@ def select_button(pattern, activate=True, scroll=False):
             # the visible contents actually moved within that viewport.
             positions = tuple(node.get("bounds") for node in current.iter("node")) \
                 if current.get("class") == "android.widget.ScrollView" else ()
+            # Up can move a text caret to the beginning before leaving the
+            # field. A changed selection is progress even at identical bounds.
+            if current.get("class") == "android.widget.EditText" and direction in ("UP", "DOWN"):
+                positions = (current.get("selection-start"), current.get("selection-end"))
             step = (control_label(current), current.get("bounds"), positions, direction)
             if step not in attempted:
                 attempted.add(step)
@@ -833,6 +837,8 @@ def test_network_library():
     adb("shell", "input", "text", "Seaside")
     wait_input("Original title", "Seaside", above_keyboard=True)
     wait_focus("Original title")
+    select_button("Title", activate=False, scroll="up")
+    wait_focus("Title")
     select_button("Metadata settings", scroll="up")
     select_button("Lock metadata", scroll=True)
     wait_text("Review changes")

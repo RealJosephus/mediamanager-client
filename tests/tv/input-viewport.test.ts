@@ -48,6 +48,22 @@ test('TV form clearance survives fractional display coordinates and follows a ta
   assert.equal(inputOverlap(screen, y, height, false, undefined), 0);
 });
 
+test('moving up to the title reveals the preceding section buttons inside the reduced metadata viewport', () => {
+  const scale = 214 / 160;
+  const screen = 720 / scale, y = 182 / scale, height = (481 - 182) / scale;
+  const title = 331 / scale, field = 65 / scale;
+  // The final section row is 57 pixels tall with a label and gap of 59
+  // pixels between the bottom of the buttons and the top of the editor.
+  const buttonBottom = title - 59 / scale, buttonTop = buttonBottom - 57 / scale;
+  for (const keyboard of [undefined, { screenY: 400 / scale, height: 320 / scale }]) {
+    const visible = height - inputOverlap(screen, y, height, true, keyboard);
+    const offset = inputScrollTarget(title, field, visible);
+    assert.ok(title + field - offset <= visible);
+    assert.ok((buttonTop + buttonBottom) / 2 >= offset, 'the center of the preceding action must remain visible');
+    if (keyboard) assert.ok(buttonTop >= offset);
+  }
+});
+
 test('the first metadata edit preserves the focused row as the change review takes space', () => {
   const scale = 214 / 160;
   const screen = 720 / scale, y = 182 / scale;

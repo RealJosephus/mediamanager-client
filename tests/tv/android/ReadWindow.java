@@ -133,6 +133,10 @@ public final class ReadWindow extends Instrumentation {
             xml.attribute(null, "secret-length", Integer.toString(value == null ? 0 : value.length()));
         } else if (node.getText() != null) {
             xml.attribute(null, "text", node.getText().toString());
+            if (node.isFocused() && node.isEditable()) {
+                xml.attribute(null, "selection-start", Integer.toString(node.getTextSelectionStart()));
+                xml.attribute(null, "selection-end", Integer.toString(node.getTextSelectionEnd()));
+            }
         }
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);

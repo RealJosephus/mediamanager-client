@@ -15,9 +15,11 @@ export function inputOverlap(screen: number, y: number, height: number, editing:
   return Math.max(0, height - Math.max(56, visible));
 }
 
-// Keep the entire field visible and retain its label where space permits.
+// Leave space for the label and the preceding action row. With the
+// change review open, scrolling directly to the label clips the section
+// buttons above the first editor and makes Up miss the row on Android TV.
 export function inputScrollTarget(y: number, height: number, viewport: number) {
-  return Math.max(0, y - Math.min(48, Math.max(0, viewport - height - 8)));
+  return Math.max(0, y - Math.min(88, Math.max(0, viewport - height - 8)));
 }
 
 // Keep a row and its gap on either side of an inline scrollable review.
