@@ -1,10 +1,16 @@
-import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeCandidateRequest, SourceHomeEdit, SourceHomeEditor, SourcePresentationPatch, SourceLibraryView } from '@mediamanager/plugin-sdk';
-import { mediaLanguageEndonym, mediaLanguageName } from '@mediamanager/i18n';
+import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeCandidateRequest, SourceHomeEdit, SourceHomeEditor, SourcePresentationAccess, SourcePresentationPatch, SourceLibraryView } from '@mediamanager/plugin-sdk';
+import { accountTrackSettings, mediaLanguageEndonym, mediaLanguageName, type TrackPreferences } from '@mediamanager/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AccountHome, HomeClient, LibraryHome } from './home.ts';
 import { moved } from './reorder.ts';
 export { moved } from './reorder.ts';
 export { homeConditions, homeLookups, homeSorts, changeSectionKind, useHomeCandidates, type HomeCandidateProps } from './home-criteria.ts';
+
+// A single preference sync must never send a partial language or mode update.
+export function trackSettingsForAccount(model: SourcePresentationAccess, preferences: TrackPreferences) {
+  const settings = accountTrackSettings(preferences);
+  return model.readOnlySettings?.some(name => Object.hasOwn(settings, name)) ? undefined : settings;
+}
 
 export function fixedChoices(row: SourceHomeBlock, choices: SourceHomeEditor['choices']): SourceHomeBlock['value'][] {
   const omit = row.implicitDefault && choices.includes('default') && row.value !== row.defaultValue;

@@ -29,6 +29,7 @@ export type OpenCard = (entry: CatalogCard, action: 'open' | 'series' | 'play' |
 
 export interface LibraryCardMenu {
   view: SourceLibraryView;
+  libraryOrganizationReadOnly?: boolean;
   index: number;
   count: number;
   sourceLabel?: string;
@@ -417,21 +418,21 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
               </button>
             )}
             <div className="mm-scope-divider" role="separator" />
-            {lib.index > 0 && (
+            {!lib.libraryOrganizationReadOnly && lib.index > 0 && (
               <button type="button" className="mm-scope-item" disabled={saving}
                 onClick={() => void runLibraryAction(() => lib.move(lib.index - 1))}>
                 <Icon name="up" size={17} />
                 <span className="mm-scope-item-title">{t('library:moveUp')}</span>
               </button>
             )}
-            {lib.index < lib.count - 1 && (
+            {!lib.libraryOrganizationReadOnly && lib.index < lib.count - 1 && (
               <button type="button" className="mm-scope-item" disabled={saving}
                 onClick={() => void runLibraryAction(() => lib.move(lib.index + 1))}>
                 <Icon name="down" size={17} />
                 <span className="mm-scope-item-title">{t('library:moveDown')}</span>
               </button>
             )}
-            <button type="button" className="mm-scope-item" disabled={saving}
+            <button type="button" className="mm-scope-item" disabled={saving || lib.libraryOrganizationReadOnly}
               data-active={lib.view.excludeFromHome ? 'true' : undefined}
               onClick={() => void runLibraryAction(() => lib.toggleExcludeFromHome())}>
               <Icon name={lib.view.excludeFromHome ? 'check' : 'eye-off'} size={17} />

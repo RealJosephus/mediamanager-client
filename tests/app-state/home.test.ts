@@ -837,6 +837,17 @@ test('implicit home defaults have a single menu entry and moving onto a matching
   assert.deepEqual(fixedReorder(moved, 0, 1, original), original);
 });
 
+test('track sync is available only when the preferred account accepts every track setting', async () => {
+  const { trackSettingsForAccount } = await import('../../packages/app-state/src/home-editor.ts');
+  const preferences = { uiLocale: 'fr-FR', audioLanguage: 'original', subtitleLanguage: 'off', subtitleMode: 'Smart' } as const;
+  for (const field of ['audioLanguage', 'subtitleLanguage', 'subtitleMode', 'playDefaultAudio'] as const) {
+    assert.equal(trackSettingsForAccount({ readOnlySettings: [field] }, preferences), undefined);
+  }
+  const expected = { audioLanguage: '', subtitleLanguage: '', subtitleMode: 'None', playDefaultAudio: true };
+  assert.deepEqual(trackSettingsForAccount({ readOnlySettings: ['useEpisodeImages'] }, preferences), expected);
+  assert.deepEqual(trackSettingsForAccount({}, preferences), expected);
+});
+
 test('ranked languages clear together, promote a fallback and discard a round trip through the draft', async () => {
   const { displayChanges, languageRanking } = await import('../../packages/app-state/src/home-editor.ts');
   const initial = { ...account('local').model.settings, audioLanguage: 'fr', subtitleLanguage: 'de',

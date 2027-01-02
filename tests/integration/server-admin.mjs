@@ -1150,7 +1150,13 @@ export async function verifyAccountOperations(session, address, connect, kind, v
     const model = await listener.presentation({ television: false });
     assert.equal(model.settings.audioLanguage, english);
     assert.equal(model.settings.subtitleLanguage, japanese);
+    assert.equal(model.libraryOrganizationReadOnly === true, adminOnly);
+    for (const field of ['audioLanguage', 'subtitleLanguage', 'subtitleMode', 'playDefaultAudio']) {
+      assert.equal(model.readOnlySettings?.includes(field) === true, adminOnly);
+    }
     const editor = await listener.homeEditor(model.revision);
+    assert.deepEqual(editor.readOnlySettings, model.readOnlySettings);
+    assert.equal(editor.libraryOrganizationReadOnly, model.libraryOrganizationReadOnly);
     assert.ok(editor.trackLanguages.audioLanguage.some(row => row.value === japanese));
     if (ranked) {
       assert.deepEqual(model.settings.audioLanguageFallbacks, [japanese]);

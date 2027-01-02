@@ -220,6 +220,15 @@ Issue a fresh opaque revision for each presentation, scoped to the current accou
 
 Use `homeEditor(revision)` to return the complete editable order, including disabled and unrecognized blocks. Keep unrecognized settings in the source document when saving. Mark unsafe or ambiguous layouts read-only. Report the available choices and optional controls from this account's capabilities. For fixed slots, report the position's default and whether a matching explicit value resets that slot.
 
+Return the same `SourcePresentationAccess` fields on the presentation and
+its editor. Library cards and device preferences can offer actions before
+the editor opens. Set `libraryOrganizationReadOnly` to prevent changes to
+grouping, order, visibility and home exclusions. Each view controls its own
+landing tab. Use `readOnlySettings` to keep individual settings visible when
+an account cannot write them. Track synchronization requires every field
+in the update to be writable. Keep local playback preferences available.
+Validate the entire patch in the source before writing any part of it.
+
 ## Choices
 
 Only advertise supported `lookups` alongside `homeCandidates`. Honor the requested group, media types, search and offset. Each result supplies an opaque value and a human-readable label. Return a continuation offset or `null` at the end. Bind choices to this editor and the account's accessible libraries.

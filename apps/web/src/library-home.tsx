@@ -425,6 +425,7 @@ export function LibraryHomeScreen(props: Props) {
         view,
         index,
         count: views.length,
+        libraryOrganizationReadOnly: account.model.libraryOrganizationReadOnly,
         sourceLabel: merged && home.accounts.length > 1 ? home.sourceName(account.slot) : undefined,
         open: options => openView(match, options),
         async move(to) {

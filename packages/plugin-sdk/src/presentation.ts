@@ -194,7 +194,13 @@ export interface SourceHomeBlock {
   includeNextUp?: boolean;
   criteria?: SourceHomeCriteria;
 }
-export interface SourceHomeEditor {
+export interface SourcePresentationAccess {
+  /** Grouping, ordering, visibility and home exclusions. Landing tabs are independent. */
+  libraryOrganizationReadOnly?: boolean;
+  /** Display the current values without offering unavailable account writes. */
+  readOnlySettings?: readonly (keyof SourceDisplaySettings)[];
+}
+export interface SourceHomeEditor extends SourcePresentationAccess {
   revision: string;
   blocks: readonly SourceHomeBlock[];
   choices: readonly SourceHomeChoice[];
@@ -206,10 +212,6 @@ export interface SourceHomeEditor {
   views: readonly SourceLibraryView[];
   /** Original libraries remain selectable even when several share a single visible view. */
   groupingOptions?: readonly { id: string; name: string; grouped: boolean }[];
-  /** Grouping, ordering, visibility and home exclusions. Landing tabs are independent. */
-  libraryOrganizationReadOnly?: boolean;
-  /** Display the current values without offering unavailable account writes. */
-  readOnlySettings?: readonly (keyof SourceDisplaySettings)[];
   /** Available playback preferences by field. An empty selection means any language. */
   trackLanguages?: Partial<Record<'audioLanguage' | 'subtitleLanguage', readonly UiSchemaOption[]>>;
   /** Omit to use the standard single-service subtitle modes. */
@@ -266,7 +268,7 @@ export interface SourceSearchRequest {
   offset: number;
   limit: number;
 }
-export interface SourcePresentation {
+export interface SourcePresentation extends SourcePresentationAccess {
   playlists?: boolean;
   collectionEditing?: { onlineMetadata: boolean };
   search?: { groups: readonly SourceSearchGroup[]; empty: 'recent' | 'suggestions' | 'none'; shortTermHint: boolean };

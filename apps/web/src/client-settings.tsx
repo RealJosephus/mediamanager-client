@@ -1,5 +1,5 @@
 import { accountChoices, sourceAlias, sourceLabels } from '@mediamanager/app-state/accounts';
-import { displayMenus } from '@mediamanager/app-state/home-editor';
+import { displayMenus, trackSettingsForAccount } from '@mediamanager/app-state/home-editor';
 import { deviceApprovalLabel } from '@mediamanager/app-state/device-sign-in';
 import type { LibraryHome } from '@mediamanager/app-state/home';
 import type { PreferenceStore, usePreference, useLocalePreferences } from '@mediamanager/app-state/preferences';
@@ -12,7 +12,7 @@ import { useDevicePreferences } from './device-preferences';
 import { OutboundProxySettings } from './outbound-proxy';
 import type { IconName } from '@mediamanager/design-tokens';
 import {
-  accountTrackSettings, resolveFormatLocale, supportedCollatorCatalog, supportedLocaleCatalog, supportedTrackLanguageCatalog,
+  resolveFormatLocale, supportedCollatorCatalog, supportedLocaleCatalog, supportedTrackLanguageCatalog,
   type HourCyclePreference, type MessageKey,
 } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -191,6 +191,7 @@ export function ClientSettingsModal({
   const hasMultipleSlots = catalogs.length > 1;
   const adminSlots = slots.filter(slot => !unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
   const preferredAccount = home.accounts.find(acc => acc.slot.slotId === preferredSlotId) ?? home.accounts[0];
+  const trackSettings = preferredAccount && trackSettingsForAccount(preferredAccount.model, localePrefs.values);
 
   const tabs: readonly { id: SettingsTabId; label: string; icon: IconName }[] = [
     { id: 'sources', label: t('home:sourcesAndPlugins'), icon: 'layers' },
@@ -201,12 +202,12 @@ export function ClientSettingsModal({
   const activeTabObj = tabs.find(item => item.id === tab) ?? tabs[0]!;
 
   async function syncTrackDefaultsToPreferredServer() {
-    if (!preferredAccount || trackSyncBusy) return;
+    if (!preferredAccount || !trackSettings || trackSyncBusy) return;
     setTrackSyncBusy(true);
     setTrackSyncNotice('');
     try {
       const updated = await source.home.updatePresentation(preferredAccount.slot.slotId, preferredAccount.model.revision, {
-        settings: accountTrackSettings(localePrefs.values),
+        settings: trackSettings,
       });
       home.replace(preferredAccount.slot.slotId, updated);
       setTrackSyncNotice(t('home:syncTracksSaved', { name: home.sourceName(preferredAccount.slot) }));
@@ -553,7 +554,7 @@ export function ClientSettingsModal({
                     }))}
                     onChange={value => localePrefs.subtitleMode.update(value as typeof localePrefs.subtitleMode.value)}
                   />
-                  {preferredAccount && (
+                  {preferredAccount && trackSettings && (
                     <div className="mm-source-actions">
                       <button
                         type="button"

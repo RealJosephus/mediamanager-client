@@ -184,8 +184,10 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       Object.assign(settings, await readActions(config, variant, deviceStorage));
       settings.segmentStorage = variant ? 'account' : 'device';
     }
+    const restricted = !variant && !native && atLeast(version, '13') && !admin;
     /** @type {Presentation} */
     const model = {
+      ...(restricted && { libraryOrganizationReadOnly: true, readOnlySettings: [...accountSettings] }),
       playlists: policy.IsDisabled !== true,
       collectionEditing: managesCollections(policy) ? { onlineMetadata: !variant } : undefined,
       search: searchable(views, live, variant, variant && atLeast(version, '4.10.0.5')),
@@ -209,7 +211,6 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (model.collectionEditing && !card.missing && collectionCandidate(row, variant)) card.canAddToCollection = true;
       return card;
     }
-    const restricted = !variant && !native && atLeast(version, '13') && !admin;
     return { model, policy, restricted, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options,
       version,
       modernFilters, extendedVideo, supportsNextUpOptions, accessibleCaptions, playlistEntryIds, playlistMove, playlistSettingsMode, playlistAdditionReview, plan, map };

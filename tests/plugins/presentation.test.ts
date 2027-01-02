@@ -1231,9 +1231,12 @@ test('Jellyfin 13 keeps device settings editable without submitting a restricted
   const { session, calls } = await fixture(jellyfin, {
     version: '13.0.0', policy: { IsAdministrator: false }, config: { AudioLanguagePreference: 'eng' },
   });
-  const { revision, settings } = await session.presentation!({ television: false });
+  const model = await session.presentation!({ television: false });
+  const { revision, settings } = model;
+  assert.equal(model.libraryOrganizationReadOnly, true);
+  assert.ok(model.readOnlySettings?.includes('audioLanguage'));
   const form = await session.homeEditor!(revision);
-  assert.ok(form.readOnlySettings?.includes('audioLanguage'));
+  assert.deepEqual(form.readOnlySettings, model.readOnlySettings);
   assert.ok(!form.readOnlySettings?.includes('useEpisodeImages'));
   assert.equal(form.libraryOrganizationReadOnly, true);
   await assert.rejects(session.updatePresentation!(revision, { groupedViews: [a] }), /forbidden/);
@@ -1244,6 +1247,8 @@ test('Jellyfin 13 keeps device settings editable without submitting a restricted
   const next = await session.updatePresentation!(revision, { settings: { useEpisodeImages: !settings.useEpisodeImages } });
   assert.equal(next.settings.useEpisodeImages, !settings.useEpisodeImages);
   assert.equal(next.settings.audioLanguage, 'eng');
+  assert.equal(next.libraryOrganizationReadOnly, true);
+  assert.deepEqual(next.readOnlySettings, model.readOnlySettings);
 });
 
 test('Jellyfin 13 loads and rechecks grouping candidates through the user views controller', async () => {

@@ -1,8 +1,8 @@
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
-import { displayMenus } from '@mediamanager/app-state/home-editor';
+import { displayMenus, trackSettingsForAccount } from '@mediamanager/app-state/home-editor';
 import type { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import {
-  accountTrackSettings, supportedCollatorCatalog,
+  supportedCollatorCatalog,
   supportedLocaleCatalog,
   supportedTrackLanguageCatalog,
   type HourCyclePreference,
@@ -29,12 +29,11 @@ export function TVLocaleSettings({
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState('');
   const [syncError, setSyncError] = useState(false);
-  const canSyncTracks = Boolean(
-    preferredAccount?.slot.playable && !preferredAccount.slot.isApiKeyAdmin && homeClient,
-  );
+  const trackSettings = preferredAccount?.slot.playable && !preferredAccount.slot.isApiKeyAdmin && homeClient
+    ? trackSettingsForAccount(preferredAccount.model, localePrefs.values) : undefined;
 
   async function syncTracksToServer() {
-    if (!preferredAccount || !homeClient || syncing) return;
+    if (!preferredAccount || !homeClient || !trackSettings || syncing) return;
     setSyncing(true);
     setSyncError(false);
     setSyncNotice('');
@@ -43,7 +42,7 @@ export function TVLocaleSettings({
         preferredAccount.slot.slotId,
         preferredAccount.model.revision,
         {
-          settings: accountTrackSettings(localePrefs.values),
+          settings: trackSettings,
         },
       );
       home?.replace(preferredAccount.slot.slotId, updated);
@@ -151,7 +150,7 @@ export function TVLocaleSettings({
             choose={value => localePrefs.subtitleMode.update(value as typeof localePrefs.subtitleMode.value)}
           />
         </View>
-        {canSyncTracks && preferredAccount && (
+        {trackSettings && preferredAccount && (
           <View className="items-start pt-1">
             <Action
               label={`${t('home:syncTracksToServer')} (${home?.sourceName(preferredAccount.slot) ?? preferredAccount.slot.serverName})`}
