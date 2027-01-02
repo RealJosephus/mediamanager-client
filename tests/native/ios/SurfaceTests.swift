@@ -59,19 +59,26 @@ extension XCTestCase {
     }
 
     @MainActor
+    func screenPixel(at point: CGPoint, colors: CIContext) throws -> [UInt8] {
+        let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let bounds = CGRect(x: floor(CGFloat(screen.width) * point.x), y: floor(CGFloat(screen.height) * (1 - point.y)),
+                            width: 1, height: 1)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes {
+            colors.render(CIImage(cgImage: screen), toBitmap: $0.baseAddress!, rowBytes: 4, bounds: bounds,
+                          format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        }
+        return pixel
+    }
+
+    @MainActor
     func waitForPixel(_ label: String, timeout: TimeInterval = 10, at point: CGPoint = CGPoint(x: 0.5, y: 0.5),
+                      colors: CIContext = CIContext(),
                       matching: ([UInt8]) -> Bool) throws {
         let deadline = Date().addingTimeInterval(timeout)
-        let colors = CIContext()
         var pixel = [UInt8](repeating: 0, count: 4)
         repeat {
-            let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
-            let bounds = CGRect(x: floor(CGFloat(screen.width) * point.x), y: floor(CGFloat(screen.height) * (1 - point.y)),
-                                width: 1, height: 1)
-            pixel.withUnsafeMutableBytes {
-                colors.render(CIImage(cgImage: screen), toBitmap: $0.baseAddress!, rowBytes: 4, bounds: bounds,
-                              format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
-            }
+            pixel = try screenPixel(at: point, colors: colors)
             if matching(pixel) { print("\(label): \(pixel)"); return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         } while Date() < deadline
@@ -140,14 +147,19 @@ final class SurfaceTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let open = app.buttons["Open lease"]
         waitForInitialControl(open, in: app)
+        // A cold simulator may compile Core Image kernels for longer than
+        // the grant lasts. Prepare the real screenshot path before opening it.
+        let colors = CIContext()
+        _ = try screenPixel(at: CGPoint(x: 0.5, y: 0.5), colors: colors)
         open.tap()
-        try waitForPixel("Network movie on Metal", timeout: 15) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
+        XCTAssertTrue(app.staticTexts["Opened lease"].waitForExistence(timeout: 5), app.debugDescription)
+        try waitForPixel("Network movie on Metal", timeout: 15, colors: colors) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         app.buttons["Movie samples"].tap()
         XCTAssertTrue(app.staticTexts["Using movie samples"].waitForExistence(timeout: 6), app.debugDescription)
         app.buttons["Seek blue"].tap()
-        try waitForPixel("Network movie on the sample layer") { $0[2] > 170 && max($0[0], $0[1]) < 65 }
+        try waitForPixel("Network movie on the sample layer", colors: colors) { $0[2] > 170 && max($0[0], $0[1]) < 65 }
         // No playback command or status poll may be needed to remove the image.
-        try waitForPixel("Native expiry cleared the picture", timeout: 25) { max($0[0], $0[1], $0[2]) < 16 }
+        try waitForPixel("Native expiry cleared the picture", timeout: 25, colors: colors) { max($0[0], $0[1], $0[2]) < 16 }
         app.buttons["Inspect lease"].tap()
         XCTAssertTrue(app.staticTexts["Expired sample output released"].waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["Replace lease"].tap()

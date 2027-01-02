@@ -16,7 +16,10 @@ export async function screen(run = adb, deadline) {
     let interrupted, report = '';
     try { report = await run('shell', 'uiautomator', 'dump', file, '2>&1'); }
     catch (error) {
-      if (error.code !== 137 && error.code !== 139) throw error;
+      // The adb client can hit its own execFile deadline after the device
+      // has finished the dump. A fresh complete XML document is still required.
+      const timedOut = error.code === null && error.killed === true && error.signal === 'SIGTERM';
+      if (!timedOut && error.code !== 137 && error.code !== 139) throw error;
       interrupted = error;
     }
     // UIAutomator can exit after it has already written a complete snapshot.

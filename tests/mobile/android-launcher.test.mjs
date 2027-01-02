@@ -40,6 +40,24 @@ test('reads a fresh complete UI dump even if UIAutomator exits after writing it'
   assert.deepEqual(nodes.map(({ label, x, y }) => [label, x, y]), [['Play', 20, 40]]);
 });
 
+test('requires a fresh complete device hierarchy when the adb client times out during a dump', async () => {
+  const timedOut = Object.assign(stopped(null), { killed: true, signal: 'SIGTERM' });
+  let data = xml, dumps = 0;
+  const run = async (_mode, command) => {
+    if (command === 'rm') data = '';
+    if (command === 'uiautomator') {
+      assert.equal(data, '');
+      if (++dumps === 2) data = xml.replace('Play', 'Ready');
+      throw timedOut;
+    }
+    return data;
+  };
+  assert.deepEqual((await screen(run)).map(item => item.label), ['Ready']);
+  await assert.rejects(screen(run, Date.now()), error => error.cause === timedOut);
+  const terminated = Object.assign(stopped(null), { killed: false, signal: 'SIGTERM' });
+  await assert.rejects(screen(async (_mode, command) => { if (command === 'uiautomator') throw terminated; }), terminated);
+});
+
 test('discards stale and incomplete snapshots and retries with a new dump', async () => {
   let data = xml, dumps = 0;
   const nodes = await screen(async (_mode, command) => {
